@@ -50,6 +50,13 @@ export const botsArchiveRpc = defineRpc({
   output: z.object({ ok: z.boolean() }),
 });
 
+/** walking skeleton 专用（v1.4）：建主聊天（幂等）→ 发 prompt。 */
+export const botsSendRpc = defineRpc({
+  name: "bots.send",
+  input: z.object({ botId: z.string(), text: z.string().min(1) }),
+  output: z.object({ workspaceId: z.string(), primaryChatId: z.string() }),
+});
+
 /** ── flags.list/set ── */
 export const flagsListRpc = defineRpc({
   name: "flags.list",

@@ -8,6 +8,7 @@ import {
   botsCreateRpc,
   botsGetRpc,
   botsListRpc,
+  botsSendRpc,
   botsUpdateRpc,
   compatExportUpstreamRpc,
   compatImportUpstreamRpc,
@@ -23,6 +24,9 @@ import { archiveBot, createBot, getBot, listBots, updateBot } from "./server/reg
 import { exportUpstream, importUpstream } from "./server/compat.ts";
 import { collectDoctor } from "./server/doctor.ts";
 import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
+import { sharedConnection } from "./server/daemon-client.ts";
+import { decision } from "./server/policy-gate.ts";
+import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
 
@@ -85,14 +89,28 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
-  server.handle(botsCreateRpc, async ({ bot: input }) => {
+  server.handle(botsCreateRpc, async ({ bot: input }, context) => {
     const host = await hostFlags();
     const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
     clampProviderOptions(input.providerOptions ?? {}, f10);
     const bot = await createBot(registryDir, input);
     await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "create" });
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.create", payload: { botId: bot.id } });
-    return { bot };
+    // walking skeleton：create 即幂等建主聊天（失败不回滚创建，doctor 可见）。
+    try {
+      const provisioned = await provisionPrimaryChat(context.paseo, bot, (botId, patch) =>
+        updateBot(registryDir, { id: botId, ...patch }, bot.revision),
+      );
+      return { bot: provisioned.bot };
+    } catch (error) {
+      await appendAudit(auditDir, {
+        ts: new Date().toISOString(),
+        actor: "provision",
+        action: "provision.failed",
+        payload: { botId: bot.id, error: String(error) },
+      });
+      return { bot };
+    }
   });
 
   server.handle(botsUpdateRpc, async ({ bot: patch, expectedRevision }) => {
@@ -109,6 +127,52 @@ export default function contribute(server: PluginServerContext) {
     const ok = await archiveBot(registryDir, id);
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.archive", payload: { botId: id, ok } });
     return { ok };
+  });
+
+  // walking skeleton：幂等建主聊天 → 发 prompt（执行=平台，插件只投递）。
+  server.handle(botsSendRpc, async ({ botId, text }, context) => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row) throw new Error(`bot 不存在：${botId}`);
+    const provisioned = await provisionPrimaryChat(context.paseo, row.bot, (id, patch) =>
+      updateBot(registryDir, { id, ...patch }, row.bot.revision),
+    );
+    await appendAudit(auditDir, {
+      ts: new Date().toISOString(),
+      actor: "user",
+      action: "bots.send",
+      payload: { botId, primaryChatId: provisioned.primaryChatId },
+    });
+    await sendPrompt(context.paseo, provisioned.primaryChatId, text);
+    await recordUsage(usageDir, { flag: "F02", botId, event: "triggered", outcome: "ok" });
+    return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
+  });
+
+  // F10/F08 执行点 v0：permission.before 分类→审计→白名单 read 自动 allow；其余留 UI。
+  server.addHook("agent.permission.before", async ({ agent, request }) => {
+    const host = await hostFlags();
+    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
+    const rows = await listBots(registryDir, host);
+    const row = rows.find((r) => r.bot.primaryChatId === agent.id);
+    const tool = "tool" in request && typeof request.tool === "object" && request.tool !== null && "name" in request.tool
+      ? String((request.tool as { name: unknown }).name)
+      : undefined;
+    const serverName = "server" in request && typeof request.server === "string" ? request.server : undefined;
+    if (!row) return;
+    const d = decision(row.bot, serverName, tool, f10);
+    await appendAudit(auditDir, {
+      ts: new Date().toISOString(),
+      actor: "policyGate",
+      action: "permission.before",
+      payload: { botId: row.bot.id, agentId: agent.id, tool, cls: d.cls, respond: d.respond },
+    });
+    if (d.respond === "allow") {
+      const conn = await sharedConnection();
+      await conn.api.agents.ref(agent.id).respondToPermission({
+        requestId: "requestId" in request && typeof request.requestId === "string" ? request.requestId : "",
+        response: { behavior: "allow" },
+      });
+    }
   });
 
   server.handle(flagsListRpc, async ({ botId }) => {
