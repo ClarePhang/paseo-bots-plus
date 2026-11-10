@@ -20,12 +20,16 @@ export interface RunRecord {
   /** 副作用标记：policyGate/对账置位；true 时禁止 F18 自动重试（铁律 3）。 */
   writeOccurred: boolean;
   stopReason: string | null;
+  /** F17：observatory 桥停因（kind:reason；桥不可得=null）。 */
+  bridgeStopReason?: string | null;
   consecutiveFailures: number;
 }
 
 export interface RoutineRef {
   botId: string;
   botName: string;
+  /** 主聊天 agent id（F17 停因归因用；index.server 从 bot.primaryChatId 填）。 */
+  agentId?: string | null;
   routine: {
     id: string;
     name: string;
@@ -50,6 +54,8 @@ export interface SchedulerDeps {
   execute(botId: string, routineId: string, prompt: string): Promise<{ writeOccurred: boolean }>;
   /** 上轮是否仍在跑（铁律 1）。 */
   isRunning(botId: string, routineId: string): Promise<boolean>;
+  /** F17：observatory 停因桥（可选；缺省=停因不可得，降级不阻塞）。 */
+  stopReasons?(agentId: string): Promise<Array<{ kind: string; reason: string; ts: string }>>;
   now(): Date;
 }
 
@@ -288,6 +294,19 @@ export class Scheduler {
     return (await this.scanStates()).map(toRecord);
   }
 
+  /** Webhook 手动触发入口：webhook 型 schedule 永不到点（dueSlot 恒 null），由 HTTP 入口直接走同一 runCycle 闭环
+   *  （熔断闩/租约检查与 tick 一致，槽位键一次性）。false = routine 未启用/不存在，或上一轮仍持租约（铁律 1）。 */
+  async runNow(botId: string, routineId: string): Promise<boolean> {
+    const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
+    if (!ref) return false;
+    const now = this.deps.now();
+    const st = await readJson<PersistedState>(this.statePath(botId, routineId));
+    if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) return false;
+    if (st?.state === "running" || (await this.deps.isRunning(botId, routineId))) return false;
+    await this.runCycle(ref, now, `webhook:${crypto.randomUUID()}`, st, { ...IDLE_REPORT });
+    return true;
+  }
+
   private async runTick(now: Date): Promise<TickReport> {
     const report: TickReport = { ...IDLE_REPORT };
     const refs = await this.deps.enabledRoutines();
@@ -381,6 +400,7 @@ export class Scheduler {
       }
       rec.state = "failed";
       rec.stopReason = "execute-threw";
+      rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
       rec.consecutiveFailures += 1;
       await this.persist(rec, extras, now);
       report.failed++;
@@ -408,7 +428,7 @@ export class Scheduler {
           botId: ref.botId,
           kind: "routine-disabled",
           title: `routine 已自动停用：${ref.botName} / ${ref.routine.name}`,
-          body: `routine ${ref.routine.id} 连续失败 ${rec.consecutiveFailures} 次（≥ max ${max}），已熔断停用（runId ${rec.runId}）。人工处理后在 manifest 重新 enabled 即可再次入队。`,
+          body: `routine ${ref.routine.id} 连续失败 ${rec.consecutiveFailures} 次（≥ max ${max}），已熔断停用（runId ${rec.runId}）。停因（F17）：${rec.bridgeStopReason ?? "停因不可得"}。人工处理后在 manifest 重新 enabled 即可再次入队。`,
         });
         await appendAudit(this.deps.auditDir, {
           ts: now.toISOString(),
@@ -429,6 +449,21 @@ export class Scheduler {
         continue;
       }
       return; // 已 failed 落盘，等待人工或下个槽位
+    }
+  }
+
+  /** F17：取该 agent 最近一条停因；桥缺失/空/异常 → null（降级不阻塞）。ISO ts 先 parse 再比较。 */
+  private async latestStopReason(agentId: string | null | undefined, now: Date): Promise<string | null> {
+    if (!agentId || !this.deps.stopReasons) return null;
+    try {
+      const rows = await this.deps.stopReasons(agentId);
+      const nowMs = now.getTime();
+      const latest = rows
+        .filter((r) => Number.isFinite(Date.parse(r.ts)) && Date.parse(r.ts) <= nowMs + 60_000)
+        .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
+      return latest ? `${latest.kind}:${latest.reason}` : null;
+    } catch {
+      return null;
     }
   }
 

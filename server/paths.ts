@@ -12,5 +12,10 @@ export const auditDir = path.join(dataRoot, "audit");
 export const usageDir = path.join(dataRoot, "usage");
 export const secretsDir = path.join(dataRoot, "secrets");
 
+/** bots-contract/v1 共享契约目录（三仓中立区：observatory 写导出、paseo-im 读 targets、bots+ 双向）。 */
+export const contractDir = path.join(paseoHome, "plugin-data", "bots-contract");
+export const observatoryExportFile = path.join(contractDir, "observatory-export.json");
+export const paseoImTargetsFile = path.join(contractDir, "paseo-im-targets.json");
+
 /** 数据面 = bot workspace cwd（v1.4 P1-1 选项 a）：仅 memory/聊天日志等 bot 可编辑内容。 */
 export const workspaceDir = (botId: string) => path.join(dataRoot, "bots", botId, "workspace");

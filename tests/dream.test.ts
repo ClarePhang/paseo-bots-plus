@@ -1,0 +1,362 @@
+/** P2 F26：dream 四阶段（Orient/Gather/Consolidate/Prune）+ 硬闸门（确认前零写盘）+ undo 可回滚 + dream-failed 不写回 + F15 事件（dream.run）。 */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  GATHER_MAX_TOPICS,
+  applyDream,
+  dreamMemoryPort,
+  parseDreamReply,
+  runDream,
+  type DreamApplyResult,
+  type DreamDeps,
+  type DreamMemoryPort,
+  type DreamRunResult,
+  type DreamUsageEvent,
+} from "../server/dream.ts";
+import { ensureMemory, memoryIndexFile, memoryPaths, readMemoryIndex, undoLast } from "../server/memory.ts";
+import { writeJsonAtomic } from "../server/storage.ts";
+import type { ProposalCard, ProposalInput } from "../shared/ports.ts";
+
+const DAY_MS = 24 * 3600 * 1000;
+const NOW = new Date("2026-11-11T08:00:00Z");
+
+function sha256(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
+// ── 假注入 ──
+
+interface FakeMemoryState {
+  index: string;
+  topics: Record<string, string>;
+  refs: Record<string, string>;
+  previewCalls: number;
+  applyCalls: Array<{ lines: string[]; sha: string }>;
+  pruneCalls: number;
+  archiveResult: string[];
+}
+
+function fakeMemory(state: FakeMemoryState): DreamMemoryPort {
+  return {
+    async readIndex() {
+      return state.index;
+    },
+    async listTopics() {
+      return Object.keys(state.topics).sort().map((name) => ({ name, referencedAt: state.refs[`topics/${name}`] ?? null }));
+    },
+    async readTopic(name) {
+      return state.topics[name] ?? "";
+    },
+    async previewIndex(nextLines) {
+      state.previewCalls += 1;
+      // 与 memory.ts writeMemoryIndex 同型：join + 尾换行（parseDreamReply 会剥掉尾空行）。
+      const next = nextLines.length === 0 ? "" : nextLines.join("\n") + "\n";
+      return next === state.index ? "" : `unified-diff(${nextLines.length} 行)`;
+    },
+    async applyIndex(nextLines, expectedShasumBefore) {
+      if (sha256(state.index) !== expectedShasumBefore) return { applied: false, conflict: true };
+      state.applyCalls.push({ lines: nextLines, sha: expectedShasumBefore });
+      state.index = nextLines.join("\n") + "\n";
+      return { applied: true, conflict: false };
+    },
+    async pruneArchive() {
+      state.pruneCalls += 1;
+      return state.archiveResult;
+    },
+  };
+}
+
+interface Harness {
+  deps: DreamDeps;
+  proposals: ProposalInput[];
+  cards: Array<{ cardId: string; status: string }>;
+  events: DreamUsageEvent[];
+  promptLog: string[];
+  memory: FakeMemoryState;
+}
+
+function makeHarness(init: { index: string; topics?: Record<string, string>; refs?: Record<string, string>; modelReply?: string | Error }): Harness {
+  const memory: FakeMemoryState = {
+    index: init.index,
+    topics: init.topics ?? {},
+    refs: init.refs ?? {},
+    previewCalls: 0,
+    applyCalls: [],
+    pruneCalls: 0,
+    archiveResult: [],
+  };
+  const proposals: ProposalInput[] = [];
+  const cards: Array<{ cardId: string; status: string }> = [];
+  const events: DreamUsageEvent[] = [];
+  const promptLog: string[] = [];
+  let seq = 0;
+  const deps: DreamDeps = {
+    botId: "bot-a",
+    memory: fakeMemory(memory),
+    model: {
+      async complete(prompt: string) {
+        promptLog.push(prompt);
+        if (init.modelReply instanceof Error) throw init.modelReply;
+        return init.modelReply ?? "";
+      },
+    },
+    proposals: {
+      async createProposal(input: ProposalInput): Promise<ProposalCard> {
+        proposals.push(input);
+        seq += 1;
+        cards.push({ cardId: `card-${seq}`, status: "pending" });
+        return { cardId: `card-${seq}`, createdAt: NOW.toISOString() };
+      },
+    },
+    approvals: {
+      async loadCard(cardId: string) {
+        return cards.find((card) => card.cardId === cardId) ?? null;
+      },
+    },
+    now: () => NOW,
+    record: (event) => {
+      events.push(event);
+    },
+  };
+  return { deps, proposals, cards, events, promptLog, memory };
+}
+
+const OLD_INDEX = [
+  "# MEMORY",
+  "",
+  "## 纠错 Corrections",
+  "- 用户要求简洁回复（详见 topics/a.md）",
+  "",
+  "## 偏好 Preferences",
+  "- 用户要求简洁回复（详见 topics/a.md）",
+  "",
+  "## 事实 Facts",
+  "- 项目 X 上周启动（详见 topics/b.md）",
+  "",
+].join("\n");
+
+const MERGED_INDEX = [
+  "# MEMORY",
+  "",
+  "## 纠错 Corrections",
+  "",
+  "## 偏好 Preferences",
+  "- 用户要求简洁回复（详见 topics/a.md）",
+  "",
+  "## 事实 Facts",
+  "- 项目 X 于 2026-11-04 启动（详见 topics/b.md）",
+  "",
+].join("\n");
+
+async function tmpRoot(prefix: string): Promise<string> {
+  return fs.mkdtemp(path.join(os.tmpdir(), prefix));
+}
+
+// ── 四阶段流水（假注入）──
+
+test("runDream 四阶段流水：合并重复+相对日期转绝对，产出提案卡，确认前零写盘", async () => {
+  const h = makeHarness({
+    index: OLD_INDEX,
+    topics: { "a.md": "用户多次要求简洁回复。", "b.md": "项目 X 启动纪要。", "c.md": "孤立笔记。" },
+    refs: { "topics/a.md": new Date(NOW.getTime() - DAY_MS).toISOString(), "topics/b.md": new Date(NOW.getTime() - 100 * DAY_MS).toISOString() },
+    modelReply: MERGED_INDEX,
+  });
+  const result = await runDream(h.deps);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, "proposed");
+  assert.equal(result.cardId, "card-1");
+  assert.equal(result.shasumBefore, sha256(OLD_INDEX));
+  assert.ok(result.diff !== "", "应有非空 diff");
+  assert.deepEqual(result.nextIndexLines, MERGED_INDEX.replace(/\n$/, "").split("\n"));
+  // Prune：b.md 100 天未引用 + c.md 无记录=未引用 → 归档建议；a.md 新鲜不在列。
+  assert.ok(result.pruneSuggestions.includes("b.md") && result.pruneSuggestions.includes("c.md"));
+  assert.ok(!result.pruneSuggestions.includes("a.md"));
+
+  // 提案卡：memory-write + diff/shasum 入卡体。
+  assert.equal(h.proposals.length, 1);
+  assert.equal(h.proposals[0]!.kind, "memory-write");
+  assert.ok(h.proposals[0]!.title.includes("MEMORY 固化提案"));
+  assert.ok(h.proposals[0]!.body.includes(result.shasumBefore));
+  assert.ok(h.proposals[0]!.body.includes(result.diff));
+
+  // Consolidate 提示词：红线 + 当前时间 + 矛盾标注要求。
+  const prompt = h.promptLog[0]!;
+  assert.ok(prompt.includes(NOW.toISOString()));
+  assert.ok(prompt.includes("不得编造"));
+  assert.ok(prompt.includes("⚠ 冲突"));
+  assert.ok(prompt.includes("topics/a.md") && prompt.includes("用户多次要求简洁回复。"));
+
+  // 硬闸门：确认前零写盘（无 applyIndex/pruneArchive 调用）。
+  assert.equal(h.memory.previewCalls, 1);
+  assert.equal(h.memory.applyCalls.length, 0);
+  assert.equal(h.memory.pruneCalls, 0);
+
+  // F15 事件：dream.run ok。
+  assert.equal(h.events.length, 1);
+  assert.equal(h.events[0]!.event, "dream.run");
+  assert.equal(h.events[0]!.outcome, "ok");
+  assert.ok(h.events[0]!.latencyMs >= 0);
+});
+
+test("Gather 定向读取：按 lastReferencedAt 降序截取上限，不全量读", async () => {
+  const topics: Record<string, string> = {};
+  const refs: Record<string, string> = {};
+  for (let i = 0; i < 15; i++) {
+    const name = `t${String(i).padStart(2, "0")}.md`;
+    topics[name] = `内容 ${i}`;
+    refs[`topics/${name}`] = new Date(NOW.getTime() - (i + 1) * DAY_MS).toISOString();
+  }
+  const h = makeHarness({ index: OLD_INDEX, topics, refs, modelReply: MERGED_INDEX });
+  const result = await runDream(h.deps);
+
+  assert.equal(result.topicsRead, GATHER_MAX_TOPICS);
+  assert.equal(result.gatherCapped, true);
+  const prompt = h.promptLog[0]!;
+  assert.ok(prompt.includes("t00.md"), "最新引用的 topic 应被读取");
+  assert.ok(!prompt.includes("t14.md"), "最旧的 topic 不应被读取（不全量）");
+});
+
+test("无变更且无归档建议 → no-changes，不建卡", async () => {
+  const h = makeHarness({ index: OLD_INDEX, topics: { "a.md": "x" }, refs: { "topics/a.md": NOW.toISOString() }, modelReply: OLD_INDEX });
+  const result = await runDream(h.deps);
+  assert.equal(result.reason, "no-changes");
+  assert.equal(result.cardId, null);
+  assert.equal(result.nextIndexLines, null);
+  assert.equal(h.proposals.length, 0);
+  assert.equal(h.events[0]!.outcome, "ok");
+});
+
+test("dream-failed：模型失败 → 卡标记 dream-failed，不写回，F15 记 fail", async () => {
+  const h = makeHarness({ index: OLD_INDEX, topics: { "a.md": "x" }, modelReply: new Error("模型炸了") });
+  const result = await runDream(h.deps);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "dream-failed");
+  assert.equal(result.nextIndexLines, null);
+  assert.equal(result.diff, "");
+  assert.equal(h.proposals.length, 1);
+  assert.equal(h.proposals[0]!.kind, "custom");
+  assert.ok(h.proposals[0]!.title.includes("dream-failed"));
+  assert.ok(h.proposals[0]!.body.includes("未写回任何文件"));
+  assert.ok(h.proposals[0]!.body.includes("模型炸了"));
+  assert.equal(h.memory.applyCalls.length, 0);
+  assert.equal(h.memory.pruneCalls, 0);
+  assert.equal(h.events[0]!.outcome, "fail");
+  assert.equal(h.events[0]!.event, "dream.run");
+});
+
+// ── 真实 fs：零写盘 / 写回 undo 通道 / prune 归档 / 回滚 ──
+
+test("真实 fs：确认前 MEMORY/journal/topics 零变更；批准后写回 undo journal 可回滚，90 天归档生效", async () => {
+  const root = await tmpRoot("bp-dream-");
+  const mp = memoryPaths("bot-dream", root);
+  await ensureMemory(mp);
+  const topicsDir = path.join(root, "bots", "bot-dream", "workspace", "memory", "topics");
+  await fs.writeFile(path.join(topicsDir, "fresh.md"), "新鲜话题。", "utf8");
+  await fs.writeFile(path.join(topicsDir, "stale.md"), "陈年话题。", "utf8");
+  await writeJsonAtomic(mp.refsFile, {
+    "topics/fresh.md": new Date(NOW.getTime() - DAY_MS).toISOString(),
+    "topics/stale.md": new Date(NOW.getTime() - 100 * DAY_MS).toISOString(),
+  });
+  const original = await readMemoryIndex(mp);
+  const newIndex = original.replace("## 事实 Facts\n", "## 事实 Facts\n- 项目 X 于 2026-11-04 启动（详见 topics/fresh.md）\n");
+
+  const record: DreamUsageEvent[] = [];
+  const cards = new Map<string, string>();
+  const deps: DreamDeps = {
+    botId: "bot-dream",
+    memory: dreamMemoryPort(mp, () => NOW),
+    model: { async complete() { return newIndex; } },
+    proposals: {
+      async createProposal(input) {
+        const cardId = `card-${cards.size + 1}`;
+        cards.set(cardId, "pending");
+        assert.ok(input.body.includes("stale.md"), "卡体应含归档建议");
+        return { cardId, createdAt: NOW.toISOString() };
+      },
+    },
+    approvals: { async loadCard(cardId) { return { status: cards.get(cardId) ?? "missing" }; } },
+    now: () => NOW,
+    record: (event) => {
+      record.push(event);
+    },
+  };
+
+  const run: DreamRunResult = await runDream(deps);
+  assert.equal(run.reason, "proposed");
+  const cardId = run.cardId!;
+  // 确认前零写盘：MEMORY 不变、journal 未建、topics 未动。
+  assert.equal(await readMemoryIndex(mp), original);
+  await assert.rejects(fs.access(mp.journalFile), { code: "ENOENT" });
+  assert.ok(await fs.access(path.join(topicsDir, "stale.md")).then(() => true, () => false), "stale topic 确认前不归档");
+
+  // 未批准 → 拒绝写回。
+  const refused: DreamApplyResult = await applyDream(deps, { cardId, run });
+  assert.equal(refused.applied, false);
+  assert.equal(refused.reason, "not-approved");
+
+  // 批准 → 写回走 undo journal + prune 归档。
+  cards.set(cardId, "approved");
+  const applied = await applyDream(deps, { cardId, run });
+  assert.equal(applied.applied, true);
+  assert.deepEqual(applied.archived, ["stale.md"]);
+  assert.equal(await readMemoryIndex(mp), newIndex);
+  const archiveDir = path.join(root, "bots", "bot-dream", "workspace", "memory", "archive");
+  assert.ok(await fs.access(path.join(archiveDir, "stale.md")).then(() => true, () => false), "stale 应移入 archive/");
+  assert.ok(await fs.access(path.join(topicsDir, "fresh.md")).then(() => true, () => false), "fresh 应留在 topics/");
+  const journalLines = (await fs.readFile(mp.journalFile, "utf8")).split("\n").filter((line) => line !== "");
+  assert.equal(journalLines.length, 1);
+  const entry = JSON.parse(journalLines[0]!) as { before: string; file: string; kind: string };
+  assert.equal(entry.before, original, "journal 快照=变更前全文");
+  assert.equal(entry.file, memoryIndexFile(mp));
+  assert.equal(entry.kind, "memory-index");
+
+  // undo 可回滚。
+  assert.equal(await undoLast(mp, 1), true);
+  assert.equal(await readMemoryIndex(mp), original);
+  assert.equal(record[0]!.event, "dream.run");
+});
+
+test("applyDream 闸门：卡缺失/卡不匹配/sha 漂移/dream-failed 一律拒绝写回", async () => {
+  const h = makeHarness({ index: OLD_INDEX, topics: { "a.md": "x" }, refs: { "topics/a.md": NOW.toISOString() }, modelReply: MERGED_INDEX });
+  const run = await runDream(h.deps);
+  const approvedRun: DreamRunResult = { ...run, ok: true, reason: "proposed", cardId: "card-1", nextIndexLines: ["- 新条目"] };
+
+  const base = { memory: h.deps.memory, approvals: h.deps.approvals };
+  h.cards[0]!.status = "approved";
+
+  const mismatched = await applyDream(base, { cardId: "card-other", run: approvedRun });
+  assert.equal(mismatched.applied, false);
+  assert.equal(mismatched.reason, "card-mismatch");
+
+  const missing = await applyDream(base, { cardId: "card-404", run: { ...approvedRun, cardId: "card-404" } });
+  assert.equal(missing.applied, false);
+  assert.equal(missing.reason, "card-missing");
+
+  const failed = await applyDream(base, { cardId: "card-1", run: { ...approvedRun, ok: false, reason: "dream-failed", nextIndexLines: null } });
+  assert.equal(failed.applied, false);
+  assert.equal(failed.reason, "dream-failed");
+
+  // sha 漂移（提案后用户改了 MEMORY）→ conflict，不写回。
+  h.memory.index = "# MEMORY\n\n被人改过\n";
+  const conflict = await applyDream(base, { cardId: "card-1", run: approvedRun });
+  assert.equal(conflict.applied, false);
+  assert.equal(conflict.reason, "conflict");
+  assert.equal(h.memory.applyCalls.length, 0);
+});
+
+// ── parseDreamReply 结构校验 ──
+
+test("parseDreamReply：剥围栏 / 截断 200 行 / 空输出与条目归零拒绝", () => {
+  assert.deepEqual(parseDreamReply(OLD_INDEX, "```markdown\n- a\n```"), ["- a"]);
+  const big = Array.from({ length: 205 }, (_, i) => `- 条目 ${i}`).join("\n");
+  assert.equal(parseDreamReply(OLD_INDEX, big).length, 200);
+  assert.throws(() => parseDreamReply(OLD_INDEX, "   \n"), /输出为空/);
+  assert.throws(() => parseDreamReply(OLD_INDEX, "纯散文回复没有条目行"), /不含任何条目行/);
+  assert.deepEqual(parseDreamReply("", "- 首条"), ["- 首条"]);
+});

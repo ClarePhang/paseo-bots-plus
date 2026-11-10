@@ -17,7 +17,12 @@ import {
   flagsSetRpc,
 } from "./shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
-import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir } from "./server/paths.ts";
+import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir } from "./server/paths.ts";
+import { memoryPaths } from "./server/memory.ts";
+import { runDream, applyDream, dreamRunRpc, dreamApplyRpc, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "./server/dream.ts";
+import { ObservatoryBridge } from "./server/bridges/observatory.ts";
+import { PaseoImBridge } from "./server/bridges/paseo-im.ts";
+import { WebhookServer, fileSecretsStore } from "./server/webhook.ts";
 import { appendAudit, tailLines } from "./server/audit.ts";
 import { readJson } from "./server/storage.ts";
 import { computeFlags, recordUsage } from "./server/flag-engine.ts";
@@ -99,6 +104,7 @@ export default function contribute(server: PluginServerContext) {
     const bot = await createBot(registryDir, input);
     await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "create" });
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.create", payload: { botId: bot.id } });
+    syncImTargetsSafe("bots.create");
     // walking skeleton：create 即幂等建主聊天（失败不回滚创建，doctor 可见）。
     try {
       const provisioned = await provisionPrimaryChat(context.paseo, bot, (botId, patch) =>
@@ -123,12 +129,14 @@ export default function contribute(server: PluginServerContext) {
     const bot = await updateBot(registryDir, patch, expectedRevision);
     await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "update" });
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.update", payload: { botId: bot.id, revision: bot.revision } });
+    syncImTargetsSafe("bots.update");
     return { bot };
   });
 
   server.handle(botsArchiveRpc, async ({ id }) => {
     const ok = await archiveBot(registryDir, id);
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.archive", payload: { botId: id, ok } });
+    syncImTargetsSafe("bots.archive");
     return { ok };
   });
 
@@ -195,6 +203,7 @@ export default function contribute(server: PluginServerContext) {
     if (!FLAG_BY_ID.has(id)) throw new Error(`未知 flag：${id}`);
     if (scope === "host") {
       const updated = await saveHostFlag(hostFlagsFile, id, value);
+      syncImTargetsSafe("flags.set.host");
       return { ok: id in updated };
     }
     if (!botId) throw new Error("scope=bot 需要 botId");
@@ -204,6 +213,7 @@ export default function contribute(server: PluginServerContext) {
     if (value === null) delete flags[id];
     else flags[id] = value;
     const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
+    syncImTargetsSafe("flags.set.bot");
     return { ok: bot.flags[id] === value };
   });
 
@@ -228,6 +238,7 @@ export default function contribute(server: PluginServerContext) {
     const bot = await importUpstream(json);
     const created = await createBot(registryDir, bot);
     void settings;
+    syncImTargetsSafe("compat.import");
     return { botId: created.id };
   });
 
@@ -244,37 +255,58 @@ export default function contribute(server: PluginServerContext) {
   // ── P1 集成：scheduler（铁律 5：不依赖 App；自建 tick）+ approvals ──
   const approvals = new ApprovalService({ auditDir, timelineAppend: undefined });
   const runStateFile = (botId: string, routineId: string) => path.join(runsDir, botId, routineId, "state.json");
+
+  // ── P2 桥：F17 observatory 容错读 + F20/F23 targets 注册表（bots-contract/v1 文件契约） ──
+  const observatoryBridge = new ObservatoryBridge(observatoryExportFile);
+  const imBridge = new PaseoImBridge(paseoImTargetsFile);
+  const syncImTargets = async (trigger: string): Promise<void> => {
+    const host = await hostFlags();
+    const states = computeFlags({}, host);
+    const f20 = states.find((f) => f.id === "F20")?.effective ?? false;
+    const f23 = states.find((f) => f.id === "F23")?.effective ?? false;
+    const bots = f20 ? (await listBots(registryDir, host)).map((r) => r.bot) : [];
+    await imBridge.writeFromBots(bots, { f23On: f20 && f23 });
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "bridge", action: "im.targets-sync", payload: { trigger, bots: bots.length, f20, f23 } });
+  };
+  const syncImTargetsSafe = (trigger: string): void => {
+    syncImTargets(trigger).catch((error) => console.warn("[bots-contract] targets 同步失败：", String(error).slice(0, 120)));
+  };
+
+  const enabledRoutines = async () => {
+    const host = await hostFlags();
+    const f05 = computeFlags({}, host).find((f) => f.id === "F05")?.effective ?? true;
+    if (!f05) return [];
+    const rows = await listBots(registryDir, host);
+    return rows
+      .filter((r) => !r.bot.archived && r.bot.primaryChatId)
+      .flatMap((r) =>
+        r.bot.routines
+          .filter((rt) => rt.enabled)
+          .map((rt) => ({
+            botId: r.bot.id,
+            botName: r.bot.name,
+            agentId: r.bot.primaryChatId,
+            routine: {
+              id: rt.id,
+              name: rt.name,
+              prompt: rt.prompt,
+              schedule: rt.schedule as unknown,
+              enabled: rt.enabled,
+              circuitBreaker: rt.circuitBreaker,
+              lease: rt.lease,
+            },
+          })),
+      );
+  };
+
   const scheduler = new Scheduler({
     runsDir,
     auditDir,
     usageDir,
     journalDir,
     proposals: { createProposal: (input) => approvals.propose(input) },
-    enabledRoutines: async () => {
-      const host = await hostFlags();
-      const f05 = computeFlags({}, host).find((f) => f.id === "F05")?.effective ?? true;
-      if (!f05) return [];
-      const rows = await listBots(registryDir, host);
-      return rows
-        .filter((r) => !r.bot.archived && r.bot.primaryChatId)
-        .flatMap((r) =>
-          r.bot.routines
-            .filter((rt) => rt.enabled)
-            .map((rt) => ({
-              botId: r.bot.id,
-              botName: r.bot.name,
-              routine: {
-                id: rt.id,
-                name: rt.name,
-                prompt: rt.prompt,
-                schedule: rt.schedule as unknown,
-                enabled: rt.enabled,
-                circuitBreaker: rt.circuitBreaker,
-                lease: rt.lease,
-              },
-            })),
-        );
-    },
+    enabledRoutines,
+    stopReasons: async (agentId) => (await observatoryBridge.stopReasons()).filter((r) => r.agentId === agentId),
     execute: async (botId, _routineId, prompt) => {
       const conn = await sharedConnection();
       const row = await getBot(registryDir, botId, {});
@@ -290,9 +322,53 @@ export default function contribute(server: PluginServerContext) {
     },
     now: () => new Date(),
   });
+  // ── P2：webhook（F21；127.0.0.1 随机高位端口；secret 一次性展示，轮换经 secrets store） ──
+  const webhookSecrets = fileSecretsStore(secretsDir);
+  const webhook = new WebhookServer({ scheduler, secrets: webhookSecrets });
+  void (async () => {
+    try {
+      for (const ref of await enabledRoutines()) {
+        const { record, created } = await webhookSecrets.ensure(ref.botId, ref.routine.id);
+        if (created) console.warn(`[webhook] 新签发 hook ${record.hookId}（${ref.botId}/${ref.routine.id}）secret（仅此一次展示）：${record.secret}`);
+      }
+      await webhook.start();
+      console.warn(`[webhook] listening 127.0.0.1:${webhook.port}`);
+    } catch (error) {
+      console.warn("[webhook] 启动失败：", String(error).slice(0, 120));
+    }
+  })();
+
+  // ── P2：/dream 手动 MVP（F26 默认关；开才可手动触发；确认前零写盘，写回走 undo journal） ──
+  const f26On = async (): Promise<boolean> => {
+    const host = await hostFlags();
+    return computeFlags({}, host).find((f) => f.id === "F26")?.effective ?? false;
+  };
+  const dreamDepsFor = async (botId: string): Promise<DreamDeps> => {
+    const row = await getBot(registryDir, botId, {});
+    if (!row) throw new Error(`bot 不存在：${botId}`);
+    const conn = await sharedConnection();
+    return {
+      botId,
+      memory: dreamMemoryPort(memoryPaths(botId, dataRoot)),
+      model: daemonDreamModel(conn, { provider: row.bot.provider, model: row.bot.dreamModel ?? row.bot.model ?? "", cwd: workspaceDir(botId) }),
+      proposals: { createProposal: (input) => approvals.propose(input) },
+      approvals: { loadCard: (cardId) => readJson(path.join(dataRoot, "approvals", botId, `${cardId}.json`)) },
+      record: (e) => recordUsage(usageDir, { flag: "F15", botId, event: "triggered", outcome: e.outcome, latencyMs: e.latencyMs, value: "dream.run" }),
+    };
+  };
+  server.handle(dreamRunRpc, async ({ botId }) => {
+    if (!(await f26On())) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    return runDream(await dreamDepsFor(botId));
+  });
+  server.handle(dreamApplyRpc, async ({ botId, cardId, run }) => {
+    if (!(await f26On())) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    return applyDream(await dreamDepsFor(botId), { cardId, run });
+  });
+
   scheduler.start();
 
   return async () => {
+    await webhook.close();
     await scheduler.stop();
   };
 }

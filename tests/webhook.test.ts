@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  WebhookServer,
+  hookIdOf,
+  signatureFor,
+  type HookSecretRecord,
+  type SecretsStore,
+  type WebhookScheduler,
+} from "../server/webhook.ts";
+
+const SECRET = "unit-test-secret";
+
+function hookRecord(botId = "bot-1", routineId = "r1"): HookSecretRecord {
+  return { hookId: hookIdOf(botId, routineId), botId, routineId, secret: SECRET, createdAt: "2026-11-11T00:00:00.000Z" };
+}
+
+/** 内存版 secrets（测试假注入：不落盘、不做真实随机）。 */
+function memorySecrets(records: HookSecretRecord[]): SecretsStore {
+  const byId = new Map(records.map((r) => [r.hookId, r]));
+  return {
+    get: async (hookId) => byId.get(hookId) ?? null,
+    ensure: async (botId, routineId) => {
+      const hookId = hookIdOf(botId, routineId);
+      const existing = byId.get(hookId);
+      if (existing) return { record: existing, created: false };
+      const record: HookSecretRecord = { hookId, botId, routineId, secret: SECRET, createdAt: "2026-11-11T00:00:00.000Z" };
+      byId.set(hookId, record);
+      return { record, created: true };
+    },
+    rotate: async (hookId) => byId.get(hookId) ?? null,
+    all: async () => [...byId.values()],
+  };
+}
+
+/** 调度器 spy：记录 runNow 调用；impl 控制返回值（默认可触发）。 */
+function spyScheduler(impl: (botId: string, routineId: string) => Promise<boolean> = async () => true): {
+  scheduler: WebhookScheduler;
+  calls: { botId: string; routineId: string }[];
+} {
+  const calls: { botId: string; routineId: string }[] = [];
+  return {
+    calls,
+    scheduler: {
+      runNow: async (botId, routineId) => {
+        calls.push({ botId, routineId });
+        return impl(botId, routineId);
+      },
+    },
+  };
+}
+
+function signedHeaders(body: string): Record<string, string> {
+  return { "content-type": "text/plain", "x-bots-signature": signatureFor(SECRET, body) };
+}
+
+const postHook = (port: number, hookId: string, body: string, headers: Record<string, string>): Promise<Response> =>
+  fetch(`http://127.0.0.1:${port}/hooks/${hookId}`, { method: "POST", headers, body });
+
+/** 随机高位端口起服 → 跑断言 → 收尾关连接。 */
+async function withServer(scheduler: WebhookScheduler, secrets: SecretsStore, fn: (port: number) => Promise<void>): Promise<void> {
+  const server = new WebhookServer({ scheduler, secrets });
+  await server.start();
+  try {
+    await fn(server.port);
+  } finally {
+    await server.close();
+  }
+}
+
+test("GET /health → {ok:true}", async () => {
+  await withServer(spyScheduler().scheduler, memorySecrets([]), async (port) => {
+    const res = await fetch(`http://127.0.0.1:${port}/health`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+  });
+});
+
+test("未知 hook → 404", async () => {
+  await withServer(spyScheduler().scheduler, memorySecrets([]), async (port) => {
+    const res = await postHook(port, hookIdOf("ghost", "none"), "x", signedHeaders("x"));
+    assert.equal(res.status, 404);
+    assert.deepEqual(await res.json(), { ok: false, error: "unknown-hook" });
+  });
+});
+
+test("签名正确 → 200 并触发调度器（spy 记录 botId/routineId）", async () => {
+  const rec = hookRecord("bot-1", "r1");
+  const { scheduler, calls } = spyScheduler();
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const res = await postHook(port, rec.hookId, "hello", signedHeaders("hello"));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+  });
+  assert.deepEqual(calls, [{ botId: "bot-1", routineId: "r1" }]);
+});
+
+test("签名错误 → 401，且不触发调度器", async () => {
+  const rec = hookRecord();
+  const { scheduler, calls } = spyScheduler();
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const res = await postHook(port, rec.hookId, "hello", { "x-bots-signature": "deadbeef" });
+    assert.equal(res.status, 401);
+    assert.deepEqual(await res.json(), { ok: false, error: "bad-signature" });
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("限流：同 hook 第 11 次 → 429（前 10 次 200）", async () => {
+  const rec = hookRecord();
+  const { scheduler, calls } = spyScheduler();
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    for (let i = 1; i <= 10; i++) {
+      const body = `m${i}`;
+      const res = await postHook(port, rec.hookId, body, signedHeaders(body));
+      assert.equal(res.status, 200, `第 ${i} 次应放行`);
+    }
+    const eleventh = await postHook(port, rec.hookId, "m11", signedHeaders("m11"));
+    assert.equal(eleventh.status, 429);
+    assert.deepEqual(await eleventh.json(), { ok: false, error: "rate-limited" });
+  });
+  assert.equal(calls.length, 10);
+});
+
+test("并发：未完成 3 个时第 4 个 → 429；放行后前 3 个 200", async () => {
+  const rec = hookRecord();
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  let inFlight = 0;
+  const scheduler: WebhookScheduler = {
+    runNow: async () => {
+      inFlight++;
+      if (inFlight === 3) started.resolve();
+      try {
+        await gate.promise;
+        return true;
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const first3 = [1, 2, 3].map((n) => postHook(port, rec.hookId, `c${n}`, signedHeaders(`c${n}`)));
+    await started.promise;
+    const fourth = await postHook(port, rec.hookId, "c4", signedHeaders("c4"));
+    assert.equal(fourth.status, 429);
+    assert.deepEqual(await fourth.json(), { ok: false, error: "concurrency-limited" });
+    gate.resolve();
+    for (const res of await Promise.all(first3)) {
+      assert.equal(res.status, 200);
+    }
+  });
+});
+
+test("body 超 256KB → 413，且不触发调度器", async () => {
+  const rec = hookRecord();
+  const { scheduler, calls } = spyScheduler();
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const body = "x".repeat(256 * 1024 + 1);
+    const res = await postHook(port, rec.hookId, body, signedHeaders(body));
+    assert.equal(res.status, 413);
+    assert.deepEqual(await res.json(), { ok: false, error: "body-too-large" });
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("文本超 48k → 413（字节在限内、签名有效）", async () => {
+  const rec = hookRecord();
+  const { scheduler, calls } = spyScheduler();
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const body = "y".repeat(48_001);
+    const res = await postHook(port, rec.hookId, body, signedHeaders(body));
+    assert.equal(res.status, 413);
+    assert.deepEqual(await res.json(), { ok: false, error: "text-too-large" });
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("调度器拒绝触发（未启用/持租约）→ 409", async () => {
+  const rec = hookRecord();
+  const { scheduler, calls } = spyScheduler(async () => false);
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const res = await postHook(port, rec.hookId, "hello", signedHeaders("hello"));
+    assert.equal(res.status, 409);
+    assert.deepEqual(await res.json(), { ok: false, error: "not-runnable" });
+  });
+  assert.equal(calls.length, 1);
+});
