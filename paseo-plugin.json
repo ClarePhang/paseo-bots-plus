@@ -1,0 +1,12 @@
+{
+  "id": "bots-plus",
+  "name": "Bots Plus",
+  "description": "Personal bots for Paseo: flags-first features, routines, memory, approvals, skills/MCP library, and bridges to paseo-im and Agent Observatory.",
+  "requirements": {
+    "paseo": ">=0.15.2 <0.16.0"
+  },
+  "build": [
+    ["npm", "ci", "--omit=dev", "--ignore-scripts"]
+  ],
+  "media": []
+}
