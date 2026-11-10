@@ -2,6 +2,7 @@
 import { effectiveFlags, FLAG_BY_ID } from "../shared/flags.ts";
 import type { FlagDef } from "../shared/flags.ts";
 import { appendLine } from "./storage.ts";
+import { currentWeek } from "./usage.ts";
 import path from "node:path";
 
 export interface FlagState {
@@ -38,22 +39,10 @@ export async function recordUsage(
   entry: { flag: string; botId: string; event: string; outcome?: "ok" | "fail"; latencyMs?: number; value?: unknown; ts?: string },
 ) {
   const ts = entry.ts ?? new Date().toISOString();
-  const week = isoWeek(ts);
+  const week = currentWeek(new Date(ts));
   const file = path.join(usageDir, `${week}.jsonl`);
   await appendLine(
     file,
     JSON.stringify({ flag: entry.flag, botId: entry.botId, event: entry.event, outcome: entry.outcome ?? null, latencyMs: entry.latencyMs ?? null, value: entry.value ?? null, ts }),
   );
-}
-
-function isoWeek(ts: string) {
-  const d = new Date(ts);
-  const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-  const dayNum = (target.getUTCDay() + 6) % 7;
-  target.setUTCDate(target.getUTCDate() - dayNum + 3);
-  const firstThursday = new Date(Date.UTC(target.getUTCFullYear(), 0, 4));
-  const firstDayNum = (firstThursday.getUTCDay() + 6) % 7;
-  firstThursday.setUTCDate(firstThursday.getUTCDate() - firstDayNum + 3);
-  const week = 1 + Math.round((target.getTime() - firstThursday.getTime()) / (7 * 24 * 3600 * 1000));
-  return `${target.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }

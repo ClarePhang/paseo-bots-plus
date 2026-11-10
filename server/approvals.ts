@@ -1,0 +1,113 @@
+/** F08 提案卡/审批（timeline row + 控制面 pending 存储）。F09 白名单自动放行配合 policy-gate。 */
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { ProposalInput, ProposalCard } from "../shared/ports.ts";
+import { dataRoot } from "./paths.ts";
+import { readJson, writeJsonAtomic } from "./storage.ts";
+import { appendAudit } from "./audit.ts";
+import { nowIso } from "./time.ts";
+
+export interface ApprovalDeps {
+  auditDir: string;
+  /** timeline row append（pluginTimelineItems）；缺省=仅控制面存储不落时间线。 */
+  timelineAppend?: (input: { botId: string; cardId: string; title: string; body: string }) => Promise<void>;
+}
+
+export interface PendingCard extends ProposalCard {
+  input: ProposalInput;
+  status: "pending" | "approved" | "rejected";
+  decidedAt?: string;
+  note?: string;
+}
+
+/** 控制面存储（02 §3.1）：approvals/<botId>/<cardId>.json，与 registry/audit 同层，bot cwd 外。 */
+const cardsRoot = path.join(dataRoot, "approvals");
+
+async function listBotDirs(): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(cardsRoot, { withFileTypes: true });
+    return entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export class ApprovalService {
+  private deps: ApprovalDeps;
+  private lastCardTs = 0;
+
+  constructor(deps: ApprovalDeps) {
+    this.deps = deps;
+  }
+
+  /** 进程内单调时间戳：同毫秒连续 propose 不撞 cardId（仍保持 card-<ts36> 形态）。 */
+  private nextCardTs(): number {
+    const ts = Math.max(Date.now(), this.lastCardTs + 1);
+    this.lastCardTs = ts;
+    return ts;
+  }
+
+  /** 提案卡：状态 pending 落控制面；timelineAppend 缺省跳过；审计行先于动作（F11）。 */
+  async propose(input: ProposalInput): Promise<ProposalCard> {
+    const cardId = `card-${this.nextCardTs().toString(36)}`;
+    const createdAt = nowIso();
+    await appendAudit(this.deps.auditDir, {
+      ts: createdAt,
+      actor: "approvals",
+      action: "propose",
+      payload: { botId: input.botId, cardId, kind: input.kind, title: input.title },
+    });
+    const card: PendingCard = { cardId, createdAt, input, status: "pending" };
+    await writeJsonAtomic(path.join(cardsRoot, input.botId, `${cardId}.json`), card);
+    if (this.deps.timelineAppend) {
+      await this.deps.timelineAppend({ botId: input.botId, cardId, title: input.title, body: input.body });
+    }
+    return { cardId, createdAt };
+  }
+
+  /** 审批：仅 pending 可决；approve→applied=true，reject→applied=false；
+   * 重复 decide 幂等（不改状态、不追加审计）返回 applied=false。 */
+  async decide(cardId: string, approve: boolean, note?: string): Promise<{ applied: boolean }> {
+    let botId: string | undefined;
+    let card: PendingCard | null = null;
+    for (const dir of await listBotDirs()) {
+      const found = await readJson<PendingCard>(path.join(cardsRoot, dir, `${cardId}.json`));
+      if (found) {
+        botId = dir;
+        card = found;
+        break;
+      }
+    }
+    if (!card || !botId) throw new Error(`提案卡不存在：${cardId}`);
+    if (card.status !== "pending") return { applied: false };
+    await appendAudit(this.deps.auditDir, {
+      ts: nowIso(),
+      actor: "approvals",
+      action: "decide",
+      payload: { botId, cardId, approve, note: note ?? null },
+    });
+    const updated: PendingCard = {
+      ...card,
+      status: approve ? "approved" : "rejected",
+      decidedAt: nowIso(),
+      note,
+    };
+    await writeJsonAtomic(path.join(cardsRoot, botId, `${cardId}.json`), updated);
+    return { applied: approve };
+  }
+
+  /** 全部 pending 卡（跨 bot；按 createdAt 升序）。 */
+  async pending(): Promise<PendingCard[]> {
+    const pending: PendingCard[] = [];
+    for (const dir of await listBotDirs()) {
+      const botDir = path.join(cardsRoot, dir);
+      for (const name of await fs.readdir(botDir)) {
+        if (!name.endsWith(".json")) continue;
+        const card = await readJson<PendingCard>(path.join(botDir, name));
+        if (card?.status === "pending") pending.push(card);
+      }
+    }
+    return pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+}

@@ -17,8 +17,9 @@ import {
   flagsSetRpc,
 } from "./shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
-import { auditDir, dataRoot, registryDir, usageDir } from "./server/paths.ts";
+import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir } from "./server/paths.ts";
 import { appendAudit, tailLines } from "./server/audit.ts";
+import { readJson } from "./server/storage.ts";
 import { computeFlags, recordUsage } from "./server/flag-engine.ts";
 import { archiveBot, createBot, getBot, listBots, updateBot } from "./server/registry.ts";
 import { exportUpstream, importUpstream } from "./server/compat.ts";
@@ -27,6 +28,8 @@ import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
 import { sharedConnection } from "./server/daemon-client.ts";
 import { decision } from "./server/policy-gate.ts";
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
+import { Scheduler, type RoutineRef } from "./server/scheduler.ts";
+import { ApprovalService } from "./server/approvals.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
 
@@ -238,7 +241,59 @@ export default function contribute(server: PluginServerContext) {
     return { lines: await tailLines(auditDir, n) };
   });
 
-  // 占位：P0 步骤 4 的 walking skeleton 将在 create/primary chat 建立后接 botsDefaults 投影。
-  return () => {};
+  // ── P1 集成：scheduler（铁律 5：不依赖 App；自建 tick）+ approvals ──
+  const approvals = new ApprovalService({ auditDir, timelineAppend: undefined });
+  const runStateFile = (botId: string, routineId: string) => path.join(runsDir, botId, routineId, "state.json");
+  const scheduler = new Scheduler({
+    runsDir,
+    auditDir,
+    usageDir,
+    journalDir,
+    proposals: { createProposal: (input) => approvals.propose(input) },
+    enabledRoutines: async () => {
+      const host = await hostFlags();
+      const f05 = computeFlags({}, host).find((f) => f.id === "F05")?.effective ?? true;
+      if (!f05) return [];
+      const rows = await listBots(registryDir, host);
+      return rows
+        .filter((r) => !r.bot.archived && r.bot.primaryChatId)
+        .flatMap((r) =>
+          r.bot.routines
+            .filter((rt) => rt.enabled)
+            .map((rt) => ({
+              botId: r.bot.id,
+              botName: r.bot.name,
+              routine: {
+                id: rt.id,
+                name: rt.name,
+                prompt: rt.prompt,
+                schedule: rt.schedule as unknown,
+                enabled: rt.enabled,
+                circuitBreaker: rt.circuitBreaker,
+                lease: rt.lease,
+              },
+            })),
+        );
+    },
+    execute: async (botId, _routineId, prompt) => {
+      const conn = await sharedConnection();
+      const row = await getBot(registryDir, botId, {});
+      if (!row?.bot.primaryChatId) throw new Error(`bot ${botId} 无主聊天（未 provision）`);
+      await sendPrompt(conn.api, row.bot.primaryChatId, prompt);
+      await recordUsage(usageDir, { flag: "F05", botId, event: "triggered", outcome: "ok" });
+      // writeOccurred 真值在 policyGate/对账三层置位接入后由 run 管线写入；当前返回 false。
+      return { writeOccurred: false };
+    },
+    isRunning: async (botId, routineId) => {
+      const state = await readJson<{ state: string }>(runStateFile(botId, routineId));
+      return state?.state === "running";
+    },
+    now: () => new Date(),
+  });
+  scheduler.start();
+
+  return async () => {
+    await scheduler.stop();
+  };
 }
 
