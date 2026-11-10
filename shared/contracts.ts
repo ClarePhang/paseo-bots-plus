@@ -86,13 +86,13 @@ export const doctorRunRpc = defineRpc({
 
 /** ── compat.importUpstream / exportUpstream ── */
 export const compatImportUpstreamRpc = defineRpc({
-  name: "compat.importUpstream",
+  name: "compat.import-upstream",
   input: z.object({ json: z.string() }),
   output: z.object({ botId: z.string() }),
 });
 
 export const compatExportUpstreamRpc = defineRpc({
-  name: "compat.exportUpstream",
+  name: "compat.export-upstream",
   input: idInput,
   output: z.object({ json: z.string() }),
 });
