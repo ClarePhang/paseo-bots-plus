@@ -1,9 +1,180 @@
+import { defineSettings } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import path from "node:path";
+import { z } from "zod";
+import {
+  auditTailRpc,
+  botsArchiveRpc,
+  botsCreateRpc,
+  botsGetRpc,
+  botsListRpc,
+  botsUpdateRpc,
+  compatExportUpstreamRpc,
+  compatImportUpstreamRpc,
+  doctorRunRpc,
+  flagsListRpc,
+  flagsSetRpc,
+} from "./shared/contracts.ts";
+import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
+import { auditDir, dataRoot, registryDir, usageDir } from "./server/paths.ts";
+import { appendAudit, tailLines } from "./server/audit.ts";
+import { computeFlags, recordUsage } from "./server/flag-engine.ts";
+import { archiveBot, createBot, getBot, listBots, updateBot } from "./server/registry.ts";
+import { exportUpstream, importUpstream } from "./server/compat.ts";
+import { collectDoctor } from "./server/doctor.ts";
+import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
 
-// P0 walking skeleton stub。
-// P0 步骤 2–3 将按 04-execution §7 / 02-design §3.6 落地：
-//   contracts（★ 6 族 11 法）、storage（原子写+乐观锁 revision）、audit（哈希链）、
-//   flag-engine（effective 闭包+用量事件）、registry、compat（上游 golden fixture）、doctor、daemon-client。
-export default function contribute(_server: PluginServerContext) {
+const hostFlagsFile = path.join(dataRoot, "flags.json");
+
+const botsPlusSettings = defineSettings({
+  id: "bots-plus",
+  scope: "host",
+  version: 1,
+  schema: z
+    .object({
+      botDefaults: z
+        .object({ provider: z.string().default(""), model: z.string().nullable().default("") })
+        .strict()
+        .default({ provider: "", model: null }),
+    })
+    .strict(),
+});
+
+/** F10 开启时的创建/更新 clamp（v1.3 规则③；①modeId/②preapproved 的实现随 P1 补，此处为 providerOptions 规则）。 */
+function clampProviderOptions(providerOptions: Record<string, unknown>, f10Effective: boolean) {
+  if (!f10Effective) return;
+  if ("approval_policy" in providerOptions && providerOptions.approval_policy === "never") {
+    throw new Error("F10 开启：providerOptions.approval_policy='never' 会关闭审批网关，已拒绝（clamp 规则③）");
+  }
+}
+
+export default function contribute(server: PluginServerContext) {
+  const settings = server.registerSettings(botsPlusSettings);
+
+  const hostFlags = () => loadHostFlags(hostFlagsFile);
+  const bridgeHealth = async () => {
+    const host = await hostFlags();
+    const states = computeFlags({}, host);
+    const on = (id: string) => (states.find((s) => s.id === id)?.effective ? "ready" : "未启用");
+    return { "paseo-im(F20)": on("F20"), "observatory(F17)": on("F17") } as Record<string, string>;
+  };
+
+  server.handle(botsListRpc, async () => {
+    const host = await hostFlags();
+    const rows = await listBots(registryDir, host);
+    return {
+      bots: rows.map(({ bot, flags }) => ({
+        id: bot.id,
+        name: bot.name,
+        title: bot.title,
+        archived: bot.archived,
+        effectiveFlags: Object.fromEntries(flags.map((f) => [f.id, f.effective])),
+        unmetRequires: Object.fromEntries(flags.filter((f) => f.requiresUnmet.length > 0).map((f) => [f.id, f.requiresUnmet])),
+        source: "registry",
+      })),
+    };
+  });
+
+  server.handle(botsGetRpc, async ({ id }) => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, id, host);
+    if (!row) throw new Error(`bot 不存在：${id}`);
+    return {
+      bot: row.bot,
+      effectiveFlags: Object.fromEntries(row.flags.map((f) => [f.id, f.effective])),
+    };
+  });
+
+  server.handle(botsCreateRpc, async ({ bot: input }) => {
+    const host = await hostFlags();
+    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
+    clampProviderOptions(input.providerOptions ?? {}, f10);
+    const bot = await createBot(registryDir, input);
+    await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "create" });
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.create", payload: { botId: bot.id } });
+    return { bot };
+  });
+
+  server.handle(botsUpdateRpc, async ({ bot: patch, expectedRevision }) => {
+    const host = await hostFlags();
+    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
+    if (patch.providerOptions) clampProviderOptions(patch.providerOptions, f10);
+    const bot = await updateBot(registryDir, patch, expectedRevision);
+    await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "update" });
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.update", payload: { botId: bot.id, revision: bot.revision } });
+    return { bot };
+  });
+
+  server.handle(botsArchiveRpc, async ({ id }) => {
+    const ok = await archiveBot(registryDir, id);
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.archive", payload: { botId: id, ok } });
+    return { ok };
+  });
+
+  server.handle(flagsListRpc, async ({ botId }) => {
+    const host = await hostFlags();
+    const botFlags = botId ? (await getBot(registryDir, botId, host))?.bot.flags ?? {} : {};
+    return {
+      flags: computeFlags(botFlags, host, FLAGS).map((s) => ({
+        id: s.id,
+        effective: s.effective,
+        source: s.source,
+        requiresUnmet: s.requiresUnmet,
+      })),
+    };
+  });
+
+  server.handle(flagsSetRpc, async ({ scope, botId, id, value }) => {
+    if (!FLAG_BY_ID.has(id)) throw new Error(`未知 flag：${id}`);
+    if (scope === "host") {
+      const updated = await saveHostFlag(hostFlagsFile, id, value);
+      return { ok: id in updated };
+    }
+    if (!botId) throw new Error("scope=bot 需要 botId");
+    const current = await getBot(registryDir, botId, {});
+    if (!current) throw new Error(`bot 不存在：${botId}`);
+    const flags = { ...current.bot.flags };
+    if (value === null) delete flags[id];
+    else flags[id] = value;
+    const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
+    return { ok: bot.flags[id] === value };
+  });
+
+  server.handle(doctorRunRpc, async () => {
+    const host = await hostFlags();
+    const report = await collectDoctor({
+      auditDir,
+      botFlags: {},
+      hostFlags: host,
+      defs: FLAGS,
+      bridgeHealth: await bridgeHealth(),
+    });
+    return {
+      flags: report.flags,
+      auditTail: report.auditTail,
+      circuitStates: report.circuitStates,
+      bridgeHealth: report.bridgeHealth,
+    };
+  });
+
+  server.handle(compatImportUpstreamRpc, async ({ json }) => {
+    const bot = await importUpstream(json);
+    const created = await createBot(registryDir, bot);
+    void settings;
+    return { botId: created.id };
+  });
+
+  server.handle(compatExportUpstreamRpc, async ({ id }) => {
+    const row = await getBot(registryDir, id, {});
+    if (!row) throw new Error(`bot 不存在：${id}`);
+    return { json: JSON.stringify(exportUpstream(row.bot), null, 2) };
+  });
+
+  server.handle(auditTailRpc, async ({ n }) => {
+    return { lines: await tailLines(auditDir, n) };
+  });
+
+  // 占位：P0 步骤 4 的 walking skeleton 将在 create/primary chat 建立后接 botsDefaults 投影。
   return () => {};
 }
+

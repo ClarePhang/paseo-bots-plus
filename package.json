@@ -1,6 +1,7 @@
 {
   "name": "paseo-bots-plus",
   "version": "0.1.0",
+  "type": "module",
   "description": "Personal bots for Paseo: flags-first features, routines, memory, approvals, skills/MCP library, bridges to paseo-im and Agent Observatory.",
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
