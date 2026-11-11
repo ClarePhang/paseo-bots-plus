@@ -42,7 +42,10 @@ SOFTWARE.
 
 | 批次 | 引入文件（自快照） | 用途 |
 |---|---|---|
-| （暂无——U 批拷码时登记） | | |
+| U1（加速·窗口期） | `client/controls/`（源：reference/paseo-bots@0.2.0 `client/panel/controls.tsx` + native/theme/typography/Menu；**Tooltip 未移植**——DOM 气泡实现，按 RN 纪律剔除，hover 提示能力随 web.ts 桥评估） | E 批 UI 质量底座（编辑器族共用） |
+| U 批（advisor 放行） | `client/avatar.tsx`（源：reference/paseo-bots@0.2.0 `shared/avatar.ts` + `shared/pixel.ts` 子集 + `client/Avatar.tsx`） | bot 卡片/详情像素头像渲染器（确定性 seed→sprite） |
+| T1（加速·窗口期） | `client/pixel/`、`client/motion.tsx`、`client/wake.ts`、`client/office-model.ts`（源：third_party/agent-lobby@0.1.6 `client/pixel`、`motion.tsx`、`wake.ts`、`ui.tsx` 呼吸/淡入、`scene-model.ts` crispScale/snap、`office-model.ts`+测试） | P3 teams 办公室渲染底座 |
+| T2（加速·窗口期） | `client/model.ts`、`client/crew-state.ts`、`client/feed-plan.ts`、`client/feed-hub.ts`、`client/use-feed.ts`、`client/office-view.tsx`、`client/office-panel.tsx`（源：同快照 `model.ts`、`directory-controller.ts`/`use-directory.ts`、`feed-plan.ts`、`feed-hub.ts`、`use-feed.ts`、`office.tsx`/`scene-model.ts`/`backdrop`、`crew-view.tsx`/`header-buttons.ts`；**feed 语义修正：slot=共享 list 流注意力位+timeline.refetch 回填，替代被 daemon 门控的 per-agent 订阅**） | 办公室视图+订阅层 |
 
 ## 3. nanoMuse（思想来源）
 

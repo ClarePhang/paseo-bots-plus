@@ -1,0 +1,594 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import { usePaseo, type PluginClientContext, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { FlatList, PixelRatio, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { botsListRpc } from "../shared/contracts.ts";
+import { useRpcPoll } from "./use-rpc-poll.ts";
+import { useCrew, useShown, useWake, type Crew } from "./crew-state.ts";
+import {
+  STATE_LABEL,
+  STATE_ORDER,
+  activityAt,
+  botVisitors,
+  buildBotForest,
+  countStates,
+  crewState,
+  displayModel,
+  displayTitle,
+  formatAge,
+  groupByBot,
+  nextAgeChange,
+  seatedBotRoots,
+  summary,
+  visitorSpots,
+  type BotGroup,
+  type BotSummary,
+  type CrewNode,
+} from "./model.ts";
+import { MotionPaused, useReducedMotion } from "./motion.tsx";
+import {
+  isDormant,
+  layoutOffice,
+  nextPresenceChange,
+  presences as presencesOf,
+  shareOffice,
+  sharePresences,
+  type Office,
+  type Presence,
+  type Visitor,
+} from "./office-model.ts";
+import { candidatesOf, isWanted, type FeedCandidate } from "./feed-plan.ts";
+import { useFeed } from "./use-feed.ts";
+import { OfficeScene, indexNodes, officeScale, stateColor, zoomStep, type SceneScale } from "./office-view.tsx";
+import { nextWake, paneShown } from "./wake.ts";
+import { recall, remember } from "./web.ts";
+
+/**
+ * Bots+ 办公室面板：标题、摘要、办公室/列表两态、缩放记忆（降级：读不到记忆就自动）
+ * 与宿主不显示时的停帧。面板壳而已——场景在 office-view.tsx，模型在 model.ts。
+ *
+ * ┌─────────────────────────────────────────────────────────────────────────┐
+ * │ index.client.tsx 注册片段（U4 集成线使用；本文件不做注册）                  │
+ * └─────────────────────────────────────────────────────────────────────────┘
+ *
+ * 办公室是多 bot 的团队视图，按 02-design §3.9 归 F24（团队/Chief-of-Staff，
+ * smart 环默认 OFF，requires F33）。host 级门控：F24 未开启时不注册。
+ *
+ *   import type { PluginClientContext } from "@getpaseo/plugin/client";
+ *   import { flagsListRpc } from "../shared/contracts.ts";
+ *   import { OfficePanel } from "./client/office-panel.tsx";
+ *
+ *   function registerOffice(client: PluginClientContext): () => void {
+ *     const removers: Array<() => void> = [];
+ *     let cancelled = false;
+ *     // host 作用域的生效 flags（botId=null）。F24 未满足依赖时 doctor 会标红，
+ *     // 这里只看生效值：requires 未满足 ⇒ effective=false ⇒ 不注册。
+ *     void client.rpc(flagsListRpc, { botId: null }).then((result) => {
+ *       if (cancelled) return;
+ *       const f24 = result.flags.find((flag) => flag.id === "F24")?.effective ?? false;
+ *       if (!f24) return;
+ *       removers.push(
+ *         client.addWorkspacePanel({
+ *           id: "bots-plus-office",
+ *           title: "Bots+ 办公室",
+ *           icon: "Bot",
+ *           // explorer 侧栏旁的工作室面板；要全宽 surface 另议（v1 不做）。
+ *           locations: ["explorer"],
+ *           Component: (props) => <OfficePanel {...props} client={client} />,
+ *         }),
+ *       );
+ *     }).catch(() => {
+ *       // flags RPC 失败 = 服务端没起来：不注册，等下一次插件 reload。
+ *     });
+ *     return () => {
+ *       cancelled = true;
+ *       for (const remove of removers) remove();
+ *     };
+ *   }
+ *
+ * 头部按钮（可选，建议同一 F24 门控内注册；addHeaderButton 按 workspace 逐个注册，
+ * workspaceId 从工作区上下文来，contribute() 阶段没有——挂在面板组件挂载后注册最稳）：
+ *
+ *   // 在 OfficePanel 内（或一个专用小组件里）：
+ *   useEffect(() => {
+ *     const button = client.addHeaderButton({
+ *       id: "bots-plus-office",
+ *       workspaceId,                              // PluginWorkspacePanelProps.workspaceId
+ *       button: {
+ *         title: "Bots+ 办公室",
+ *         icon: "Bot",
+ *         behavior: { kind: "action", onPress: () => client.openPanel("bots-plus-office", { workspaceId }) },
+ *       },
+ *     });
+ *     return () => button.remove();
+ *   }, [client, workspaceId]);
+ *
+ * F24 变档的实时性：注册以 host flags 快照为准，变档后下一次插件 reload 生效；
+ * 若 U4 要即时收起，用 registration.update({ visible: f24 }) 轮询/事件驱动——v1 不做。
+ */
+
+type Mode = "office" | "list";
+
+const NOBODY: ReadonlySet<string> = new Set();
+const botsPollMs = 5_000;
+/** Storage 里读回来的缩放：一个正的像素数才算数，读不到就交给自动。 */
+const ZOOM_MAX = 100_000;
+
+/** What `client` the panel needs: the RPC face only. */
+export interface OfficePanelProps extends PluginWorkspacePanelProps {
+  client: PluginClientContext;
+}
+
+export function OfficePanel({ theme, host, layout, navigation, client }: OfficePanelProps) {
+  const { colors } = theme;
+  const paseo = usePaseo();
+  const [size, setSize] = useState({ view: 0, height: 0, scene: 0 });
+  // The host keeps a pane mounted behind another tab; then nothing here runs.
+  const shown = useShown(paneShown(size.view, size.height));
+  const crew = useCrew(paseo, shown);
+  // The bots list costs an RPC: it is polled only while the pane can show it.
+  const bots = useRpcPoll(client, botsListRpc, {}, shown ? botsPollMs : null);
+  const reducedMotion = useReducedMotion();
+
+  // 窄屏没有办公室：列表就是全部，也没有切换按钮可回到办公室。
+  const [mode, setMode] = useState<Mode>(layout.compact ? "list" : "office");
+  useEffect(() => {
+    if (layout.compact) setMode("list");
+  }, [layout.compact]);
+  const zoomKey = "office.zoom.panel";
+  const [zoom, setZoomState] = useState<number | null>(() => {
+    const text = recall(zoomKey);
+    const value = text === null ? Number.NaN : Number(text);
+    return Number.isFinite(value) && value > 0 && value < ZOOM_MAX ? value : null;
+  });
+  const setZoom = useCallback(
+    (next: number | null) => {
+      setZoomState(next);
+      remember(zoomKey, next === null ? null : String(next));
+    },
+    [zoomKey],
+  );
+
+  // Time moves here only when something drawn depends on it: see `wakeAt`.
+  const [turn, setTurn] = useState(0);
+  const now = useMemo(() => Date.now(), [turn, crew.agents, shown]);
+
+  const botsMap = useMemo<ReadonlyMap<string, BotSummary>>(() => {
+    const out = new Map<string, BotSummary>();
+    for (const bot of bots.data?.bots ?? []) out.set(bot.id, bot);
+    return out;
+  }, [bots.data]);
+
+  const roots = useMemo(() => buildBotForest(crew.agents.values(), null), [crew.agents]);
+  const nodes = useMemo(() => indexNodes(roots), [roots]);
+  const counts = useMemo(() => countStates(roots), [roots]);
+  const groups = useMemo(() => groupByBot(roots, botsMap), [roots, botsMap]);
+
+  const office = mode === "office";
+  // Small in a side pane, larger in a wide one, or the size picked by hand.
+  const pixelRatio = PixelRatio.get();
+  const fitted = officeScale(size.view, size.scene, pixelRatio, zoom);
+  const scale: SceneScale = useMemo(() => fitted, [fitted.scale, fitted.widthTiles]);
+  const zoomOut = zoomStep(scale.scale, -1, size.scene, pixelRatio);
+  const zoomIn = zoomStep(scale.scale, 1, size.scene, pixelRatio);
+
+  // A closed chat has no desk, but it keeps the one it had until it has walked out of the door.
+  const [left, setLeft] = useState<ReadonlySet<string>>(NOBODY);
+  // The bot whose cabinet was pressed in the office: the list it opens shows that bot alone.
+  const [closedBot, setClosedBot] = useState<string | null>(null);
+  const seatedBefore = useRef<ReadonlySet<string>>(NOBODY);
+  const holding = useMemo(() => {
+    if (!office || reducedMotion) return NOBODY;
+    const out = new Set<string>();
+    for (const [id, node] of nodes) {
+      if (node.state === "closed" && seatedBefore.current.has(id) && !left.has(id)) out.add(id);
+    }
+    return out.size > 0 ? out : NOBODY;
+  }, [nodes, left, office, reducedMotion]);
+
+  // Across bots, a room nobody is in stays folded away, and a bot the bots
+  // list marks archived has no room at all: its chats are over.
+  const botGroups = useMemo(
+    () => groups.filter((group) => botsMap.get(group.botId)?.archived !== true),
+    [groups, botsMap],
+  );
+  const visibleGroups = useMemo(
+    () =>
+      botGroups.filter(
+        (group) =>
+          !isDormant(group) ||
+          candidatesOf(group.roots).some((candidate) => holding.has(candidate.id)),
+      ),
+    [botGroups, holding],
+  );
+  const folded = botGroups.length - visibleGroups.length;
+
+  // Laid out whole each time; what came out as before is the object from before, and is not drawn again.
+  const lastPlan = useRef<Office | null>(null);
+  const plan = useMemo(() => {
+    const next = shareOffice(
+      lastPlan.current,
+      layoutOffice(
+        visibleGroups.map((group) => ({ ...group, roots: seatedBotRoots(group.roots) })),
+        // `holding` seats the closed chats that are still walking out; without
+        // it a room goes dormant the moment a chat closes, and the walk to the
+        // door never gets a seat to leave.
+        { width: scale.widthTiles, holding },
+      ),
+    );
+    lastPlan.current = next;
+    return next;
+    // `holding` decides seating: it must re-lay the office when it changes.
+  }, [visibleGroups, scale.widthTiles, holding]);
+  useEffect(() => {
+    seatedBefore.current = office ? new Set(plan.desks.keys()) : NOBODY;
+  }, [plan, office]);
+  useEffect(() => {
+    // Whoever is no longer closed, or no longer here, is forgotten.
+    setLeft((current) => {
+      const kept = [...current].filter((id) => nodes.get(id)?.state === "closed");
+      return kept.length === current.size ? current : new Set(kept);
+    });
+  }, [nodes]);
+  const onLeft = useCallback((agentId: string) => setLeft((current) => new Set(current).add(agentId)), []);
+
+  // The bot's sub-agents stand in its lounge walkway: they never take a desk (v1.5.1 拍板).
+  const planWithVisitors = useMemo(() => {
+    if (plan.visitors.size > 0 || visibleGroups.length === 0) return plan;
+    const guests = new Map<string, Visitor>();
+    for (const group of visibleGroups) {
+      const room = plan.rooms.find((entry) => entry.workspaceId === group.botId);
+      if (!room || room.agentCount === 0) continue;
+      const visitorNodes = botVisitors(group.roots);
+      const spots = visitorSpots(room.lounge.walkway, visitorNodes.length);
+      visitorNodes.slice(0, spots.length).forEach((node, slot) => {
+        guests.set(node.agent.id, {
+          agentId: node.agent.id,
+          hostId: hostOf(group.roots, node.agent.id),
+          workspaceId: group.botId,
+          at: spots[slot] as { x: number; y: number },
+        });
+      });
+    }
+    if (guests.size === 0) return plan;
+    return { ...plan, visitors: guests };
+  }, [plan, visibleGroups]);
+
+  const lastPresences = useRef<ReadonlyMap<string, Presence> | null>(null);
+  const presences = useMemo(() => {
+    const next = sharePresences(lastPresences.current, presencesOf(planWithVisitors, crew.agents, crewState, now));
+    lastPresences.current = next;
+    return next;
+  }, [planWithVisitors, crew.agents, now]);
+
+  // The scene's own size passes through nothing too; its leases are held through that like the rest.
+  const sceneShown = useShown(size.scene > 0);
+  const [inView, setInView] = useState<readonly string[] | null>(null);
+  // Only the rooms on screen compete for the live slots.
+  const candidates = useMemo<FeedCandidate[]>(() => {
+    const visible = inView ? new Set(inView) : null;
+    return candidatesOf(visibleGroups.filter((group) => !visible || visible.has(group.botId)).flatMap((group) => group.roots));
+  }, [visibleGroups, inView]);
+  const feed = useFeed(paseo, candidates, { enabled: shown && office && sceneShown });
+
+  // 红线⑥ stale 标记: a wanted agent without a live slot means the feed's
+  // subscription is down (or its budget could not be spent). The office keeps
+  // drawing the directory, so say plainly that nothing here is live.
+  const feedStale =
+    office && shown && sceneShown && candidates.some((candidate) => isWanted(candidate.state)) && feed.live.size === 0;
+
+  const openAgent = useCallback(
+    (agentId: string) => navigation?.openAgent({ agentId, serverId: host.id }),
+    [navigation, host.id],
+  );
+
+  // The list the office's cabinet opens: that one bot, alone.
+  const closedBotGroup = useMemo(
+    () => (closedBot === null ? null : (botGroups.find((group) => group.botId === closedBot) ?? null)),
+    [botGroups, closedBot],
+  );
+
+  // The one timer of a view at rest: the next break that moves on or ends, or the next age that reads differently.
+  const wakeAt = useMemo(() => {
+    if (!shown) return null;
+    const aged = [...nodes.values()];
+    return nextWake(
+      office ? nextPresenceChange(planWithVisitors, crew.agents, crewState, now) : null,
+      aged.map((node) => nextAgeChange(activityAt(node.agent), now)),
+      now,
+    );
+  }, [shown, office, nodes, planWithVisitors, crew.agents, now]);
+  useWake(wakeAt, turn, () => setTurn((count) => count + 1));
+
+  const onViewLayout = (event: LayoutChangeEvent) => {
+    const width = Math.round(event.nativeEvent.layout.width);
+    const height = Math.round(event.nativeEvent.layout.height);
+    setSize((current) => (current.view === width && current.height === height ? current : { ...current, view: width, height }));
+  };
+  const onSceneLayout = (event: LayoutChangeEvent) => {
+    const width = Math.round(event.nativeEvent.layout.width);
+    setSize((current) => (current.scene === width ? current : { ...current, scene: width }));
+  };
+
+  const chips = STATE_ORDER.filter((state) => counts[state] > 0);
+  const summaryText = crew.phase === "loading" ? "读取代理…" : summary(counts) + (crew.truncated ? " · 前 2000" : "");
+
+  const header = (
+    <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", flexShrink: 1 }} numberOfLines={1}>
+          Bots+ 办公室
+        </Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12, flex: 1 }} numberOfLines={1}>
+          {summaryText}
+        </Text>
+        {layout.compact ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={office ? "切换到列表" : "切换到办公室"}
+            onPress={() => {
+              setClosedBot(null);
+              setMode(office ? "list" : "office");
+            }}
+            style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 }}
+          >
+            <Text style={{ color: colors.accent, fontSize: 13 }}>{office ? "列表" : "办公室"}</Text>
+          </Pressable>
+        )}
+        {office ? (
+          <>
+            {zoom !== null ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="恢复自动缩放"
+                onPress={() => setZoom(null)}
+                style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+              >
+                <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>自动</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="把办公室画小一号"
+              disabled={zoomOut === null}
+              onPress={() => zoomOut !== null && setZoom(zoomOut)}
+              style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: zoomOut === null ? 0.4 : 1 }}
+            >
+              <Text style={{ color: colors.foreground, fontSize: 18 }}>−</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="把办公室画大一号"
+              disabled={zoomIn === null}
+              onPress={() => zoomIn !== null && setZoom(zoomIn)}
+              style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: zoomIn === null ? 0.4 : 1 }}
+            >
+              <Text style={{ color: colors.foreground, fontSize: 18 }}>＋</Text>
+            </Pressable>
+          </>
+        ) : null}
+      </View>
+      {office && folded > 0 ? (
+        <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>
+          {folded} 个只有已关闭聊天的 bot 未显示。
+        </Text>
+      ) : null}
+      {crew.error ? <Text style={{ color: colors.statusDanger, fontSize: 11 }}>{crew.error}</Text> : null}
+      {feedStale ? (
+        <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{feed.error ?? "实时不可用（断线或预算已满）"}</Text>
+      ) : null}
+      {bots.error ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>bot 清单不可用：{bots.error}</Text> : null}
+      {chips.length > 0 ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {chips.map((state) => (
+            <View key={state} style={{ flexDirection: "row", alignItems: "center", gap: 4, opacity: 0.9 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: stateColor(theme, state) }} />
+              <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>
+                {STATE_LABEL[state]} {counts[state]}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  return (
+    // Behind another tab nothing here is painted; its loops are held, not left to the host to notice.
+    <MotionPaused.Provider value={!shown}>
+      <View style={{ flex: 1, backgroundColor: colors.surface0 }} onLayout={onViewLayout}>
+        {header}
+        {office ? (
+          <View style={{ flex: 1, minHeight: 0, paddingTop: 8 }} onLayout={onSceneLayout}>
+            {roots.length === 0 ? (
+              <Empty theme={theme} label={crew.phase === "loading" ? "" : "还没有 bot——先在 agent 里用 bots.create 创建。"} />
+            ) : visibleGroups.length === 0 ? (
+              <Empty theme={theme} label="没有人。" />
+            ) : size.scene > 0 ? (
+              <OfficeScene
+                theme={theme}
+                office={planWithVisitors}
+                tile={scale.tile}
+                nodes={nodes}
+                agents={crew.agents}
+                presences={presences}
+                bubbles={feed.bubbles}
+                unread={feed.unread}
+                selected={null}
+                highlighted={null}
+                still={reducedMotion}
+                onSelect={openAgent}
+                onLeft={onLeft}
+                onOpenClosed={(botId) => {
+                  setClosedBot(botId);
+                  setMode("list");
+                }}
+                available={size.scene}
+                onRoomsInView={setInView}
+                inView={inView}
+              />
+            ) : null}
+          </View>
+        ) : (
+          <OfficeList
+            theme={theme}
+            groups={botGroups}
+            filtered={closedBotGroup}
+            now={now}
+            phase={crew.phase}
+            emptyLabel="还没有 bot——先在 agent 里用 bots.create 创建。"
+            onClearFilter={() => setClosedBot(null)}
+            onOpen={openAgent}
+          />
+        )}
+      </View>
+    </MotionPaused.Provider>
+  );
+}
+
+/** The root of the tree a sub-agent hangs from; itself as a fallback. */
+function hostOf(roots: readonly CrewNode[], agentId: string): string {
+  for (const root of roots) {
+    const walk = (node: CrewNode): boolean => {
+      if (node.agent.id === agentId) return true;
+      return node.children.some(walk);
+    };
+    if (walk(root)) return root.agent.id;
+  }
+  return agentId;
+}
+
+/** One row of the list: a bot's title, or an agent under it. */
+type ListRow =
+  | { kind: "header"; key: string; name: string; count: number }
+  | { kind: "row"; key: string; node: CrewNode };
+
+/** The list exit: every chat agent with its sub-agents underneath, grouped under its bot's title. */
+function OfficeList({
+  theme,
+  groups,
+  filtered,
+  now,
+  phase,
+  emptyLabel,
+  onClearFilter,
+  onOpen,
+}: {
+  theme: PluginTheme;
+  groups: readonly BotGroup[];
+  /** The only bot shown, when the office's cabinet sent us here; null for all of them. */
+  filtered: BotGroup | null;
+  now: number;
+  phase: Crew["phase"];
+  emptyLabel: string;
+  onClearFilter: () => void;
+  onOpen: (agentId: string) => void;
+}) {
+  const { colors } = theme;
+  const rows = useMemo<ListRow[]>(() => {
+    const out: ListRow[] = [];
+    for (const group of filtered ? [filtered] : groups) {
+      out.push({
+        kind: "header",
+        key: `bot:${group.botId}`,
+        name: group.name,
+        count: STATE_ORDER.reduce((sum, state) => sum + group.counts[state], 0),
+      });
+      const walk = (node: CrewNode) => {
+        out.push({ kind: "row", key: node.agent.id, node });
+        for (const child of node.children) walk(child);
+      };
+      for (const root of group.roots) walk(root);
+    }
+    return out;
+  }, [groups, filtered]);
+  const render = useCallback(
+    ({ item }: { item: ListRow }) => {
+      if (item.kind === "header") {
+        return (
+          <View
+            style={{
+              minHeight: 28,
+              flexDirection: "row",
+              alignItems: "baseline",
+              gap: 6,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 10,
+            }}
+          >
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 11, fontWeight: "600" }}>
+              {item.name}
+            </Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{item.count}</Text>
+          </View>
+        );
+      }
+      const node = item.node;
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${displayTitle(node.agent)}，${STATE_LABEL[node.state]}${node.depth > 0 ? "，子代理" : ""}`}
+          onPress={() => onOpen(node.agent.id)}
+          style={{
+            minHeight: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12 + node.depth * 16,
+            paddingRight: 12,
+          }}
+        >
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: stateColor(theme, node.state) }} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13 }}>
+              {node.depth > 0 ? "└ " : ""}
+              {displayTitle(node.agent)}
+            </Text>
+            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 11 }}>
+              {[displayModel(node.agent), formatAge(activityAt(node.agent), now)].filter(Boolean).join(" · ")}
+            </Text>
+          </View>
+        </Pressable>
+      );
+    },
+    [colors, theme, now, onOpen],
+  );
+  if (rows.length === 0) return <Empty theme={theme} label={phase === "loading" ? "" : emptyLabel} />;
+  return (
+    <View style={{ flex: 1 }}>
+      {filtered ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`只看 ${filtered.name}，按一下显示全部 bot`}
+          onPress={onClearFilter}
+          style={{
+            minHeight: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            paddingHorizontal: 12,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
+        >
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 12 }}>
+            只看 {filtered.name}
+          </Text>
+          <Text style={{ color: colors.accent, fontSize: 12 }}>显示全部</Text>
+        </Pressable>
+      ) : null}
+      {/* A directory can hold thousands of agents; only the rows on screen are built. */}
+      <FlatList data={rows} keyExtractor={(row) => row.key} renderItem={render} />
+    </View>
+  );
+}
+
+function Empty({ theme, label }: { theme: PluginTheme; label: string }) {
+  if (!label) return null;
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{label}</Text>
+    </View>
+  );
+}

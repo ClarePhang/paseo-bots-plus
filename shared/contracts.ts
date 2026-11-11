@@ -1,7 +1,7 @@
 /** Plugin RPC 契约——P0 范围=标 ★ 的 6 族 11 法（02-design §3.6）。 */
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { botSchema } from "./bot-schema.ts";
+import { avatarSchema, botSchema } from "./bot-schema.ts";
 
 const empty = z.object({}).strict();
 const idInput = z.object({ id: z.string() }).strict();
@@ -17,6 +17,8 @@ export const botsListRpc = defineRpc({
         name: z.string(),
         title: z.string(),
         archived: z.boolean(),
+        // U 批：列表卡片头像渲染器（client/avatar.tsx）所需——registry bot 本有 avatar，此处投影。
+        avatar: avatarSchema,
         effectiveFlags: z.record(z.string(), z.boolean()),
         unmetRequires: z.record(z.string(), z.array(z.string())),
         source: z.string(),

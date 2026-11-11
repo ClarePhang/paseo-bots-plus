@@ -32,6 +32,7 @@ import { appendAudit, tailLines } from "./server/audit.ts";
 import { readJson } from "./server/storage.ts";
 import { computeFlags, recordUsage } from "./server/flag-engine.ts";
 import { archiveBot, createBot, getBot, listBots, updateBot } from "./server/registry.ts";
+import { captureBotSnapshot, historyDir } from "./server/history.ts";
 import { exportUpstream, importUpstream } from "./server/compat.ts";
 import { collectDoctor } from "./server/doctor.ts";
 import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
@@ -97,6 +98,7 @@ export default function contribute(server: PluginServerContext) {
         name: bot.name,
         title: bot.title,
         archived: bot.archived,
+        avatar: bot.avatar,
         effectiveFlags: Object.fromEntries(flags.map((f) => [f.id, f.effective])),
         unmetRequires: Object.fromEntries(flags.filter((f) => f.requiresUnmet.length > 0).map((f) => [f.id, f.requiresUnmet])),
         source: "registry",
@@ -189,8 +191,16 @@ export default function contribute(server: PluginServerContext) {
         throw error;
       }
     }
+    // History 快照（02-design §3.9 ③）：仅 RPC 更新路径计；executor/compat 直调 updateBot 不经过此处。
+    // U 批修正：updateBot **成功之后**才捕获（失败的更新不留快照——快照记录的是 update 前状态，
+    // update 失败则该状态并未被改写，无需版本），且 best-effort——快照故障不得阻断编辑。
     const bot = await auditMutation("bots.update", { botId: patch.id, revision: expectedRevision }, async () =>
       updateBot(registryDir, patch, expectedRevision));
+    try {
+      await captureBotSnapshot(historyDir, current.bot, Date.now());
+    } catch (error) {
+      console.warn(`[history] 快照落盘失败（best-effort 跳过）：bot=${patch.id}：${String(error).slice(0, 160)}`);
+    }
     await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "update" });
     syncImTargetsSafe("bots.update");
     return { bot };

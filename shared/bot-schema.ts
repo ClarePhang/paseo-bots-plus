@@ -74,7 +74,7 @@ export const botSchema = z
     routineChatId: z.string().nullable().default(null),
     modeId: z.string().nullable().default(null),
     thinkingOptionId: z.string().nullable().default(null),
-    soul: z.string().default(""),
+    soul: z.string().max(65536).default(""), // 扫尾/U2：服务端上限 64KiB（advisor D 设计审查：24KB 是上游前端校验，服务端原无上限）；UI 预算警告 24KB 在 U3 编辑器
     providerOptions: z.record(z.string(), z.unknown()).default({}),
     mcpServerIds: z.array(z.string()).default([]),
     alwaysAllow: z.array(z.string()).default([]),

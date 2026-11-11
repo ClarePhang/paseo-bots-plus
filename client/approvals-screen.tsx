@@ -3,32 +3,34 @@ import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/cl
 import { Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { approvalsDecideRpc, approvalsPendingRpc, dreamApplyRpc } from "../shared/contracts.ts";
+import { t } from "../shared/locales.ts";
+import { fmt } from "./editors/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 const pollMs = 4_000;
 
-const kindLabels: Record<string, string> = {
-  "memory-write": "记忆写回",
-  "routine-disabled": "例行停用",
-  "fix-script": "脚本修复",
-  custom: "自定义",
-};
+/** kind 标签：approvals.kind.* 有键用键，未知 kind 原样回显（fail-open 数据面）。 */
+function kindLabel(kind: string): string {
+  const key = `approvals.kind.${kind}`;
+  const value = t(key);
+  return value === key ? kind : value;
+}
 
 /** apply 结果 reason → 用户文案（E·复核 R1：批准≠已应用，按 reason 如实提示）。 */
 function applyReasonText(reason: string): string {
   switch (reason) {
     case "applied":
-      return "已写回 MEMORY";
+      return t("approvals.reason.applied");
     case "archived-only":
-      return "已归档（无索引变更）";
+      return t("approvals.reason.archived-only");
     case "conflict":
-      return "MEMORY 已漂移（conflict）——请重新运行 dream";
+      return t("approvals.reason.conflict");
     case "not-approved":
-      return "卡未处于已批准状态";
+      return t("approvals.reason.not-approved");
     case "card-missing":
-      return "卡不存在";
+      return t("approvals.reason.card-missing");
     default:
-      return `应用失败（${reason}）`;
+      return fmt(t("approvals.reason.failed"), { reason });
   }
 }
 
@@ -46,19 +48,19 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
     try {
       const res = await client.rpc(approvalsDecideRpc, { cardId, approve });
       if (res.status === "already-decided") {
-        toast.show("该卡已被处理（刷新后消失）", { variant: "warning" });
+        toast.show(t("approvals.toast.alreadyDecided"), { variant: "warning" });
         return;
       }
       if (res.status === "not-found") {
-        toast.error("卡片不存在");
+        toast.error(t("approvals.toast.notFound"));
         return;
       }
       if (!approve) {
-        toast.show("已关闭");
+        toast.show(t("approvals.toast.closed"));
         return;
       }
       if (!isMemoryWrite) {
-        toast.show("已确认", { variant: "success" });
+        toast.show(t("approvals.toast.confirmed"), { variant: "success" });
         return;
       }
       const applied = await client.rpc(dreamApplyRpc, { botId, cardId });
@@ -108,7 +110,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
       {pending.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{pending.error}</Text> : null}
       {pending.loading ? <Loading /> : null}
       {!pending.loading && cards.length === 0 && Object.keys(failedApplies).length === 0 && !pending.error ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, paddingVertical: 20 }}>暂无待审批提案卡。</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, paddingVertical: 20 }}>{t("approvals.empty")}</Text>
       ) : null}
       {cards.map((card) => {
         const write = isWrite(card.kind);
@@ -117,31 +119,31 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
           <View key={card.cardId} style={{ backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 8 }}>
             <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>{card.title}</Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-              {kindLabels[card.kind] ?? card.kind} · {card.botId} · {new Date(card.createdAt).toLocaleString()}
+              {kindLabel(card.kind)} · {card.botId} · {new Date(card.createdAt).toLocaleString()}
             </Text>
             <View style={{ backgroundColor: theme.colors.surface0, borderRadius: 8, padding: 10 }}>
-              <Markdown>{card.body || "（无正文）"}</Markdown>
+              <Markdown>{card.body || t("approvals.body.empty")}</Markdown>
             </View>
             <View style={{ flexDirection: "row", gap: 10, marginTop: 4 }}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${write ? "批准并应用" : "确认"} ${card.title}`}
+                accessibilityLabel={fmt(t(write ? "approvals.a11y.approveWrite" : "approvals.a11y.confirm"), { title: card.title })}
                 disabled={busy}
                 onPress={() => void decideAndApply(card.cardId, card.botId, true, write)}
                 style={{ flex: 1, backgroundColor: theme.colors.accent, borderRadius: 8, paddingVertical: 10, opacity: busy ? 0.5 : 1 }}
               >
                 <Text style={{ color: theme.colors.accentForeground, textAlign: "center", fontSize: 14, fontWeight: "600" }}>
-                  {busyCard === card.cardId ? "处理中…" : write ? "批准并应用" : "确认"}
+                  {busyCard === card.cardId ? t("common.processing") : write ? t("approvals.approveWrite") : t("approvals.confirm")}
                 </Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${write ? "拒绝" : "关闭"} ${card.title}`}
+                accessibilityLabel={fmt(t(write ? "approvals.a11y.reject" : "approvals.a11y.close"), { title: card.title })}
                 disabled={busy}
                 onPress={() => void decideAndApply(card.cardId, card.botId, false, write)}
                 style={{ flex: 1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, paddingVertical: 10, opacity: busy ? 0.5 : 1 }}
               >
-                <Text style={{ color: theme.colors.foreground, textAlign: "center", fontSize: 14 }}>{write ? "拒绝" : "关闭"}</Text>
+                <Text style={{ color: theme.colors.foreground, textAlign: "center", fontSize: 14 }}>{write ? t("approvals.reject") : t("approvals.close")}</Text>
               </Pressable>
             </View>
           </View>
@@ -151,17 +153,17 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
         .filter(([cardId]) => !cards.some((c) => c.cardId === cardId))
         .map(([cardId, { botId }]) => (
           <View key={cardId} style={{ backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 8, borderWidth: 1, borderColor: theme.colors.statusWarning }}>
-            <Text style={{ color: theme.colors.statusWarning, fontSize: 14, fontWeight: "600" }}>已批准 · 应用失败</Text>
+            <Text style={{ color: theme.colors.statusWarning, fontSize: 14, fontWeight: "600" }}>{t("approvals.failed.title")}</Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{cardId} · {botId}</Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`重试应用 ${cardId}`}
+              accessibilityLabel={fmt(t("approvals.a11y.retry"), { cardId })}
               disabled={busyCard !== null}
               onPress={() => void retryApply(cardId, botId)}
               style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingVertical: 10, marginTop: 4, opacity: busyCard !== null ? 0.5 : 1 }}
             >
               <Text style={{ color: theme.colors.accentForeground, textAlign: "center", fontSize: 14, fontWeight: "600" }}>
-                {busyCard === cardId ? "处理中…" : "重试应用（幂等）"}
+                {busyCard === cardId ? t("common.processing") : t("approvals.retry")}
               </Text>
             </Pressable>
           </View>

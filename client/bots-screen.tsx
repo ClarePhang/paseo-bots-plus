@@ -1,35 +1,65 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
+import { usePaseo } from "@getpaseo/plugin/client";
+import { Icon, Loading, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import type { ReactNode } from "react";
+import type { RpcOutput } from "@getpaseo/plugin";
 import {
   approvalsPendingRpc,
+  auditTailRpc,
   botsGetRpc,
   botsListRpc,
+  doctorRunRpc,
   flagsListRpc,
   flagsSetRpc,
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
+import { t } from "../shared/locales.ts";
+import {
+  AccessEditor,
+  AvatarEditor,
+  ModelEditor,
+  PlaybooksEditor,
+  RoutineEditor,
+  SoulEditor,
+  VoiceEditor,
+  fmt,
+  useBotForm,
+  useCommitRun,
+  useWriteQueue,
+  type BotCommit,
+  type ModelCatalog,
+} from "./editors/index.ts";
+import { Avatar } from "./avatar.tsx";
+import { Button, InputField, MenuProvider, SearchField, StatusBadge } from "./controls/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 const pollMs = 5_000;
-const ringLabels = { core: "核心环", guard: "守护环", channel: "渠道环", smart: "智能环" } as const;
 
 function scheduleText(s: RoutineSchedule): string {
-  if ("daily" in s) return `daily ${s.daily.time}${s.daily.weekdays.length > 0 ? ` · 星期${s.daily.weekdays.join("/")}` : ""}`;
-  if ("interval" in s) return `interval ${s.interval.minutes} 分钟`;
-  if ("once" in s) return `once ${s.once.at}`;
-  if ("cron" in s) return `cron ${s.cron.expr}`;
-  return "webhook";
+  if ("daily" in s) {
+    const days = s.daily.weekdays.length > 0 ? ` · ${fmt(t("bots.schedule.weekdays"), { days: s.daily.weekdays.join("/") })}` : "";
+    return `${fmt(t("bots.schedule.daily"), { time: s.daily.time })}${days}`;
+  }
+  if ("interval" in s) return fmt(t("bots.schedule.interval"), { minutes: s.interval.minutes });
+  if ("once" in s) return fmt(t("bots.schedule.once"), { at: s.once.at });
+  if ("cron" in s) return fmt(t("bots.schedule.cron"), { expr: s.cron.expr });
+  return t("bots.schedule.webhook");
 }
 
 function Row({ theme, label, value, tone }: { theme: PluginScreenProps["theme"]; label: string; value: string; tone?: "warn" | "ok" }) {
   return (
     <View style={{ flexDirection: "row", paddingVertical: 5, gap: 12 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, width: 120, fontSize: 13 }}>{label}</Text>
-      <Text style={{ color: tone === "warn" ? theme.colors.statusWarning : tone === "ok" ? theme.colors.statusSuccess : theme.colors.foreground, fontSize: 13, flex: 1 }} selectable>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, width: 90 }}>{label}</Text>
+      <Text
+        selectable
+        style={{
+          color: tone === "warn" ? theme.colors.statusWarning : tone === "ok" ? theme.colors.statusSuccess : theme.colors.foreground,
+          fontSize: 13,
+          flex: 1,
+        }}
+      >
         {value}
       </Text>
     </View>
@@ -43,6 +73,90 @@ function Card({ theme, title, children }: { theme: PluginScreenProps["theme"]; t
       {children}
     </View>
   );
+}
+
+/** 分区面板骨架：五组（02-design §3.9 分组）+ 每组若干区块；chips 选组、SearchField 按标题/关键词过滤。 */
+type SectionGroup = "bot" | "knowledge" | "automation" | "agent" | "activity";
+
+const GROUPS: readonly { id: SectionGroup; labelKey: string }[] = [
+  { id: "bot", labelKey: "bots.group.bot" },
+  { id: "knowledge", labelKey: "bots.group.knowledge" },
+  { id: "automation", labelKey: "bots.group.automation" },
+  { id: "agent", labelKey: "bots.group.agent" },
+  { id: "activity", labelKey: "bots.group.activity" },
+];
+
+interface SectionSpec {
+  id: string;
+  group: SectionGroup;
+  title: string;
+  /** 过滤兜底词（含英文别名），供 SearchField 命中。 */
+  keywords: string;
+  content: ReactNode;
+}
+
+function Chip({ theme, label, selected, onPress }: { theme: PluginScreenProps["theme"]; label: string; selected: boolean; onPress(): void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={{
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: selected ? theme.colors.accent : theme.colors.border,
+        backgroundColor: selected ? theme.colors.accent : "transparent",
+        paddingVertical: 4,
+        paddingHorizontal: 10,
+      }}
+    >
+      <Text style={{ color: selected ? theme.colors.accentForeground : theme.colors.foregroundMuted, fontSize: 12 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * providers.snapshot() 级联目录（U 批 ⑤，沿 vendor data.ts useProviders/AgentSections）：
+ * 一次调用取全量——enabled provider 列表 + 每 provider 的 models（含 thinkingOptions/isDefault）
+ * 与 modes、defaultModeId；daemon 懒发现未完成的 provider models/modes 缺省 → 编辑器对应
+ * 下拉退回自由文本。不轮询（目录非高频）：挂载拉一次；失败经 error 提示，不阻塞编辑器。
+ * 取数在本 hook（集成点），ModelEditor 保持纯 props。
+ */
+function useModelCatalog(): ModelCatalog {
+  const paseo = usePaseo();
+  const [catalog, setCatalog] = useState<ModelCatalog>({ loading: true, error: null, providers: [] });
+  useEffect(() => {
+    let alive = true;
+    paseo.providers
+      .snapshot()
+      .then((snapshot) => {
+        if (!alive) return;
+        const providers = snapshot.entries
+          .filter((entry) => entry.enabled)
+          .map((entry) => ({
+            id: entry.provider,
+            label: (entry.label ?? entry.provider) + (entry.status === "ready" ? "" : ` (${entry.status})`),
+            models: (entry.models ?? [])
+              .filter((model) => model.isSelectable !== false)
+              .map((model) => ({
+                id: model.id,
+                label: model.label,
+                isDefault: model.isDefault === true,
+                thinkingOptions: (model.thinkingOptions ?? []).map((option) => ({ id: option.id, label: option.label })),
+              })),
+            modes: (entry.modes ?? []).map((mode) => ({ id: mode.id, label: mode.label })),
+            defaultModeId: entry.defaultModeId ?? null,
+          }));
+        setCatalog({ loading: false, error: null, providers });
+      })
+      .catch((error) => {
+        if (alive) setCatalog({ loading: false, error: error instanceof Error ? error.message : String(error), providers: [] });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [paseo]);
+  return catalog;
 }
 
 /** UI1：Bots 面板——bot 列表 + 审批/Doctor 入口（02-design UI1）。 */
@@ -61,7 +175,7 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
       >
         <Icon name="ShieldCheck" size={16} color={pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted} />
         <Text style={{ color: pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 14 }}>
-          待审批{pendingCount > 0 ? ` · ${pendingCount}` : " · 无"}
+          {pendingCount > 0 ? fmt(t("bots.pending.count"), { count: pendingCount }) : t("bots.pending.none")}
         </Text>
       </Pressable>
       <Pressable
@@ -70,10 +184,10 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
         style={{ flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 10, padding: 10 }}
       >
         <Icon name="Stethoscope" size={16} color={theme.colors.foregroundMuted} />
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>Doctor 自检</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{t("bots.doctorEntry")}</Text>
       </Pressable>
       {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
-      {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>审批面不可用：{approvals.error}</Text> : null}
+      {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
       {bots.loading ? <Loading /> : null}
       {sorted.map((bot) => {
         const flagsOn = Object.values(bot.effectiveFlags).filter(Boolean).length;
@@ -86,32 +200,41 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
             style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 4 }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>{bot.title || bot.name}</Text>
+              {/* U 批 ⑦：bot 卡片头像渲染器（确定性 seed→sprite；imageUrl 优先）。 */}
+              <Avatar avatar={bot.avatar} size={40} />
+              <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600", flexShrink: 1 }}>{bot.title || bot.name}</Text>
               {bot.archived ? (
-                <Text style={{ color: theme.colors.statusDanger, fontSize: 11, borderWidth: 1, borderColor: theme.colors.statusDanger, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>已归档</Text>
+                <Text style={{ color: theme.colors.statusDanger, fontSize: 11, borderWidth: 1, borderColor: theme.colors.statusDanger, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>{t("bots.archivedBadge")}</Text>
               ) : null}
             </View>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{bot.id} · {bot.name}</Text>
             <View style={{ flexDirection: "row", gap: 14, marginTop: 2 }}>
-              <Text style={{ color: flagsOn > 0 ? theme.colors.statusSuccess : theme.colors.foregroundMuted, fontSize: 12 }}>flags {flagsOn}/{FLAGS.length}</Text>
+              <Text style={{ color: flagsOn > 0 ? theme.colors.statusSuccess : theme.colors.foregroundMuted, fontSize: 12 }}>
+                {fmt(t("bots.flagsOn"), { on: flagsOn, total: FLAGS.length })}
+              </Text>
               {unmet.length > 0 ? (
-                <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>缺依赖 {unmet.length}</Text>
+                <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.missingRequires"), { count: unmet.length })}</Text>
               ) : null}
             </View>
           </Pressable>
         );
       })}
       {!bots.loading && sorted.length === 0 && !bots.error ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>暂无 bot——先在 agent 里用 bots.create 创建，或从上游导入。</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.empty")}</Text>
       ) : null}
     </ScrollView>
   );
 }
 
-const sourceLabels: Record<string, string> = { default: "默认", host: "全局", bot: "bot 覆盖" };
+/** flags.list({botId}) 的轮询面（由 BotDetailScreen 持有，FlagSwitches 与 problems 行共用一份轮询）。 */
+type FlagsPoll = {
+  data: RpcOutput<typeof flagsListRpc> | null;
+  error: string | null;
+  loading: boolean;
+  refresh: () => void;
+};
 
-function FlagSwitches({ theme, client, botId }: { theme: PluginScreenProps["theme"]; client: PluginClientContext; botId: string }) {
-  const flags = useRpcPoll(client, flagsListRpc, { botId }, pollMs);
+function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProps["theme"]; client: PluginClientContext; botId: string; flags: FlagsPoll }) {
   // 整组串行：并发 flags.set 会撞服务端乐观锁（getBot→updateBot 同 revision）——写期间禁用全部开关。
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -132,7 +255,7 @@ function FlagSwitches({ theme, client, botId }: { theme: PluginScreenProps["them
       {flags.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{flags.error}</Text> : null}
       {flags.loading ? <Loading /> : null}
       {rings.map((ring) => (
-        <Card key={ring} theme={theme} title={`${ringLabels[ring]} · ${FLAGS.filter((f) => f.ring === ring).length} 项`}>
+        <Card key={ring} theme={theme} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: FLAGS.filter((f) => f.ring === ring).length })}>
           {(flags.data?.flags ?? [])
             .filter((f) => FLAGS.find((d) => d.id === f.id)?.ring === ring)
             .map((f) => {
@@ -151,7 +274,7 @@ function FlagSwitches({ theme, client, botId }: { theme: PluginScreenProps["them
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{f.id} {FLAGS.find((d) => d.id === f.id)?.title ?? f.id}</Text>
                     <Text style={{ color: unmet.length > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
-                      {unmet.length > 0 ? `先开启依赖: ${unmet.join("、")}` : `来源: ${sourceLabels[f.source] ?? f.source}`}
+                      {unmet.length > 0 ? fmt(t("flags.requiresFirst"), { deps: unmet.join("、") }) : fmt(t("flags.sourceHint"), { source: t(`common.source.${f.source}`) })}
                     </Text>
                   </View>
                 </Pressable>
@@ -163,15 +286,146 @@ function FlagSwitches({ theme, client, botId }: { theme: PluginScreenProps["them
   );
 }
 
-/** UI1：Bot 详情——基本信息/例行/聊天入口/per-bot flags（flags 走已审计 flags.set）。 */
+// ---------------------------------------------------------------- 详情分区
+
+/** 身份区：name/title 编辑（写路径走 useWriteQueue，错误就地 + onError 旁路 toast）。
+ * U 批（flag-first 门控）：F01 关闭时整体禁用（run 早退 + Save/输入件禁用）。 */
+function IdentitySection({ theme, bot, onCommit, onError, disabled: externalDisabled }: { theme: PluginScreenProps["theme"]; bot: Bot; onCommit: BotCommit; onError: (message: string) => void; disabled?: boolean }) {
+  const colors = theme.colors;
+  const { draft, setDraft, reset, formKey } = useBotForm(bot, (b) => ({ name: b.name, title: b.title }));
+  const { run, busy, error } = useCommitRun(onCommit, onError, externalDisabled);
+  const disabled = externalDisabled || busy;
+  const nameTrim = draft.name.trim();
+  const invalid = nameTrim.length === 0;
+  function save() {
+    if (invalid) return;
+    void run((current) => ({ id: current.id, name: nameTrim, title: draft.title.trim() }));
+  }
+  return (
+    <View key={formKey}>
+      <InputField
+        colors={colors}
+        label={t("bots.identity.name")}
+        initialValue={draft.name}
+        onChangeText={(name) => setDraft((d) => ({ ...d, name }))}
+        error={invalid ? t("bots.identity.name.required") : null}
+        disabled={disabled}
+      />
+      <InputField
+        colors={colors}
+        label={t("bots.identity.title")}
+        hint={t("bots.identity.title.hint")}
+        initialValue={draft.title}
+        onChangeText={(title) => setDraft((d) => ({ ...d, title }))}
+        disabled={disabled}
+      />
+      <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
+        {error ? <Text accessibilityRole="alert" style={{ fontSize: 12, color: colors.statusDanger }}>{error}</Text> : null}
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Button colors={colors} label={t("editors.cancel")} variant="ghost" disabled={busy} onPress={reset} />
+          <Button colors={colors} label={t("editors.save")} variant="default" disabled={disabled || invalid} loading={busy} onPress={save} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** 技能区（只读）：skillIds 展示 + 「Needs review」态——F12 评审门的状态面无 RPC，随后续批次。 */
+function SkillsSection({ theme, bot }: { theme: PluginScreenProps["theme"]; bot: Bot }) {
+  if (bot.skillIds.length === 0) {
+    return <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.skills.empty")}</Text>;
+  }
+  return (
+    <View style={{ gap: 6, padding: 12 }}>
+      {bot.skillIds.map((id) => (
+        <View key={id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 13 }} numberOfLines={1} selectable>
+            {id}
+          </Text>
+          <StatusBadge colors={theme.colors} label={t("bots.skills.needsReview")} variant="warning" />
+        </View>
+      ))}
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{t("bots.skills.note")}</Text>
+    </View>
+  );
+}
+
+/** doctor.run 映射的 Needs attention 行（archived / 未 provision / 缺依赖 / 熔断）。 */
+function ProblemRow({ theme, text }: { theme: PluginScreenProps["theme"]; text: string }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <Icon name="AlertTriangle" size={14} color={theme.colors.statusWarning} />
+      <Text style={{ color: theme.colors.statusWarning, fontSize: 12, flex: 1 }}>{text}</Text>
+    </View>
+  );
+}
+
+/** flag-first 门控提示行（02 §3.9 治理映射：flag 关闭时对应编辑区禁用并提示）。 */
+function FlagOffNote({ theme, flagId }: { theme: PluginScreenProps["theme"]; flagId: string }) {
+  const title = FLAGS.find((f) => f.id === flagId)?.title ?? flagId;
+  return <Text style={{ color: theme.colors.statusWarning, fontSize: 12, paddingHorizontal: 16, paddingTop: 12 }}>{fmt(t("bots.flag.off"), { flag: flagId, title })}</Text>;
+}
+
+/**
+ * UI1：Bot 详情——分区面板（12 区块 · 五组导航）+ 8 编辑器接入。
+ * 写路径统一 useWriteQueue（per-bot 串行 + 乐观锁重试）；编辑器 onError 旁路 toast。
+ * 既有能力全保留：per-bot flags 开关区（FlagSwitches）、聊天入口（navigation.openAgent）。
+ */
 export function BotDetailScreen({ theme, layout, params, navigation, client }: PluginScreenProps & { client: PluginClientContext }) {
   const botId = params.botId ?? "";
   const detail = useRpcPoll(client, botsGetRpc, { id: botId }, pollMs);
   // SDK RpcOutput 是 z.input 侧（default 字段可选）；服务端 output 校验后实发全量——边界处按 output 断言。
   const bot = (detail.data?.bot ?? null) as Bot | null;
+  const flags = useRpcPoll(client, flagsListRpc, { botId }, pollMs);
+  const audit = useRpcPoll(client, auditTailRpc, { n: 20 }, pollMs);
+  const queue = useWriteQueue(client);
+  const toast = useToast();
+  const catalog = useModelCatalog();
+  const [query, setQuery] = useState("");
+  const [group, setGroup] = useState<SectionGroup | null>(null);
+  // doctor.run 映射：一次性拉取（沿 DoctorScreen 手动触发语义），只取本 bot 的熔断态。
+  const [doctor, setDoctor] = useState<RpcOutput<typeof doctorRunRpc> | null>(null);
+  useEffect(() => {
+    let alive = true;
+    client
+      .rpc(doctorRunRpc, {})
+      .then((report) => {
+        if (alive) setDoctor(report);
+      })
+      .catch(() => {
+        // doctor 不可用不阻塞详情页：problems 降级为 bot/flags 数据推导的行。
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, botId]);
+
+  // flag-first 门控（U 批 ②，02 §3.9 治理映射）：identity/soul/playbooks→F01、model(+cwd)→F03、
+  // routines→F05、alwaysAllow→F09、mcp→F13、avatar/voice→F29、apps→F30；来源=bots.get effectiveFlags。
+  const effectiveFlags = detail.data?.effectiveFlags ?? {};
+  function flagOn(id: string) {
+    return effectiveFlags[id] === true;
+  }
+  const onCommit = useCallback<BotCommit>((mutate) => queue.commit(botId, mutate), [queue, botId]);
+  const onError = useCallback((message: string) => toast.error(message), [toast]);
   const canOpenAgent = typeof navigation?.openAgent === "function";
+
+  const problems = useMemo(() => {
+    if (!bot) return [];
+    const rows: string[] = [];
+    if (bot.archived) rows.push(t("bots.problem.archived"));
+    if (!bot.workspaceId) rows.push(t("bots.problem.noWorkspace"));
+    else if (!bot.primaryChatId) rows.push(t("bots.problem.noPrimaryChat"));
+    const deps = [...new Set((flags.data?.flags ?? []).flatMap((f) => f.requiresUnmet))].sort();
+    if (deps.length > 0) rows.push(fmt(t("bots.problem.unmetRequires"), { deps: deps.join("、") }));
+    const circuit = doctor?.circuitStates?.[botId];
+    if (circuit && circuit !== "closed" && circuit !== "ok") rows.push(fmt(t("bots.problem.circuit"), { state: circuit }));
+    return rows;
+  }, [bot, flags.data, doctor, botId]);
+
+  const auditLines = useMemo(() => (botId === "" ? [] : (audit.data?.lines ?? []).filter((line) => line.includes(botId))), [audit.data, botId]);
+
   function ChatLink({ label, agentId }: { label: string; agentId: string }) {
-    if (!canOpenAgent) return null;
     return (
       <Pressable
         accessibilityRole="button"
@@ -182,47 +436,240 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
       </Pressable>
     );
   }
+
+  // 12 区块骨架：Bot(3) / Knowledge(3) / Automation(1) / Agent(3) / Activity(2)。
+  const sections: SectionSpec[] = bot
+    ? [
+        {
+          id: "identity",
+          group: "bot",
+          title: t("bots.section.identity"),
+          keywords: "identity name title 名称 显示名",
+          content: (
+            <>
+              {!flagOn("F01") ? <FlagOffNote theme={theme} flagId="F01" /> : null}
+              <IdentitySection theme={theme} bot={bot} onCommit={onCommit} onError={onError} disabled={!flagOn("F01")} />
+            </>
+          ),
+        },
+        {
+          id: "basic",
+          group: "bot",
+          title: t("bots.section.basic"),
+          keywords: "basic provider provision workspace revision revision 状态",
+          content: (
+            <View style={{ padding: 12 }}>
+              <Row theme={theme} label={t("bots.label.id")} value={bot.id} />
+              <Row theme={theme} label={t("bots.label.provider")} value={bot.provider} />
+              <Row theme={theme} label={t("bots.label.model")} value={bot.model ?? t("common.value.default")} />
+              <Row theme={theme} label={t("bots.label.modeId")} value={bot.modeId ?? t("common.value.default")} />
+              <Row theme={theme} label={t("bots.label.thinking")} value={bot.thinkingOptionId ?? t("common.value.default")} />
+              <Row theme={theme} label={t("bots.label.workspace")} value={bot.workspaceId ?? t("bots.value.notProvisioned")} tone={bot.workspaceId ? "ok" : "warn"} />
+              <Row theme={theme} label={t("bots.label.primaryChat")} value={bot.primaryChatId ?? t("bots.value.notProvisioned")} tone={bot.primaryChatId ? "ok" : "warn"} />
+              <Row theme={theme} label={t("bots.label.routineChat")} value={bot.routineChatId ?? t("bots.value.routineNotMigrated")} tone={bot.routineChatId ? "ok" : "warn"} />
+              <Row theme={theme} label={t("bots.label.revision")} value={String(bot.revision)} />
+            </View>
+          ),
+        },
+        {
+          id: "avatar",
+          group: "bot",
+          title: t("bots.section.avatar"),
+          keywords: "avatar 头像 image seed palette shape",
+          content: (
+            <>
+              {!flagOn("F29") ? <FlagOffNote theme={theme} flagId="F29" /> : null}
+              <AvatarEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F29")} />
+            </>
+          ),
+        },
+        {
+          id: "voice",
+          group: "bot",
+          title: t("bots.section.voice"),
+          keywords: "voice 语音 speech readReplies",
+          content: (
+            <>
+              {!flagOn("F29") ? <FlagOffNote theme={theme} flagId="F29" /> : null}
+              <VoiceEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F29")} />
+            </>
+          ),
+        },
+        {
+          id: "soul",
+          group: "knowledge",
+          title: t("bots.section.soul"),
+          keywords: "soul 灵魂设定 persona 人格",
+          content: (
+            <>
+              {!flagOn("F01") ? <FlagOffNote theme={theme} flagId="F01" /> : null}
+              <SoulEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F01")} />
+            </>
+          ),
+        },
+        {
+          id: "playbooks",
+          group: "knowledge",
+          title: t("bots.section.playbooks"),
+          keywords: "playbooks 剧本 triggers 触发词 steps 步骤",
+          content: (
+            <>
+              {!flagOn("F01") ? <FlagOffNote theme={theme} flagId="F01" /> : null}
+              <PlaybooksEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F01")} />
+            </>
+          ),
+        },
+        {
+          id: "skills",
+          group: "knowledge",
+          title: t("bots.section.skills"),
+          keywords: "skills 技能 skillIds review 评审",
+          content: <SkillsSection theme={theme} bot={bot} />,
+        },
+        {
+          id: "routines",
+          group: "automation",
+          title: fmt(t("bots.section.routines"), { count: bot.routines.length }),
+          keywords: "routines 例行 schedule 计划 cron 熔断 circuit",
+          content: (
+            <>
+              {!flagOn("F05") ? <FlagOffNote theme={theme} flagId="F05" /> : null}
+              <RoutineEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F05")} />
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, paddingHorizontal: 16, paddingVertical: 8 }}>{t("bots.runs.later")}</Text>
+            </>
+          ),
+        },
+        {
+          id: "model",
+          group: "agent",
+          title: t("bots.section.model"),
+          keywords: "model 模型 provider modeId thinking 档位",
+          content: (
+            <>
+              {!flagOn("F03") ? <FlagOffNote theme={theme} flagId="F03" /> : null}
+              <ModelEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F03")} catalog={catalog} />
+            </>
+          ),
+        },
+        {
+          id: "access",
+          group: "agent",
+          title: t("bots.section.access"),
+          keywords: "access 访问 alwaysAllow 白名单 mcp apps 应用 cwd 工作目录",
+          content: (
+            <AccessEditor
+              bot={bot}
+              onCommit={onCommit}
+              colors={theme.colors}
+              onError={onError}
+              fieldFlags={{ alwaysAllow: flagOn("F09"), mcpServerIds: flagOn("F13"), apps: flagOn("F30") }}
+            />
+          ),
+        },
+        {
+          id: "flags",
+          group: "agent",
+          title: t("bots.section.flags"),
+          keywords: "flags 开关 rings 环 特性",
+          content: <FlagSwitches theme={theme} client={client} botId={botId} flags={flags} />,
+        },
+        {
+          id: "chats",
+          group: "activity",
+          title: t("bots.section.chats"),
+          keywords: "chats 聊天 openAgent 主聊天 例行聊天",
+          content:
+            !canOpenAgent ? null : bot.primaryChatId || bot.routineChatId ? (
+              <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap", padding: 12 }}>
+                {bot.primaryChatId ? <ChatLink label={t("bots.chat.openPrimary")} agentId={bot.primaryChatId} /> : null}
+                {bot.routineChatId ? <ChatLink label={t("bots.chat.openRoutine")} agentId={bot.routineChatId} /> : null}
+              </View>
+            ) : (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.chats.none")}</Text>
+            ),
+        },
+        {
+          id: "audit",
+          group: "activity",
+          title: t("bots.section.audit"),
+          keywords: "audit 审计 usage 用量 tail",
+          content: (
+            <View style={{ gap: 2, padding: 12 }}>
+              {audit.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{audit.error}</Text> : null}
+              {auditLines.length === 0 && !audit.error ? (
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{audit.loading ? "…" : t("bots.audit.none")}</Text>
+              ) : (
+                auditLines.map((line, i) => (
+                  <Text key={i} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: "monospace", paddingVertical: 1 }} selectable>
+                    {line}
+                  </Text>
+                ))
+              )}
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 6 }}>{t("bots.usage.later")}</Text>
+            </View>
+          ),
+        },
+      ]
+    : [];
+
+  const visible = sections.filter((s) => {
+    if (group !== null && s.group !== group) return false;
+    const q = query.trim().toLowerCase();
+    if (q.length === 0) return true;
+    return `${s.title} ${s.keywords} ${s.id}`.toLowerCase().includes(q);
+  });
+
+  // MenuProvider 挂载（U 批 P0-1）：PlaybookRow/RoutineRow 的 KebabButton 走 useMenu()，此前
+  // Provider 从未挂载——open/close 是默认空实现，例行启停/删除、剧本删除全为死路。包在
+  // ScrollView 外；Provider 自带 collapsable=false 的 flex:1 根 View（有尺寸），popover 的
+  // 绝对定位以它为基准、compact 走 SDK Modal。
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
-      {detail.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{detail.error}</Text> : null}
-      {detail.loading ? <Loading /> : null}
-      {bot ? (
-        <>
-          <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700" }}>{bot.title || bot.name}</Text>
-          <Card theme={theme} title="基本信息">
-            <Row theme={theme} label="id" value={bot.id} />
-            <Row theme={theme} label="provider" value={bot.provider} />
-            <Row theme={theme} label="model" value={bot.model ?? "默认"} />
-            <Row theme={theme} label="modeId" value={bot.modeId ?? "默认"} />
-            <Row theme={theme} label="thinking" value={bot.thinkingOptionId ?? "默认"} />
-            <Row theme={theme} label="workspace" value={bot.workspaceId ?? "未 provision"} tone={bot.workspaceId ? "ok" : "warn"} />
-            <Row theme={theme} label="主聊天" value={bot.primaryChatId ?? "未 provision"} tone={bot.primaryChatId ? "ok" : "warn"} />
-            <Row theme={theme} label="例行聊天" value={bot.routineChatId ?? "未迁移（回落主聊天）"} tone={bot.routineChatId ? "ok" : "warn"} />
-            <Row theme={theme} label="revision" value={String(bot.revision)} />
-          </Card>
-          <Card theme={theme} title={`例行 · ${bot.routines.length} 项`}>
-            {bot.routines.length === 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>无 routine</Text> : null}
-            {bot.routines.map((r) => (
-              <View key={r.id} style={{ paddingVertical: 6 }}>
-                <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                  <Text style={{ color: r.enabled ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 14, fontWeight: "500" }}>{r.name}</Text>
-                  <Text style={{ color: r.enabled ? theme.colors.statusSuccess : theme.colors.foregroundMuted, fontSize: 11 }}>{r.enabled ? "启用" : "停用"}</Text>
-                </View>
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{scheduleText(r.schedule)} · 熔断阈值 {r.circuitBreaker.maxConsecutiveFailures}</Text>
+    <MenuProvider colors={theme.colors} compact={layout.compact}>
+      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
+        {detail.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{detail.error}</Text> : null}
+        {detail.loading ? <Loading /> : null}
+        {bot ? (
+          <>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              {/* U 批 ⑦：详情头部同渲染器（bot 全量在 bots.get，imageUrl 优先）。 */}
+              <Avatar avatar={bot.avatar} size={44} />
+              <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700", flexShrink: 1 }}>{bot.title || bot.name}</Text>
+            </View>
+          {/* 顶部 problems 行：doctor.run 检查项在本 bot 的映射（无轮询，进入详情页取一次）。 */}
+          <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 6 }}>
+            {problems.length === 0 ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.problem.none")}</Text>
+            ) : (
+              problems.map((text) => <ProblemRow key={text} theme={theme} text={text} />)
+            )}
+          </View>
+          {/* 分组导航：chips 选组（再点取消回到全部）+ SearchField 区块过滤。 */}
+          <View style={{ gap: 8 }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              <Chip theme={theme} label={t("bots.group.all")} selected={group === null} onPress={() => setGroup(null)} />
+              {GROUPS.map((g) => (
+                <Chip key={g.id} theme={theme} label={t(g.labelKey)} selected={group === g.id} onPress={() => setGroup(group === g.id ? null : g.id)} />
+              ))}
+            </View>
+            <SearchField colors={theme.colors} value={query} onChangeText={setQuery} placeholder={t("bots.detail.searchPlaceholder")} clearLabel={t("bots.detail.searchClear")} />
+          </View>
+          {GROUPS.map(({ id: groupId, labelKey }) => {
+            const groupSections = visible.filter((s) => s.group === groupId);
+            if (groupSections.length === 0) return null;
+            return (
+              <View key={groupId} style={{ gap: 10 }}>
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t(labelKey)}</Text>
+                {groupSections.map((s) => (
+                  <SettingsSection key={s.id} title={s.title}>
+                    {s.content}
+                  </SettingsSection>
+                ))}
               </View>
-            ))}
-          </Card>
-          {canOpenAgent && (bot.primaryChatId || bot.routineChatId) ? (
-            <Card theme={theme} title="聊天">
-              <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
-                {bot.primaryChatId ? <ChatLink label="打开主聊天" agentId={bot.primaryChatId} /> : null}
-                {bot.routineChatId ? <ChatLink label="打开例行聊天" agentId={bot.routineChatId} /> : null}
-              </View>
-            </Card>
-          ) : null}
-          <FlagSwitches theme={theme} client={client} botId={botId} />
+            );
+          })}
         </>
       ) : null}
-    </ScrollView>
+      </ScrollView>
+    </MenuProvider>
   );
 }

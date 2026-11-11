@@ -63,7 +63,7 @@ export interface FlagWeeklyStats {
   avgLatencyMs: number | null;
 }
 
-/** 分母=启用状态记录（03 v1.2：单用户分母告示）；可解析启用样本 <8 → retained7d=null（样本不足不下结论）。 */
+/** 分母=启用状态记录（03 v1.2：单用户分母告示）；插件启动快照（value.baseline===true）完全剔除不算样本；可解析启用样本 <8 → retained7d=null（样本不足不下结论）。 */
 export async function weeklyStats(usageDir: string, week: string): Promise<FlagWeeklyStats[]> {
   const events = await readWeek(usageDir, week);
   const byFlag = new Map<string, UsageEvent[]>();
@@ -75,8 +75,9 @@ export async function weeklyStats(usageDir: string, week: string): Promise<FlagW
   const stats: FlagWeeklyStats[] = [];
   for (const flag of [...byFlag.keys()].sort()) {
     const list = byFlag.get(flag)!;
+    // 基线启用事件（插件启动快照 value.baseline===true）完全剔除：不算启用样本，分母不膨胀。
     const enabledTs = list
-      .filter((e) => e.event === "enabled")
+      .filter((e) => e.event === "enabled" && !(typeof e.value === "object" && e.value !== null && "baseline" in e.value && e.value.baseline === true))
       .map((e) => Date.parse(e.ts))
       .filter((t) => Number.isFinite(t));
     const disabledTs = list
@@ -106,15 +107,17 @@ export type Verdict = "promote" | "keep" | "demote" | "retire" | "insufficient";
 
 export function verdict(stats: FlagWeeklyStats[]): Array<{ flag: string; verdict: Verdict; reason: string }> {
   return stats.map((s) => {
+    // 失败证据独立于启用样本（advisor-2 复核 R2：baseline 剔除后默认开 flag 恒 0 样本，
+    // 若样本门在前则失败降级永久不可达）——failures 先判，留存/晋级仍只对显式启用样本成立。
+    if (s.failures > 0) {
+      return { flag: s.flag, verdict: "demote" as const, reason: `存在 ${s.failures} 次 outcome=fail，降级观察` };
+    }
     if (s.enabledSamples < MIN_SAMPLES) {
       return {
         flag: s.flag,
         verdict: "insufficient" as const,
-        reason: `启用样本 ${s.enabledSamples} < ${MIN_SAMPLES}，单用户分母不足，不下结论`,
+        reason: `启用样本 ${s.enabledSamples} < ${MIN_SAMPLES}，单用户分母不足，不下结论（失败证据已在上方前置判定）`,
       };
-    }
-    if (s.failures > 0) {
-      return { flag: s.flag, verdict: "demote" as const, reason: `存在 ${s.failures} 次 outcome=fail，降级观察` };
     }
     if (s.retained7d === null) {
       return { flag: s.flag, verdict: "insufficient" as const, reason: "7 天窗口启用样本不足，不下结论" };

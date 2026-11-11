@@ -82,10 +82,39 @@ test("weeklyStats：三种 flag 场景聚合正确（留存窗口、失败数、
   ]);
 });
 
+test("weeklyStats：value.baseline===true 的启用记录完全剔除（不进分母），非 baseline 照常", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "usage-baseline-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  const lines: string[] = [];
+  // flag-d：2 条 baseline 启用（11-09，index.server 启动快照形态）+10 条普通启用（11-14）+1 条 disabled（11-10）。
+  // disabled 在 baseline 7 天窗口内、在普通启用之前：若误计 baseline → enabledSamples=12、retained=10/12；
+  // 正确剔除 → enabledSamples=10、disabled 不命中任何普通启用 → retained7d=1。
+  lines.push(JSON.stringify(ev({ flag: "flag-d", event: "enabled", value: { baseline: true, source: "default" }, ts: "2026-11-09T08:00:00Z" })));
+  lines.push(JSON.stringify(ev({ flag: "flag-d", event: "enabled", value: { baseline: true, source: "default" }, ts: "2026-11-09T09:00:00Z" })));
+  for (let i = 0; i < 10; i++) lines.push(JSON.stringify(ev({ flag: "flag-d", event: "enabled", ts: iso("2026-11-14T08:00:00Z", i * H) })));
+  lines.push(JSON.stringify(ev({ flag: "flag-d", event: "disabled", ts: "2026-11-10T09:00:00Z" })));
+  // flag-e：7 普通 + 5 baseline → 剔除后 7 < 8 → retained7d=null（baseline 不得撑起样本量下限）。
+  for (let i = 0; i < 7; i++) lines.push(JSON.stringify(ev({ flag: "flag-e", event: "enabled", ts: iso("2026-11-09T08:00:00Z", i * H) })));
+  for (let i = 0; i < 5; i++) lines.push(JSON.stringify(ev({ flag: "flag-e", event: "enabled", value: { baseline: true, source: "host" }, ts: iso("2026-11-10T08:00:00Z", i * H) })));
+
+  const file = path.join(dir, "2026-W46.jsonl");
+  await fs.writeFile(file, `${lines.join("\n")}\n`, "utf8");
+
+  const stats = await weeklyStats(dir, "2026-W46");
+  assert.deepEqual(stats, [
+    { flag: "flag-d", enabledSamples: 10, retained7d: 1, triggered: 0, failures: 0, avgLatencyMs: null },
+    { flag: "flag-e", enabledSamples: 7, retained7d: null, triggered: 0, failures: 0, avgLatencyMs: null },
+  ]);
+  // 分母口径传导到判定：flag-d 达标可晋级，flag-e 样本不足不下结论。
+  assert.deepEqual(verdict(stats).map((v) => v.verdict), ["promote", "insufficient"]);
+});
+
 test("verdict：五档分支（样本不足 / 失败降级 / 晋级 / 保持 / 低留存降级）", () => {
   const stats: FlagWeeklyStats[] = [
     { flag: "f-low", enabledSamples: 3, retained7d: null, triggered: 0, failures: 0, avgLatencyMs: null },
     { flag: "f-fail", enabledSamples: 10, retained7d: 0.9, triggered: 0, failures: 2, avgLatencyMs: null },
+    { flag: "f-fail-zero-sample", enabledSamples: 0, retained7d: null, triggered: 0, failures: 1, avgLatencyMs: null },
     { flag: "f-promote", enabledSamples: 10, retained7d: 0.9, triggered: 0, failures: 0, avgLatencyMs: null },
     { flag: "f-keep-hi", enabledSamples: 10, retained7d: 0.6, triggered: 0, failures: 0, avgLatencyMs: null },
     { flag: "f-keep-lo", enabledSamples: 10, retained7d: 0.2, triggered: 0, failures: 0, avgLatencyMs: null },
@@ -94,6 +123,8 @@ test("verdict：五档分支（样本不足 / 失败降级 / 晋级 / 保持 / �
   const byFlag = new Map(verdict(stats).map((g) => [g.flag, g]));
   assert.equal(byFlag.get("f-low")?.verdict, "insufficient");
   assert.equal(byFlag.get("f-fail")?.verdict, "demote");
+  // advisor-2 收口 2：失败证据独立于启用样本——baseline 剔除后默认开 flag 恒 0 样本仍可降级。
+  assert.equal(byFlag.get("f-fail-zero-sample")?.verdict, "demote");
   assert.equal(byFlag.get("f-promote")?.verdict, "promote");
   assert.equal(byFlag.get("f-keep-hi")?.verdict, "keep");
   assert.equal(byFlag.get("f-keep-lo")?.verdict, "keep");

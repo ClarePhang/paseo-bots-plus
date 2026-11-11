@@ -5,6 +5,8 @@ import type { RpcOutput } from "@getpaseo/plugin";
 import { ScrollView, Text, View } from "react-native";
 import { doctorRunRpc } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
+import { t } from "../shared/locales.ts";
+import { fmt } from "./editors/index.ts";
 
 type DoctorReport = RpcOutput<typeof doctorRunRpc>;
 
@@ -29,16 +31,16 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 12 }}>
       <SettingsAction
-        label="doctor.run"
-        hint="运行自检：flag 依赖、熔断、桥健康、审计尾"
-        actionLabel={running ? "检查中…" : report ? "重新体检" : "运行体检"}
+        label={t("doctor.action.label")}
+        hint={t("doctor.action.hint")}
+        actionLabel={running ? t("doctor.action.running") : report ? t("doctor.action.rerun") : t("doctor.action.run")}
         disabled={running}
         onPress={() => void run()}
       />
       {error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{error}</Text> : null}
       {report ? (
         <>
-          <SettingsSection title={`Flags（host 视图，不含 bot 覆盖）· ${report.flags.filter((f) => f.effective).length}/${report.flags.length} 生效`}>
+          <SettingsSection title={fmt(t("doctor.flags.title"), { on: report.flags.filter((f) => f.effective).length, total: report.flags.length })}>
             {report.flags.map((f) => {
               const unmet = f.requiresUnmet;
               return (
@@ -46,15 +48,15 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: f.effective ? theme.colors.statusSuccess : theme.colors.statusDanger }} />
                   <Text style={{ color: theme.colors.foreground, fontSize: 13, flex: 1 }}>{f.id} {FLAGS.find((d) => d.id === f.id)?.title ?? f.id}</Text>
                   <Text style={{ color: unmet.length > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
-                    {unmet.length > 0 ? `缺 ${unmet.join("、")}` : f.source}
+                    {unmet.length > 0 ? fmt(t("doctor.flags.unmet"), { deps: unmet.join("、") }) : f.source}
                   </Text>
                 </View>
               );
             })}
           </SettingsSection>
-          <SettingsSection title="熔断状态">
+          <SettingsSection title={t("doctor.circuits.title")}>
             {Object.keys(report.circuitStates).length === 0 ? (
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>无熔断记录。</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("doctor.circuits.empty")}</Text>
             ) : (
               Object.entries(report.circuitStates).map(([botId, state]) => (
                 <View key={botId} style={{ flexDirection: "row", gap: 10, paddingVertical: 5 }}>
@@ -64,9 +66,9 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
               ))
             )}
           </SettingsSection>
-          <SettingsSection title="桥健康">
+          <SettingsSection title={t("doctor.bridges.title")}>
             {Object.keys(report.bridgeHealth).length === 0 ? (
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>无桥。</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("doctor.bridges.empty")}</Text>
             ) : (
               Object.entries(report.bridgeHealth).map(([bridge, state]) => (
                 <View key={bridge} style={{ flexDirection: "row", gap: 10, paddingVertical: 5 }}>
@@ -76,7 +78,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
               ))
             )}
           </SettingsSection>
-          <SettingsSection title={`审计尾 · 最近 ${report.auditTail.length} 行`}>
+          <SettingsSection title={fmt(t("doctor.audit.title"), { count: report.auditTail.length })}>
             {report.auditTail.map((line, i) => (
               <Text key={i} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: "monospace", paddingVertical: 1 }} selectable>
                 {line}
@@ -85,7 +87,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
           </SettingsSection>
         </>
       ) : !running ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>尚未运行——点上方「运行体检」。</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("doctor.idle")}</Text>
       ) : null}
     </ScrollView>
   );
