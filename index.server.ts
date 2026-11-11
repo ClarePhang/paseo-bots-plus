@@ -123,10 +123,14 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(botsCreateRpc, async ({ bot: input }, context) => {
     const host = await hostFlags();
+    // server-owned 字段（provision 管辖）不接受客户端写入
+    delete (input as Record<string, unknown>).workspaceId;
+    delete (input as Record<string, unknown>).primaryChatId;
+    delete (input as Record<string, unknown>).routineChatId;
     const f10 = computeFlags(input.flags ?? {}, host).find((f) => f.id === "F10")?.effective ?? true;
-    if (f10 && input.providerOptions && "approval_policy" in input.providerOptions) {
-      const v = input.providerOptions.approval_policy;
-      await auditClampRejected({ botId: input.id, key: "providerOptions.approval_policy", valueKind: JSON.stringify(v) ?? typeof v, provider: input.provider });
+    const poCheck = assertProviderOptionsSafe(input.provider, input.providerOptions, f10);
+    if (poCheck.strippedKeys.length > 0) {
+      await auditClampRejected({ botId: input.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: input.provider });
     }
     try {
       assertModeIdSafe(input.provider, input.modeId ?? null, f10);
@@ -147,7 +151,7 @@ export default function contribute(server: PluginServerContext) {
         { f10 },
       );
       syncImTargetsSafe("bots.create");
-      return { bot: provisioned.bot };
+      return { bot: provisioned.bot, routineChatId: provisioned.routineChatId };
     } catch (error) {
       syncImTargetsSafe("bots.create");
       await appendAudit(auditDir, {
@@ -164,11 +168,15 @@ export default function contribute(server: PluginServerContext) {
     const host = await hostFlags();
     const current = await getBot(registryDir, patch.id, {});
     if (!current) throw new Error(`bot 不存在：${patch.id}`);
+    // server-owned 字段不接受客户端写入（provision 管辖）
+    delete (patch as Record<string, unknown>).workspaceId;
+    delete (patch as Record<string, unknown>).primaryChatId;
+    delete (patch as Record<string, unknown>).routineChatId;
     const mergedFlags = { ...current.bot.flags, ...(patch.flags ?? {}) };
     const f10 = computeFlags(mergedFlags, host).find((f) => f.id === "F10")?.effective ?? true;
-    if (patch.providerOptions && "approval_policy" in patch.providerOptions) {
-      const v = patch.providerOptions.approval_policy;
-      await auditClampRejected({ botId: patch.id, key: "providerOptions.approval_policy", valueKind: JSON.stringify(v) ?? typeof v, provider: current.bot.provider });
+    const poCheck = assertProviderOptionsSafe(current.bot.provider, patch.providerOptions, f10);
+    if (poCheck.strippedKeys.length > 0) {
+      await auditClampRejected({ botId: patch.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: current.bot.provider });
     }
     if ("modeId" in patch) {
       const mergedModeId = patch.modeId ?? null;
@@ -222,7 +230,8 @@ export default function contribute(server: PluginServerContext) {
   server.addHook("agent.permission.before", async ({ agent, request }) => {
     const host = await hostFlags();
     const rows = await listBots(registryDir, host);
-    const row = rows.find((r) => r.bot.primaryChatId === agent.id);
+    // D 批③：例行聊天事件同样归属到 bot（专用 chat 与主聊天都映射）
+    const row = rows.find((r) => r.bot.primaryChatId === agent.id || r.bot.routineChatId === agent.id);
     if (!row) return;
     const f10 = computeFlags(row.bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
     const d = resolvePermission(request, row.bot, f10);
@@ -419,7 +428,7 @@ export default function contribute(server: PluginServerContext) {
             .map((rt) => ({
               botId: r.bot.id,
               botName: r.bot.name,
-              agentId: r.bot.primaryChatId,
+              agentId: r.bot.routineChatId ?? r.bot.primaryChatId,
               paused: true,
               f18,
               routine: {
@@ -438,7 +447,7 @@ export default function contribute(server: PluginServerContext) {
           .map((rt) => ({
             botId: r.bot.id,
             botName: r.bot.name,
-            agentId: r.bot.primaryChatId,
+            agentId: r.bot.routineChatId ?? r.bot.primaryChatId,
             paused: false,
             f18,
             routine: {
@@ -495,11 +504,13 @@ export default function contribute(server: PluginServerContext) {
     usageCollector: (e) => {
       void recordUsage(usageDir, { flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});
     },
-    execute: async (botId, routineId, prompt) => {
+    execute: async (botId, _routineId, prompt, agentId) => {
       const conn = await sharedConnection();
-      const row = await getBot(registryDir, botId, {});
-      if (!row?.bot.primaryChatId) throw new Error(`bot ${botId} 无主聊天（未 provision）`);
-      await sendPrompt(conn.api, row.bot.primaryChatId, prompt);
+      // D 批③：优先用 ref 归属的例行/主聊天 id（与 pendingByAgent 同一快照，防迁移窗口漂移）；无则回落 registry
+      const row = agentId ? null : await getBot(registryDir, botId, {});
+      const chatId = agentId ?? row?.bot.routineChatId ?? row?.bot.primaryChatId;
+      if (!chatId) throw new Error(`bot ${botId} 无例行/主聊天（未 provision）`);
+      await sendPrompt(conn.api, chatId, prompt);
       await recordUsage(usageDir, { flag: "F05", botId, event: "triggered", outcome: "ok" });
       // turn 结果信号走 agent.turn.after → scheduler.reportTurnOutcome（异步 finalize）；send 失败直接抛进 failed 路径。
       return { writeOccurred: false };

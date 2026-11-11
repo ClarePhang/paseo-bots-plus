@@ -12,6 +12,7 @@ import {
   whitelisted,
   assertModeIdSafe,
   assertProviderOptionsSafe,
+  projectProviderOptions,
   resolvePermission,
   safeModeId,
   type PolicyFile,
@@ -174,16 +175,16 @@ test("assertModeIdSafe：显式危险档配置边界拒绝", () => {
   assert.doesNotThrow(() => assertModeIdSafe("omp", "full", false));
 });
 
-test("assertProviderOptionsSafe：Codex 真实词表（advisor 4.3）", () => {
-  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", { approval_policy: "untrusted" }, true));
-  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", { approval_policy: "on-request" }, true));
-  assert.throws(() => assertProviderOptionsSafe("codex", { approval_policy: "never" }, true), /clamp 规则③/);
-  assert.throws(() => assertProviderOptionsSafe("codex", { approval_policy: "always" }, true), "非 Codex 词表值拒绝");
-  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", {}, true));
+test("assertProviderOptionsSafe：Codex 真实词表（advisor 4.3，返回 strippedKeys）", () => {
+  assert.deepEqual(assertProviderOptionsSafe("codex", { approval_policy: "untrusted" }, true).strippedKeys, []);
+  assert.deepEqual(assertProviderOptionsSafe("codex", { approval_policy: "on-request" }, true).strippedKeys, []);
+  assert.deepEqual(assertProviderOptionsSafe("codex", { approval_policy: "never" }, true).strippedKeys, ["approval_policy"]);
+  assert.deepEqual(assertProviderOptionsSafe("codex", { approval_policy: "always" }, true).strippedKeys, ["approval_policy"], "非 Codex 词表值拒绝");
+  assert.deepEqual(assertProviderOptionsSafe("codex", {}, true).strippedKeys, []);
   // 非 Codex provider：approval_policy 键即拒绝（fail-closed）
-  assert.throws(() => assertProviderOptionsSafe("omp", { approval_policy: "always" }, true), /fail-closed/);
-  assert.doesNotThrow(() => assertProviderOptionsSafe("omp", { sessionDir: "/tmp" }, true));
-  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", { approval_policy: "never" }, false));
+  assert.deepEqual(assertProviderOptionsSafe("omp", { approval_policy: "always" }, true).strippedKeys, ["approval_policy"]);
+  assert.deepEqual(assertProviderOptionsSafe("omp", { sessionDir: "/tmp" }, true).strippedKeys, []);
+  assert.deepEqual(assertProviderOptionsSafe("codex", { approval_policy: "never" }, false).strippedKeys, [], "F10 关闭放行");
 });
 
 test("resolvePermission：tool 判定/server 缺失 fail-closed/非 tool 不分类（advisor L1）", () => {
@@ -215,4 +216,31 @@ test("resolvePermission：tool 判定/server 缺失 fail-closed/非 tool 不分�
   // F10 关闭：白名单语义由 f10=false 的 decision 决定（全 ask）
   const f10off = resolvePermission({ id: "req-5", kind: "tool", name: "get", metadata: { server: "fetch" } }, bot, false);
   assert.equal(f10off.autoAllow, false);
+});
+
+test("projectProviderOptions：provider-aware 白名单投影（D 批④）", () => {
+  // omp 合法键保留
+  const ompOk = projectProviderOptions("omp", { sessionDir: "/s", rpcTimeoutMs: 5 }, true);
+  assert.deepEqual(ompOk.config, { sessionDir: "/s", rpcTimeoutMs: 5 });
+  assert.deepEqual(ompOk.stripped, []);
+  // omp approval_policy 剥离（词表外键）
+  const ompBad = projectProviderOptions("omp", { sessionDir: "/s", approval_policy: "never" }, true);
+  assert.equal(ompBad.config.approval_policy, undefined);
+  assert.deepEqual(ompBad.stripped, ["approval_policy"]);
+  // codex never F10 on 剥离 / F10 off 保留
+  const codexOn = projectProviderOptions("codex", { approval_policy: "never" }, true);
+  assert.deepEqual(codexOn.stripped, ["approval_policy"]);
+  const codexOff = projectProviderOptions("codex", { approval_policy: "never" }, false);
+  assert.deepEqual(codexOff.config, { approval_policy: "never" });
+  // codex 危险沙箱剥离
+  const sandbox = projectProviderOptions("codex", { sandbox_mode: "danger-full-access" }, true);
+  assert.deepEqual(sandbox.stripped, ["sandbox_mode"]);
+  // claude 词表未验证 → F10 on 全剥离
+  const claude = projectProviderOptions("claude", { foo: 1, bar: 2 }, true);
+  assert.deepEqual(claude.config, {});
+  assert.deepEqual(claude.stripped.sort(), ["bar", "foo"]);
+  // F10 off → 原样放行
+  const off = projectProviderOptions("claude", { foo: 1 }, false);
+  assert.deepEqual(off.config, { foo: 1 });
+  assert.deepEqual(projectProviderOptions("omp", null, true).stripped, []);
 });

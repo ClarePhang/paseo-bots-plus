@@ -135,6 +135,22 @@ const LOOSE_MODES: Record<string, true> = {
 /** Codex approval_policy 真实词表（providers/codex/options.js）：untrusted|on-request|never|granular。 */
 const CODEX_APPROVAL_SAFE: Record<string, true> = { untrusted: true, "on-request": true };
 
+/** D·批 ④（F03 provider-aware）：各 provider 已验证的 providerOptions 键白名单。
+ * F10 生效时白名单外的键一律剥离（provider strict schema 也会拒绝，但边界先拦给出明确语义）。 */
+const PROVIDER_OPTION_ALLOWLIST: Record<string, Record<string, true>> = {
+  omp: { sessionDir: true, rpcTimeoutMs: true, smolModel: true, slowModel: true, planModel: true },
+  codex: { approval_policy: true, sandbox_mode: true },
+  // claude / codebuddy-code / dsh-acp：词表未验证 → 空白名单（F10 下全剥离，fail-closed）
+};
+
+/** codex sandbox_mode 危险值（advisor C⑨ ④：绕过沙箱审批）。 */
+const SANDBOX_LOOSE: Record<string, true> = { "danger-full-access": true };
+/** 白名单键的标量类型（advisor D ②.2：边界做类型检查，provision 才不被 provider schema 打回）。 */
+const PROVIDER_OPTION_TYPES: Record<string, Record<string, "string" | "number">> = {
+  omp: { sessionDir: "string", rpcTimeoutMs: "number", smolModel: "string", slowModel: "string", planModel: "string" },
+  codex: { approval_policy: "string", sandbox_mode: "string" },
+};
+
 export function knownProvider(provider: string): boolean {
   return provider in SAFE_MODE_BY_PROVIDER;
 }
@@ -165,25 +181,64 @@ export function assertModeIdSafe(provider: string, modeId: string | null | undef
 }
 
 /** clamp 规则③（provider-aware）：F10 生效时——
- * - codex：approval_policy ∈ {untrusted, on-request}（拒绝 never 与无法验证放宽性的 granular 对象）；
- * - 其它 provider：approval_policy 键不存在于其词表，出现即拒绝（fail-closed）；
- * - 不校验其余键（provider strict schema 是其自身防线；F03 真透传延后到 provider-aware 校验专项）。 */
+ * - 键白名单外的 providerOptions 键 → 抛错拒绝（配置边界明确报错）；
+ * - codex approval_policy ∈ {untrusted, on-request}（拒绝 never/granular/未知值）；
+ * - codex sandbox_mode danger-full-access → 抛错（绕过沙箱审批）；
+ * - 非 Codex provider 的 approval_policy 键 → 抛错（词表外）。
+ * F10 关闭：不做值级 clamp（键白名单仍生效），其余交由 provider strict schema。 */
 export function assertProviderOptionsSafe(
   provider: string,
   providerOptions: Record<string, unknown> | undefined | null,
   f10: boolean,
-): void {
-  if (!f10 || !providerOptions) return;
-  if (!("approval_policy" in providerOptions)) return;
-  const v = providerOptions.approval_policy;
-  if (provider === "codex") {
-    const ok = typeof v === "string" && CODEX_APPROVAL_SAFE[v] === true;
-    if (!ok) {
-      throw new Error(`F10 开启：codex approval_policy=${JSON.stringify(v) ?? String(v)} 可能放宽审批网关，已拒绝（clamp 规则③；允许 untrusted/on-request）`);
+): { strippedKeys: string[] } {
+  if (!providerOptions) return { strippedKeys: [] };
+  const allow = PROVIDER_OPTION_ALLOWLIST[provider];
+  const strippedKeys: string[] = [];
+  for (const key of Object.keys(providerOptions)) {
+    if (!f10) break; // F10 关闭：不做键白名单/值 clamp（无网关可绕）
+    if (!allow || allow[key] !== true) {
+      strippedKeys.push(key);
+      continue;
     }
-    return;
+    if (f10) {
+      // 标量类型检查（advisor ②.2）：类型不符 → 边界拒绝，避免 provision 阶段才被 provider strict schema 打回
+      const expect = PROVIDER_OPTION_TYPES[provider]?.[key];
+      const v = providerOptions[key];
+      if (expect === "number" && typeof v !== "number") {
+        strippedKeys.push(key);
+        continue;
+      }
+      if (expect === "string" && typeof v !== "string") {
+        strippedKeys.push(key);
+        continue;
+      }
+      if (key === "approval_policy" && provider === "codex") {
+        if (typeof v !== "string" || CODEX_APPROVAL_SAFE[v] !== true) {
+          strippedKeys.push(key);
+        }
+      }
+      if (key === "sandbox_mode" && provider === "codex") {
+        if (typeof v === "string" && SANDBOX_LOOSE[v] === true) {
+          strippedKeys.push(key);
+        }
+      }
+    }
   }
-  throw new Error(`F10 开启：provider "${provider}" 不支持 approval_policy 注入，已拒绝（clamp 规则③ fail-closed）`);
+  return { strippedKeys };
+}
+
+/** 投影层（executor 用）：F10 生效时按 provider 白名单过滤 + 危险值剥离，返回可直接透传的 config；
+ * F10 关闭 → 原样返回（不做键过滤，危险值交由 provider strict schema / 边界层）。 */
+export function projectProviderOptions(
+  provider: string,
+  providerOptions: Record<string, unknown> | null | undefined,
+  f10: boolean,
+): { config: Record<string, unknown>; stripped: string[] } {
+  const config: Record<string, unknown> = { ...(providerOptions ?? {}) };
+  if (!f10) return { config, stripped: [] };
+  const { strippedKeys } = assertProviderOptionsSafe(provider, config, true);
+  for (const key of strippedKeys) delete config[key];
+  return { config, stripped: strippedKeys };
 }
 
 /** F10 权限解析（L1）：把一条 permission 请求解析为审计与应答所需的判定结果。

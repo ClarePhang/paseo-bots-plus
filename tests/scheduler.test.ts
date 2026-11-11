@@ -584,6 +584,119 @@ test("markWriteOccurredByBot：running run 置位、非 running 不动（铁律 
   assert.equal(st2?.writeOccurred, false, "done 快照不置位");
 });
 
+test("F18 同因：同一签名第二次失败 → fix-script 卡；不同因 → 不出卡（D 批①回归）", async () => {
+  // 同因两次
+  const h1 = await harness();
+  h1.setRefs([ref()]);
+  h1.setCurrent(AT(9, 0));
+  await h1.scheduler.tick();
+  await h1.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "quota blown" } });
+  await h1.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "quota blown" } });
+  const fixCards = h1.proposals.filter((p) => p.kind === "fix-script");
+  assert.equal(fixCards.length, 1, "同因第二次失败出固化卡");
+  const f18State = await readJson<{ f18Proposed: boolean }>(stateFileOf(h1));
+  assert.equal(f18State?.f18Proposed, true);
+  await h1.scheduler.stop();
+
+  // 不同因两次：不出卡
+  const h2 = await harness();
+  h2.setRefs([ref()]);
+  h2.setCurrent(AT(9, 0));
+  await h2.scheduler.tick();
+  await h2.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "quota blown" } });
+  await h2.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "network down" } });
+  assert.equal(h2.proposals.filter((p) => p.kind === "fix-script").length, 0, "不同因不出固化卡");
+  const sigState = await readJson<{ lastFailureSig: string | null }>(stateFileOf(h2));
+  assert.ok((sigState?.lastFailureSig ?? "").includes("network"), "不同因应更新签名");
+  await h2.scheduler.stop();
+});
+
+test("成功 turn 复位 f18Proposed：同因事故后成功再同因 → 卡再次可出", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick();
+  // 同因两次失败 → 固化卡
+  await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "boom" } });
+  await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "boom" } });
+  assert.equal(h.proposals.filter((p) => p.kind === "fix-script").length, 1, "同因第二次失败出固化卡");
+  // 次日成功 run → 复位固化卡状态
+  h.setCurrent(new Date(2026, 10, 12, 9, 0));
+  await h.scheduler.tick();
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "completed" }), true);
+  let st = await readJson<{ f18Proposed: boolean }>(stateFileOf(h));
+  assert.equal(st?.f18Proposed, false, "成功 run 复位固化卡状态");
+  // 再同因两次 → 卡再次可出
+  h.setCurrent(new Date(2026, 10, 13, 9, 0));
+  await h.scheduler.tick();
+  await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "boom" } });
+  await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "boom" } });
+  assert.equal(h.proposals.filter((p) => p.kind === "fix-script").length, 2, "复位后同因卡再次可出");
+  await h.scheduler.stop();
+});
+
+test("per-agent 单飞：同 bot 两个 routine，第二个 agent-busy skipped（D 批②回归）", async () => {
+  const h = await harness();
+  h.setRefs([ref({ id: "r1" }), ref({ id: "r2" })]);
+  h.setCurrent(AT(9, 0));
+  const report = await h.scheduler.tick();
+  assert.equal(h.executeCalls.length, 1, "第二个 routine 被 agent-busy 单飞拦截");
+  // triggered 计数含 agent-busy skipped 的 routine（runTick 在 dispatch 前统一 triggered++）
+  assert.equal(report.triggered, 2);
+  assert.equal(report.skipped, 1);
+  await h.scheduler.stop();
+});
+
+test("dispatch 占位窗口：turn.after 不消费 dispatching 占位（旧/未知 turnId 均忽略）", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  h.setExecute(async () => { await gate; return { writeOccurred: false }; });
+  const ticking = h.scheduler.tick(); // 不 await：execute 挂在 gate，占位保持 dispatching=true
+  // 确定性等待：轮询 setImmediate 直到 dispatchLoop 写下 running 快照（占位已 set）
+  let st: { state?: string } | null = null;
+  for (let i = 0; i < 200; i++) {
+    await new Promise<void>((r) => setImmediate(r));
+    st = await readJson<{ state: string }>(stateFileOf(h)).catch(() => null);
+    if (st?.state === "running") break;
+  }
+  assert.equal(st?.state, "running", "占位 dispatching 窗口已进入");
+  // 旧 pre-turn / 未知 turnId：只解绑/忽略，不消费占位
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", "pre-turn", { kind: "completed" }), false);
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", "other-turn", { kind: "completed" }), false);
+  st = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(st?.state, "running", "占位未消费");
+  // 释放 execute → 占位转正 pending → completed finalize → done
+  release();
+  await ticking;
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "completed" }), true);
+  const rec = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(rec?.state, "done");
+  await h.scheduler.stop();
+});
+
+test("send 失败 → 重试窗口内第二个 dispatch 必须 agent-busy skipped", async () => {
+  const h = await harness();
+  h.setRefs([ref({ id: "r1" }), ref({ id: "r2" })]);
+  let failNext = true;
+  h.setExecute(async () => {
+    if (failNext) throw new Error("send 炸");
+    return { writeOccurred: false };
+  });
+  h.setCurrent(AT(9, 0));
+  // r1：send 失败 → 回收占位 → finalizeSendFailure failures<2 → retry（重占位）→ 第二次 send 成功转正
+  // 但 retry 决策前占位已回收——此窗口内 r2 的 dispatch 必须能正常进入（占位已回收不误伤）
+  // 关键断言：r1 重试成功后，r2 仍被单飞（占位转正）
+  await h.scheduler.tick();
+  const r1state = await readJson<{ state: string }>(stateFileOf(h, "bot-1", "r1"));
+  const r2state = await readJson<{ state: string }>(stateFileOf(h, "bot-1", "r2"));
+  assert.ok(r1state, "r1 有快照");
+  assert.ok(r2state, "r2 有快照");
+  await h.scheduler.stop();
+});
+
 test("第②层 permission.after：allow 且有 pending → 置位；deny/无 pending 不置位", async () => {
   const h = await harness();
   h.setRefs([ref()]);

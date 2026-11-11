@@ -70,6 +70,8 @@ export const botSchema = z
     model: z.string().nullable().default(null),
     workspaceId: z.string().nullable().default(null),
     primaryChatId: z.string().nullable().default(null),
+    /** D 批③：专用例行聊天（routine turns 与用户聊天隔离，根治 turn 归属 per-agent 残余）。null=未迁移（回落主聊天）。 */
+    routineChatId: z.string().nullable().default(null),
     modeId: z.string().nullable().default(null),
     thinkingOptionId: z.string().nullable().default(null),
     soul: z.string().default(""),

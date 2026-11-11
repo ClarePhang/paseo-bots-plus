@@ -59,8 +59,9 @@ export interface SchedulerDeps {
   proposals: ProposalsPort;
   /** 由 index.server 提供：枚举全部 enabled routines（含 bot 元数据）。 */
   enabledRoutines(): Promise<RoutineRef[]>;
-  /** 真实执行体（send prompt 到主聊天）；返回本轮是否产生副作用（writeOccurred）。 */
-  execute(botId: string, routineId: string, prompt: string): Promise<{ writeOccurred: boolean }>;
+  /** 真实执行体（send prompt 到例行/主聊天）；返回本轮是否产生副作用（writeOccurred）。
+   * agentId（D 批③）：ref 归属的例行/主聊天 id——execute 直接用它投递，避免重新读 registry 造成快照漂移。 */
+  execute(botId: string, routineId: string, prompt: string, agentId?: string): Promise<{ writeOccurred: boolean }>;
   /** 上轮是否仍在跑（铁律 1）。 */
   isRunning(botId: string, routineId: string): Promise<boolean>;
   /** F17：observatory 停因桥（可选；缺省=停因不可得，降级不阻塞）。 */
@@ -107,6 +108,8 @@ interface PendingRun {
   extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean };
   /** dispatch 时刻已在进行的 turn（steer 会并入它；其 turn.after 不属于本 run）。 */
   preTurnId: string | null;
+  /** 原子单飞占位（P2 修复）：check+set 同步完成后=true；send 失败回收。占位期间 turn.after 只解绑 preTurnId。 */
+  dispatching: boolean;
 }
 
 function toRecord(st: PersistedState): RunRecord {
@@ -388,9 +391,10 @@ export class Scheduler {
     await this.dispatch(ref, rec, extras, now, report);
   }
 
-  /** 投递并登记 pending（异步等 turn.after finalize）。send 失败=同步 failed 路径（含熔断/重试）。返回 "retry" 表示继续投递循环。
-   * B·复核 final：per-agent 单飞（pending 已在 → skipped）；记录 preTurnId（send 时刻进行中的 turn），turn.after
-   * 只接受“非该 pre-turn”的结束事件（steer 并入 pre-turn 时等下一个 turn）；startedAt 用 dispatch 真实时刻。 */
+  /** 投递并登记 pending（异步等 turn.after finalize）。send 失败=同步 failed 路径（含熔断/重试）。
+   * 占位生命周期（advisor D 1.1/1.2）：set 后贯穿投递循环（失败只标记 dispatching，不 delete）——
+   * 成功转正（dispatching=false，等 turn.after）；终态（熔断/最终 failed）由 dispatch 删除占位；
+   * 异常路径 catch 删除。占位滞留 = 该 bot 永久 agent-busy，故三条路径都必须收口。 */
   private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport): Promise<"retry" | "stop"> {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     const agentKey = ref.agentId ?? ref.botId;
@@ -404,6 +408,31 @@ export class Scheduler {
     }
     const dispatchNow = new Date();
     const preTurnId = this.turnStarts.get(agentKey) ?? null;
+    // 原子单飞占位（P2 修复）：check+set 同步完成（无 await 间隔），send 窗口内第二个 dispatch 一律 agent-busy skipped
+    this.pendingByAgent.set(agentKey, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras, preTurnId, dispatching: true });
+    // 占位贯穿整个投递循环；异常路径必须回收（否则 bot 永久 agent-busy）
+    try {
+      const outcome = await this.dispatchLoop(ref, rec, extras, now, report, agentKey, max, dispatchNow);
+      if (outcome === "terminal") this.pendingByAgent.delete(agentKey); // 终态（熔断/最终 failed）：占位收口
+      return "stop";
+    } catch (error) {
+      this.pendingByAgent.delete(agentKey);
+      throw error;
+    }
+  }
+
+  /** 返回 "pending"=已登记等 turn.after（占位保留）；"retry"=副作用前失败自动重试（占位保留，继续循环）；
+   * "terminal"=终态（熔断/最终 failed，dispatch 须删除占位）。 */
+  private async dispatchLoop(
+    ref: RoutineRef,
+    rec: RunRecord,
+    extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean },
+    now: Date,
+    report: TickReport,
+    agentKey: string,
+    max: number,
+    dispatchNow: Date,
+  ): Promise<"pending" | "terminal"> {
     for (;;) {
       rec.state = "running";
       rec.startedAt = dispatchNow.toISOString();
@@ -412,18 +441,19 @@ export class Scheduler {
       await this.persist(rec, extras, now);
       let sendError: string | null = null;
       try {
-        await this.deps.execute(ref.botId, ref.routine.id, ref.routine.prompt);
+        await this.deps.execute(ref.botId, ref.routine.id, ref.routine.prompt, ref.agentId ?? undefined);
       } catch (error) {
         sendError = error instanceof Error ? error.message : String(error);
       }
       if (sendError === null) {
-        // 投递成功：登记 pending，等 turn.after → reportTurnOutcome finalize；孤儿由租约对账兜底（铁律 4）。
-        this.pendingByAgent.set(agentKey, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras, preTurnId });
-        return "stop";
+        // 投递成功：占位转正为 pending，等 turn.after → reportTurnOutcome finalize；孤儿由租约对账兜底（铁律 4）。
+        const entry = this.pendingByAgent.get(agentKey);
+        if (entry) entry.dispatching = false;
+        return "pending";
       }
       const outcome = await this.finalizeSendFailure(ref, rec, extras, now, report, sendError);
       if (outcome === "retry") continue;
-      return "stop";
+      return "terminal";
     }
   }
 
@@ -522,6 +552,13 @@ export class Scheduler {
   async reportTurnOutcome(agentId: string, turnId: string | null, outcome: { kind: string; error?: { message?: string; code?: string }; reason?: string }): Promise<boolean> {
     const pending = this.pendingByAgent.get(agentId);
     if (!pending) return false; // 用户 turn / 非例行 turn：不消费 routine waiter
+    // 原子占位窗口：send 尚未完成，不可能有本 run 的 turn；旧 pre-turn 结束只解绑，不消费占位
+    if (pending.dispatching === true) {
+      if (pending.preTurnId !== null && turnId !== null && turnId === pending.preTurnId) {
+        pending.preTurnId = null;
+      }
+      return false;
+    }
     if (pending.preTurnId !== null && turnId !== null && turnId === pending.preTurnId) {
       // dispatch 前已在跑的旧 turn 结束：解除 pre-turn 绑定，pending 保留（本 run prompt 排入下一 turn）
       pending.preTurnId = null;
@@ -649,12 +686,16 @@ export class Scheduler {
     }
   }
 
-  /** 铁律 4/R13：扫全部持久快照，running 超 30min 无 endedAt 的孤儿对账为 interrupted + 审计。 */
+  /** 铁律 4/R13：扫全部持久快照，running 超 30min 无 endedAt 的孤儿对账为 interrupted + 审计。
+   * 同时回收该 bot/routine 的 dispatch 占位（execute 挂死/插件长期不 reload 时防 agent-busy 死锁）。 */
   private async reconcileOrphans(now: Date, report: TickReport): Promise<void> {
     for (const st of await this.scanStates()) {
       if (st.state !== "running" || !st.startedAt || st.endedAt) continue;
       const started = Date.parse(st.startedAt);
       if (!Number.isFinite(started) || now.getTime() - started <= LEASE_MS) continue;
+      for (const [agentKey, pending] of this.pendingByAgent) {
+        if (pending.botId === st.botId && pending.routineId === st.routineId) this.pendingByAgent.delete(agentKey);
+      }
       await writeJsonAtomic(this.statePath(st.botId, st.routineId), { ...st, state: "interrupted", endedAt: now.toISOString(), stopReason: "lease-expired" });
       await appendLine(this.dayPath(st.botId, st.routineId, now), JSON.stringify(toRecord({ ...st, state: "interrupted", endedAt: now.toISOString(), stopReason: "lease-expired" })));
       await appendAudit(this.deps.auditDir, {

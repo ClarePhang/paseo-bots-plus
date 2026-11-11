@@ -121,6 +121,7 @@ test("pending()：跨 bot 列出全部 pending，已决卡不在列", async () =
   assert.ok(found, "pending 卡应列出");
   assert.equal(found?.status, "pending");
   assert.equal(found?.input.kind, "fix-script");
+  assert.equal(found?.input.body, "正文", "pending 卡必须携带 body（审批依据，C⑦ 复核）");
 });
 
 test("同毫秒连续 propose 不撞 cardId", async () => {
