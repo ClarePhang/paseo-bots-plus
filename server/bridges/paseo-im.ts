@@ -4,22 +4,25 @@ import path from "node:path";
 import { paseoImTargetsV1, CONTRACT_VERSION, DEFAULT_SENSITIVE_PATTERNS, type PaseoImTargetsV1 } from "../../shared/bots-contract.ts";
 import type { Bot } from "../../shared/bot-schema.ts";
 
-export interface BotTargetInput {
-  botId: string;
-  primaryChatId: string;
-  /** F23 开启 → sensitiveCheck=true + 默认规则集。 */
-  f23On: boolean;
+export interface BotTargetEntry {
+  bot: Bot;
+  /** 该 bot 生效的 F20（false → 不进注册表，路由收回）。 */
+  f20: boolean;
+  /** 该 bot 生效的 F23（true → sensitiveCheck + 默认规则集）。 */
+  f23: boolean;
 }
 
-export function buildBotTargets(bots: Bot[], opts: { f23On: boolean }): PaseoImTargetsV1["targets"] {
-  return bots
-    .filter((b) => !b.archived && b.primaryChatId)
-    .map((b) => ({
-      id: `bots-plus:${b.id}`,
-      agentId: b.primaryChatId as string,
-      sensitiveCheck: opts.f23On,
-      patterns: opts.f23On ? DEFAULT_SENSITIVE_PATTERNS : [],
-    }));
+export function buildBotTargets(entries: BotTargetEntry[]): PaseoImTargetsV1["targets"] {
+  return entries.flatMap((e) =>
+    !e.bot.archived && e.f20 && e.bot.primaryChatId
+      ? [{
+          id: `bots-plus:${e.bot.id}`,
+          agentId: e.bot.primaryChatId,
+          sensitiveCheck: e.f23,
+          patterns: e.f23 ? DEFAULT_SENSITIVE_PATTERNS : [],
+        }]
+      : [],
+  );
 }
 
 export class PaseoImBridge {
@@ -34,12 +37,12 @@ export class PaseoImBridge {
     const doc: PaseoImTargetsV1 = { version: CONTRACT_VERSION, targets };
     const dir = path.dirname(this.file);
     await fs.mkdir(dir, { recursive: true });
-    const tmp = path.join(dir, `.tmp-${Date.now()}`);
+    const tmp = path.join(dir, `.tmp-${process.pid}-${Date.now()}`);
     await fs.writeFile(tmp, JSON.stringify(doc, null, 2), "utf8");
     await fs.rename(tmp, this.file);
   }
 
-  async writeFromBots(bots: Bot[], opts: { f23On: boolean }) {
-    await this.writeTargets(buildBotTargets(bots, opts));
+  async writeFromBots(entries: BotTargetEntry[]) {
+    await this.writeTargets(buildBotTargets(entries));
   }
 }

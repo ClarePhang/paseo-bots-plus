@@ -44,3 +44,23 @@ test("审计链：篡改中间行被检出", async () => {
   await fs.writeFile(file, lines.join("\n") + "\n");
   assert.equal(await verifyChain(dir), 2);
 });
+
+test("审计链：跨日文件各自独立成链（A 批 F-2 修复回归）", async () => {
+  const dir = await tmp();
+  await appendAudit(dir, { ts: "2026-11-10T10:00:00.000Z", actor: "u", action: "day1", payload: { i: 1 } });
+  await appendAudit(dir, { ts: "2026-11-11T10:00:00.000Z", actor: "u", action: "day2", payload: { i: 2 } });
+  assert.equal(await verifyChain(dir), null, "次日首行 prev 重置不应报断链");
+});
+
+test("审计链：并发 append 线性化后整链完好", async () => {
+  const dir = await tmp();
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      appendAudit(dir, { ts: `2026-11-11T00:00:0${i}.000Z`, actor: "u", action: `a${i}`, payload: { i } })),
+  );
+  assert.equal(await verifyChain(dir), null);
+  const files = await fs.readdir(path.join(dir, "20261111"));
+  const raw = await fs.readFile(path.join(dir, "20261111", "20261111.jsonl"), "utf8");
+  assert.equal(raw.split("\n").filter((l) => l !== "").length, 8);
+  assert.ok(files.includes("20261111.jsonl"));
+});

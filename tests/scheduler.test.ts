@@ -434,3 +434,43 @@ test("tick 重入让位；start/stop 幂等", async () => {
   await h.scheduler.stop();
   await h.scheduler.stop();
 });
+
+test("runNow：非 webhook 型 routine 拒绝手动触发（A 批 F21 门禁）", async () => {
+  const h = await harness();
+  h.setRefs([ref({ schedule: { daily: { time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } } })]);
+  const okDaily = await h.scheduler.runNow("bot-1", "r1");
+  assert.equal(okDaily, false, "daily 型不得经 runNow 触发");
+  assert.equal(h.executeCalls.length, 0);
+  await h.scheduler.stop();
+});
+
+test("runNow：webhook 型 routine 允许手动触发并走同一闭环", async () => {
+  const h = await harness();
+  h.setRefs([ref({ id: "r1", schedule: { webhook: {} } })]);
+  const ok = await h.scheduler.runNow("bot-1", "r1");
+  assert.equal(ok, true);
+  assert.equal(h.executeCalls.length, 1);
+  const st = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(st?.state, "done");
+  await h.scheduler.stop();
+});
+
+test("runNow：webhook 型但 disabled 且闩未清 → 拒绝", async () => {
+  const h = await harness();
+  h.setRefs([ref({ id: "r1", schedule: { webhook: {} }, max: 1 })]);
+  // 伪造熔断停用快照（签名与当前 ref 一致、闩未清）
+  const signature = JSON.stringify([
+    "bot-1", "r1", "例行任务", "写日报",
+    { webhook: {} }, true, { maxConsecutiveFailures: 1 }, { interruptPolicy: "manualRetry" },
+  ]);
+  await writeJsonAtomic(stateFileOf(h), {
+    botId: "bot-1", routineId: "r1", runId: "x", state: "disabled",
+    startedAt: null, endedAt: "2026-11-11T09:00:00.000Z", writeOccurred: false,
+    stopReason: "consecutive-failures>=1", consecutiveFailures: 1,
+    lastSlotKey: null, scheduleSignature: signature, latchCleared: false,
+  } as never);
+  const ok = await h.scheduler.runNow("bot-1", "r1");
+  assert.equal(ok, false);
+  assert.equal(h.executeCalls.length, 0);
+  await h.scheduler.stop();
+});

@@ -10,6 +10,10 @@ import {
   decision,
   loadPolicyFile,
   whitelisted,
+  assertModeIdSafe,
+  assertProviderOptionsSafe,
+  resolvePermission,
+  safeModeId,
   type PolicyFile,
 } from "../server/policy-gate.ts";
 
@@ -141,4 +145,74 @@ test("loadPolicyFile：缺文件/坏规则/多余字段一律 fail-closed 抛错
   const extra = `${dir}/extra.json`;
   fsSync.writeFileSync(extra, JSON.stringify({ rules: [], unknownKey: true }));
   await assert.rejects(loadPolicyFile(extra), /策略文件校验失败/);
+});
+
+test("safeModeId：provider-aware 替换（advisor 4.1——省略字段会落 OMP 默认 full）", () => {
+  // omp：安全档保留；null/未知/危险 → 替换为 ask（绝不 undefined）
+  assert.equal(safeModeId("omp", "ask", true), "ask");
+  assert.equal(safeModeId("omp", "write", true), "write");
+  assert.equal(safeModeId("omp", null, true), "ask", "null 不得落 OMP 默认 full");
+  assert.equal(safeModeId("omp", "full", true), "ask", "危险档替换");
+  assert.equal(safeModeId("omp", "mystery", true), "ask", "未知档替换");
+  // claude / codebuddy-code：default 兜底
+  assert.equal(safeModeId("claude", "bypassPermissions", true), "default");
+  assert.equal(safeModeId("codebuddy-code", "acceptEdits", true), "default", "acceptEdits 自动批准写=危险档");
+  // dsh-acp
+  assert.equal(safeModeId("dsh-acp", "danger-full-access", true), "read-only");
+  // F10 关闭：原样保留
+  assert.equal(safeModeId("omp", "full", false), "full");
+  assert.equal(safeModeId("omp", null, false), undefined);
+  // 未知 provider：undefined（调用方 fail-closed 拒绝 provision）
+  assert.equal(safeModeId("unknown-p", "ask", true), undefined);
+});
+
+test("assertModeIdSafe：显式危险档配置边界拒绝", () => {
+  assert.doesNotThrow(() => assertModeIdSafe("omp", "ask", true));
+  assert.doesNotThrow(() => assertModeIdSafe("omp", null, true), "null 由 provision 层替换兜底");
+  assert.throws(() => assertModeIdSafe("omp", "full", true), /clamp 规则①/);
+  assert.throws(() => assertModeIdSafe("unknown-p", "ask", true), /fail-closed/);
+  assert.doesNotThrow(() => assertModeIdSafe("omp", "full", false));
+});
+
+test("assertProviderOptionsSafe：Codex 真实词表（advisor 4.3）", () => {
+  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", { approval_policy: "untrusted" }, true));
+  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", { approval_policy: "on-request" }, true));
+  assert.throws(() => assertProviderOptionsSafe("codex", { approval_policy: "never" }, true), /clamp 规则③/);
+  assert.throws(() => assertProviderOptionsSafe("codex", { approval_policy: "always" }, true), "非 Codex 词表值拒绝");
+  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", {}, true));
+  // 非 Codex provider：approval_policy 键即拒绝（fail-closed）
+  assert.throws(() => assertProviderOptionsSafe("omp", { approval_policy: "always" }, true), /fail-closed/);
+  assert.doesNotThrow(() => assertProviderOptionsSafe("omp", { sessionDir: "/tmp" }, true));
+  assert.doesNotThrow(() => assertProviderOptionsSafe("codex", { approval_policy: "never" }, false));
+});
+
+test("resolvePermission：tool 判定/server 缺失 fail-closed/非 tool 不分类（advisor L1）", () => {
+  const bot = botSchema.parse({
+    id: "b1", name: "B", provider: "omp", createdAt: "2026-11-11T00:00:00.000Z", updatedAt: "2026-11-11T00:00:00.000Z",
+    alwaysAllow: ["fetch/get"],
+  });
+  // server 已知 + server 限定白名单命中 → 自动放行
+  const hit = resolvePermission({ id: "req-1", kind: "tool", name: "get", metadata: { server: "fetch" } }, bot, true);
+  assert.equal(hit.isToolCall, true);
+  assert.equal(hit.tool, "get");
+  assert.equal(hit.serverName, "fetch");
+  assert.equal(hit.autoAllow, true);
+  assert.equal(hit.respond, "allow");
+  // server 未知 → server/tool 形态白名单不命中 → ask（fail-closed，不裸名兜底）
+  const miss = resolvePermission({ id: "req-2", kind: "tool", name: "get", metadata: {} }, bot, true);
+  assert.equal(miss.serverName, undefined);
+  assert.equal(miss.autoAllow, false);
+  assert.equal(miss.respond, "ask");
+  // 前缀启发式 read 但白名单未命中 → ask（裸名永不自动放行，堵 get_and_delete）
+  const bare = resolvePermission({ id: "req-3", kind: "tool", name: "get_and_delete", metadata: { server: "fs" } }, bot, true);
+  assert.equal(bare.autoAllow, false);
+  // 非 tool kind：不分类（cls n/a）、不自动放行
+  const plan = resolvePermission({ id: "req-4", kind: "plan", name: "plan-thing" }, bot, true);
+  assert.equal(plan.isToolCall, false);
+  assert.equal(plan.cls, "n/a");
+  assert.equal(plan.respond, "n/a");
+  assert.equal(plan.autoAllow, false);
+  // F10 关闭：白名单语义由 f10=false 的 decision 决定（全 ask）
+  const f10off = resolvePermission({ id: "req-5", kind: "tool", name: "get", metadata: { server: "fetch" } }, bot, false);
+  assert.equal(f10off.autoAllow, false);
 });

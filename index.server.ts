@@ -31,9 +31,10 @@ import { exportUpstream, importUpstream } from "./server/compat.ts";
 import { collectDoctor } from "./server/doctor.ts";
 import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
 import { sharedConnection } from "./server/daemon-client.ts";
-import { decision } from "./server/policy-gate.ts";
+import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
-import { Scheduler, type RoutineRef } from "./server/scheduler.ts";
+import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
+import { Scheduler, isWebhookSchedule, type RoutineRef } from "./server/scheduler.ts";
 import { ApprovalService } from "./server/approvals.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
@@ -52,18 +53,29 @@ const botsPlusSettings = defineSettings({
     .strict(),
 });
 
-/** F10 开启时的创建/更新 clamp（v1.3 规则③；①modeId/②preapproved 的实现随 P1 补，此处为 providerOptions 规则）。 */
-function clampProviderOptions(providerOptions: Record<string, unknown>, f10Effective: boolean) {
-  if (!f10Effective) return;
-  if ("approval_policy" in providerOptions && providerOptions.approval_policy === "never") {
-    throw new Error("F10 开启：providerOptions.approval_policy='never' 会关闭审批网关，已拒绝（clamp 规则③）");
-  }
-}
+/** F10 clamp（v1.3 三条）已收敛到 policy-gate 纯函数：assertModeIdSafe/assertProviderOptionsSafe（配置边界拒绝）+ executor safeModeId（provider-aware 替换投影）。 */
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(botsPlusSettings);
 
   const hostFlags = () => loadHostFlags(hostFlagsFile);
+  /** §3.4 审计口径：intent + result 两行（结果回写审计）。fn 抛错时 result.ok=false 并原样上抛。 */
+  const auditMutation = async <T>(action: string, payload: Record<string, unknown>, fn: () => Promise<T>): Promise<T> => {
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "intent", payload });
+    try {
+      const result = await fn();
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "result", payload: { ...payload, ok: true } });
+      return result;
+    } catch (error) {
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "result", payload: { ...payload, ok: false, error: String(error).slice(0, 200) } });
+      throw error;
+    }
+  };
+  /** clamp 拒绝必须留痕（F11）：危险配置被拒是最重要的安全事件。 */
+  const auditClampRejected = async (payload: { botId: string; key: string; valueKind: string; provider: string }): Promise<never> => {
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload });
+    throw new Error(`F10 开启：${payload.key}=${payload.valueKind}（provider=${payload.provider}）可能放宽审批网关，已拒绝（clamp；详见审计 clamp.rejected）`);
+  };
   const bridgeHealth = async () => {
     const host = await hostFlags();
     const states = computeFlags({}, host);
@@ -99,43 +111,71 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(botsCreateRpc, async ({ bot: input }, context) => {
     const host = await hostFlags();
-    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
-    clampProviderOptions(input.providerOptions ?? {}, f10);
-    const bot = await createBot(registryDir, input);
-    await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "create" });
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.create", payload: { botId: bot.id } });
-    syncImTargetsSafe("bots.create");
-    // walking skeleton：create 即幂等建主聊天（失败不回滚创建，doctor 可见）。
+    const f10 = computeFlags(input.flags ?? {}, host).find((f) => f.id === "F10")?.effective ?? true;
+    if (f10 && input.providerOptions && "approval_policy" in input.providerOptions) {
+      const v = input.providerOptions.approval_policy;
+      await auditClampRejected({ botId: input.id, key: "providerOptions.approval_policy", valueKind: JSON.stringify(v) ?? typeof v, provider: input.provider });
+    }
     try {
-      const provisioned = await provisionPrimaryChat(context.paseo, bot, (botId, patch) =>
-        updateBot(registryDir, { id: botId, ...patch }, bot.revision),
+      assertModeIdSafe(input.provider, input.modeId ?? null, f10);
+    } catch (error) {
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: input.id, key: "modeId", valueKind: input.modeId ?? "null", provider: input.provider } });
+      throw error;
+    }
+    await auditMutation("bots.create", { botId: input.id }, async () => createBot(registryDir, input));
+    const bot = await getBot(registryDir, input.id, {});
+    if (!bot) throw new Error(`bot 创建后读取失败：${input.id}`);
+    await recordUsage(usageDir, { flag: "F01", botId: bot.bot.id, event: "metric", value: "create" });
+    // walking skeleton：create 即幂等建主聊天（失败不回滚创建，doctor 可见）；provision 成败都有审计。
+    try {
+      const provisioned = await provisionPrimaryChat(
+        context.paseo,
+        bot.bot,
+        (botId, patch) => updateBot(registryDir, { id: botId, ...patch }, bot.bot.revision),
+        { f10 },
       );
+      syncImTargetsSafe("bots.create");
       return { bot: provisioned.bot };
     } catch (error) {
+      syncImTargetsSafe("bots.create");
       await appendAudit(auditDir, {
         ts: new Date().toISOString(),
         actor: "provision",
         action: "provision.failed",
-        payload: { botId: bot.id, error: String(error) },
+        payload: { botId: bot.bot.id, error: String(error) },
       });
-      return { bot };
+      return { bot: bot.bot };
     }
   });
 
   server.handle(botsUpdateRpc, async ({ bot: patch, expectedRevision }) => {
     const host = await hostFlags();
-    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
-    if (patch.providerOptions) clampProviderOptions(patch.providerOptions, f10);
-    const bot = await updateBot(registryDir, patch, expectedRevision);
+    const current = await getBot(registryDir, patch.id, {});
+    if (!current) throw new Error(`bot 不存在：${patch.id}`);
+    const mergedFlags = { ...current.bot.flags, ...(patch.flags ?? {}) };
+    const f10 = computeFlags(mergedFlags, host).find((f) => f.id === "F10")?.effective ?? true;
+    if (patch.providerOptions && "approval_policy" in patch.providerOptions) {
+      const v = patch.providerOptions.approval_policy;
+      await auditClampRejected({ botId: patch.id, key: "providerOptions.approval_policy", valueKind: JSON.stringify(v) ?? typeof v, provider: current.bot.provider });
+    }
+    if ("modeId" in patch) {
+      const mergedModeId = patch.modeId ?? null;
+      try {
+        assertModeIdSafe(current.bot.provider, mergedModeId, f10);
+      } catch (error) {
+        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: patch.id, key: "modeId", valueKind: mergedModeId ?? "null", provider: current.bot.provider } });
+        throw error;
+      }
+    }
+    const bot = await auditMutation("bots.update", { botId: patch.id, revision: expectedRevision }, async () =>
+      updateBot(registryDir, patch, expectedRevision));
     await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "update" });
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.update", payload: { botId: bot.id, revision: bot.revision } });
     syncImTargetsSafe("bots.update");
     return { bot };
   });
 
   server.handle(botsArchiveRpc, async ({ id }) => {
-    const ok = await archiveBot(registryDir, id);
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "bots.archive", payload: { botId: id, ok } });
+    const ok = await auditMutation("bots.archive", { botId: id }, async () => archiveBot(registryDir, id));
     syncImTargetsSafe("bots.archive");
     return { ok };
   });
@@ -145,9 +185,16 @@ export default function contribute(server: PluginServerContext) {
     const host = await hostFlags();
     const row = await getBot(registryDir, botId, host);
     if (!row) throw new Error(`bot 不存在：${botId}`);
-    const provisioned = await provisionPrimaryChat(context.paseo, row.bot, (id, patch) =>
-      updateBot(registryDir, { id, ...patch }, row.bot.revision),
+    const f10 = computeFlags(row.bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
+    const provisioned = await provisionPrimaryChat(
+      context.paseo,
+      row.bot,
+      (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
+      { f10 },
     );
+    if (provisioned.primaryChatId !== row.bot.primaryChatId) {
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "provision.ok", payload: { botId, workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId } });
+    }
     await appendAudit(auditDir, {
       ts: new Date().toISOString(),
       actor: "user",
@@ -159,28 +206,24 @@ export default function contribute(server: PluginServerContext) {
     return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
   });
 
-  // F10/F08 执行点 v0：permission.before 分类→审计→白名单 read 自动 allow；其余留 UI。
+  // F10/F08/F09 执行点：permission.before → resolvePermission（纯函数，policy-gate）→ 审计（先于应答）→ 仅 server 限定白名单命中才自动 allow。
   server.addHook("agent.permission.before", async ({ agent, request }) => {
     const host = await hostFlags();
-    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
     const rows = await listBots(registryDir, host);
     const row = rows.find((r) => r.bot.primaryChatId === agent.id);
-    const tool = "tool" in request && typeof request.tool === "object" && request.tool !== null && "name" in request.tool
-      ? String((request.tool as { name: unknown }).name)
-      : undefined;
-    const serverName = "server" in request && typeof request.server === "string" ? request.server : undefined;
     if (!row) return;
-    const d = decision(row.bot, serverName, tool, f10);
+    const f10 = computeFlags(row.bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
+    const d = resolvePermission(request, row.bot, f10);
     await appendAudit(auditDir, {
       ts: new Date().toISOString(),
       actor: "policyGate",
       action: "permission.before",
-      payload: { botId: row.bot.id, agentId: agent.id, tool, cls: d.cls, respond: d.respond },
+      payload: { botId: row.bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName, kind: request.kind, cls: d.cls, respond: d.respond },
     });
-    if (d.respond === "allow") {
+    if (d.autoAllow) {
       const conn = await sharedConnection();
       await conn.api.agents.ref(agent.id).respondToPermission({
-        requestId: "requestId" in request && typeof request.requestId === "string" ? request.requestId : "",
+        requestId: d.requestId,
         response: { behavior: "allow" },
       });
     }
@@ -201,20 +244,33 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(flagsSetRpc, async ({ scope, botId, id, value }) => {
     if (!FLAG_BY_ID.has(id)) throw new Error(`未知 flag：${id}`);
-    if (scope === "host") {
-      const updated = await saveHostFlag(hostFlagsFile, id, value);
-      syncImTargetsSafe("flags.set.host");
-      return { ok: id in updated };
+    const previous = scope === "host"
+      ? (await loadHostFlags(hostFlagsFile))[id] ?? null
+      : (await getBot(registryDir, botId ?? "", {}))?.bot.flags[id] ?? null;
+    const result = await auditMutation("flags.set", { scope, botId: botId ?? null, id, value, previous }, async () => {
+      if (scope === "host") {
+        const updated = await saveHostFlag(hostFlagsFile, id, value);
+        return { ok: id in updated };
+      }
+      if (!botId) throw new Error("scope=bot 需要 botId");
+      const current = await getBot(registryDir, botId, {});
+      if (!current) throw new Error(`bot 不存在：${botId}`);
+      const flags = { ...current.bot.flags };
+      if (value === null) delete flags[id];
+      else flags[id] = value;
+      const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
+      return { ok: bot.flags[id] === value };
+    });
+    // F21 运行时 kill-switch：OFF → 关监听器；ON → 签发+启动（§3.2 OFF=不建端口/不注册桥）。
+    if (scope === "host" && id === "F21") {
+      if (value === true) {
+        await startWebhook().catch((error) => console.warn("[webhook] 重启失败：", String(error).slice(0, 120)));
+      } else {
+        await stopWebhook();
+      }
     }
-    if (!botId) throw new Error("scope=bot 需要 botId");
-    const current = await getBot(registryDir, botId, {});
-    if (!current) throw new Error(`bot 不存在：${botId}`);
-    const flags = { ...current.bot.flags };
-    if (value === null) delete flags[id];
-    else flags[id] = value;
-    const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
-    syncImTargetsSafe("flags.set.bot");
-    return { ok: bot.flags[id] === value };
+    syncImTargetsSafe(`flags.set.${scope}`);
+    return result;
   });
 
   server.handle(doctorRunRpc, async () => {
@@ -236,6 +292,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(compatImportUpstreamRpc, async ({ json }) => {
     const bot = await importUpstream(json);
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "compat.import", payload: { botId: bot.id } });
     const created = await createBot(registryDir, bot);
     void settings;
     syncImTargetsSafe("compat.import");
@@ -261,26 +318,34 @@ export default function contribute(server: PluginServerContext) {
   const imBridge = new PaseoImBridge(paseoImTargetsFile);
   const syncImTargets = async (trigger: string): Promise<void> => {
     const host = await hostFlags();
-    const states = computeFlags({}, host);
-    const f20 = states.find((f) => f.id === "F20")?.effective ?? false;
-    const f23 = states.find((f) => f.id === "F23")?.effective ?? false;
-    const bots = f20 ? (await listBots(registryDir, host)).map((r) => r.bot) : [];
-    await imBridge.writeFromBots(bots, { f23On: f20 && f23 });
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "bridge", action: "im.targets-sync", payload: { trigger, bots: bots.length, f20, f23 } });
+    const rows = await listBots(registryDir, host);
+    const entries: BotTargetEntry[] = rows.map((r) => {
+      const states = computeFlags(r.bot.flags, host);
+      return {
+        bot: r.bot,
+        f20: states.find((f) => f.id === "F20")?.effective ?? false,
+        f23: states.find((f) => f.id === "F23")?.effective ?? false,
+      };
+    });
+    await imBridge.writeFromBots(entries);
+    const routed = entries.filter((e) => e.f20 && !e.bot.archived && e.bot.primaryChatId).length;
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "bridge", action: "im.targets-sync", payload: { trigger, routed, bots: rows.length } });
   };
   const syncImTargetsSafe = (trigger: string): void => {
     syncImTargets(trigger).catch((error) => console.warn("[bots-contract] targets 同步失败：", String(error).slice(0, 120)));
   };
+  // kill-switch 启动一致性：F20 停机期间被关 → load 时写空表清掉 stale targets（P2 复核发现③同族）。
+  syncImTargetsSafe("plugin.load");
 
   const enabledRoutines = async () => {
     const host = await hostFlags();
-    const f05 = computeFlags({}, host).find((f) => f.id === "F05")?.effective ?? true;
-    if (!f05) return [];
     const rows = await listBots(registryDir, host);
     return rows
       .filter((r) => !r.bot.archived && r.bot.primaryChatId)
-      .flatMap((r) =>
-        r.bot.routines
+      .flatMap((r) => {
+        const f05 = computeFlags(r.bot.flags, host).find((f) => f.id === "F05")?.effective ?? true;
+        if (!f05) return [];
+        return r.bot.routines
           .filter((rt) => rt.enabled)
           .map((rt) => ({
             botId: r.bot.id,
@@ -295,8 +360,8 @@ export default function contribute(server: PluginServerContext) {
               circuitBreaker: rt.circuitBreaker,
               lease: rt.lease,
             },
-          })),
-      );
+          }));
+      });
   };
 
   const scheduler = new Scheduler({
@@ -322,26 +387,54 @@ export default function contribute(server: PluginServerContext) {
     },
     now: () => new Date(),
   });
-  // ── P2：webhook（F21；127.0.0.1 随机高位端口；secret 一次性展示，轮换经 secrets store） ──
+  // ── P2：webhook（F21；127.0.0.1 随机高位端口；secret 一次性展示，轮换经 secrets store）──
+  // F21 kill-switch（§3.2：OFF=不建端口/不注册桥）：关闭时不监听、不签发 secret。
+  const f21On = async (): Promise<boolean> => {
+    const host = await hostFlags();
+    return computeFlags({}, host).find((f) => f.id === "F21")?.effective ?? false;
+  };
   const webhookSecrets = fileSecretsStore(secretsDir);
   const webhook = new WebhookServer({ scheduler, secrets: webhookSecrets });
+  let webhookStarted = false;
+  const startWebhook = async (): Promise<void> => {
+    if (webhookStarted) return;
+    const hookable = (await enabledRoutines()).filter((ref) => isWebhookSchedule(ref.routine.schedule));
+    for (const ref of hookable) {
+      const { record, created } = await webhookSecrets.ensure(ref.botId, ref.routine.id);
+      if (created) {
+        console.warn(`[webhook] 新签发 hook ${record.hookId}（${ref.botId}/${ref.routine.id}）secret（仅此一次展示）：${record.secret}`);
+        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.secret-issued", payload: { hookId: record.hookId, botId: ref.botId, routineId: ref.routine.id } });
+      }
+    }
+    await webhook.start();
+    webhookStarted = true;
+    console.warn(`[webhook] listening 127.0.0.1:${webhook.port}（webhook 型 routine ${hookable.length} 个）`);
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.start", payload: { port: webhook.port, hooks: hookable.length } });
+  };
+  const stopWebhook = async (): Promise<void> => {
+    if (!webhookStarted) return;
+    await webhook.close();
+    webhookStarted = false;
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.stop", payload: {} });
+  };
   void (async () => {
     try {
-      for (const ref of await enabledRoutines()) {
-        const { record, created } = await webhookSecrets.ensure(ref.botId, ref.routine.id);
-        if (created) console.warn(`[webhook] 新签发 hook ${record.hookId}（${ref.botId}/${ref.routine.id}）secret（仅此一次展示）：${record.secret}`);
+      if (!(await f21On())) {
+        console.warn("[webhook] F21 未启用：webhook 触发面保持关闭（不建端口/不签发 secret）");
+        return;
       }
-      await webhook.start();
-      console.warn(`[webhook] listening 127.0.0.1:${webhook.port}`);
+      await startWebhook();
     } catch (error) {
       console.warn("[webhook] 启动失败：", String(error).slice(0, 120));
     }
   })();
 
   // ── P2：/dream 手动 MVP（F26 默认关；开才可手动触发；确认前零写盘，写回走 undo journal） ──
-  const f26On = async (): Promise<boolean> => {
+  const f26On = async (botId: string): Promise<boolean> => {
     const host = await hostFlags();
-    return computeFlags({}, host).find((f) => f.id === "F26")?.effective ?? false;
+    const row = await getBot(registryDir, botId, {});
+    const botFlags = row?.bot.flags ?? {};
+    return computeFlags(botFlags, host).find((f) => f.id === "F26")?.effective ?? false;
   };
   const dreamDepsFor = async (botId: string): Promise<DreamDeps> => {
     const row = await getBot(registryDir, botId, {});
@@ -357,11 +450,11 @@ export default function contribute(server: PluginServerContext) {
     };
   };
   server.handle(dreamRunRpc, async ({ botId }) => {
-    if (!(await f26On())) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
     return runDream(await dreamDepsFor(botId));
   });
   server.handle(dreamApplyRpc, async ({ botId, cardId, run }) => {
-    if (!(await f26On())) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
     return applyDream(await dreamDepsFor(botId), { cardId, run });
   });
 

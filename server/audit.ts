@@ -8,6 +8,8 @@ export interface AuditEntry {
   ts: string;
   actor: string;
   action: string;
+  /** 变更类动作的审计口径（§3.4）：intent（动作前）+ result（回写 ok/error）。 */
+  phase?: "intent" | "result";
   payload: unknown;
 }
 
@@ -29,18 +31,34 @@ function dayFile(auditDir: string, ts: string) {
   return path.join(auditDir, day, `${day}.jsonl`);
 }
 
-/** 审计行先于动作落盘（调用方保证顺序）；哈希链 prev 指向同日文件最后一行，哈希覆盖完整条目。 */
+/** 审计行先于动作落盘（调用方保证顺序）；哈希链 prev 指向同日文件最后一行，哈希覆盖完整条目。
+ * 进程内串行队列：并发 append 读到相同 prev 会断链，此处强制同一 auditDir 的写入线性化。 */
+let appendChain: Promise<unknown> = Promise.resolve();
+
 export async function appendAudit(auditDir: string, entry: AuditEntry) {
+  const run = appendChain.then(() => appendAuditNow(auditDir, entry));
+  appendChain = run.catch(() => {});
+  return run;
+}
+
+async function appendAuditNow(auditDir: string, entry: AuditEntry) {
   const file = dayFile(auditDir, entry.ts);
   await ensureDir(path.dirname(file));
   const prev = await lastHash(file);
   const hash = sha256(`${prev}|${canonical(entry)}`);
   const line: ChainedLine = { ...entry, prev, hash };
   await appendLine(file, JSON.stringify(line));
+  lastHashCache.set(file, hash);
   return { file, hash };
 }
 
+/** 进程内尾哈希缓存（单写者假设）：appendAudit 串行队列下避免每次全读日文件（O(n²)→O(1)）。
+ * verifyChain 仍全读独立校验；reload 重启缓存会从文件重新播种。 */
+const lastHashCache = new Map<string, string>();
+
 async function lastHash(file: string): Promise<string> {
+  const cached = lastHashCache.get(file);
+  if (cached !== undefined) return cached;
   let raw: string;
   try {
     raw = await fs.readFile(file, "utf8");
@@ -51,7 +69,9 @@ async function lastHash(file: string): Promise<string> {
   if (lines.length === 0) return "";
   try {
     const last = JSON.parse(lines[lines.length - 1]) as ChainedLine;
-    return typeof last.hash === "string" ? last.hash : "";
+    const hash = typeof last.hash === "string" ? last.hash : "";
+    lastHashCache.set(file, hash);
+    return hash;
   } catch {
     return "";
   }
@@ -87,7 +107,6 @@ export async function verifyChain(auditDir: string): Promise<number | null> {
   } catch {
     return null;
   }
-  let prev = "";
   let lineNo = 0;
   for (const day of files) {
     const dayPath = path.join(auditDir, day, `${day}.jsonl`);
@@ -97,6 +116,7 @@ export async function verifyChain(auditDir: string): Promise<number | null> {
     } catch {
       continue;
     }
+    let prev = ""; // 每日文件链独立：与 appendAudit 的 lastHash(file) 同口径（首行 prev=""）
     for (const line of raw.split("\n").filter((l) => l.trim() !== "")) {
       lineNo += 1;
       let parsed: ChainedLine;

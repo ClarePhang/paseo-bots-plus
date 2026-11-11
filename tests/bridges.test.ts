@@ -23,29 +23,25 @@ function bot(over: Partial<BotInput>): Bot {
   });
 }
 
-test("targets：F23 开→携带默认敏感模式；关→不带；archived/无主聊天剔除", () => {
-  const bots = [
-    bot({ primaryChatId: "c1" }),
-    bot({ id: "bot_2", primaryChatId: null }),
-    bot({ id: "bot_3", primaryChatId: "c3", archived: true }),
+test("targets：per-bot F20/F23 生效；archived/无主聊天/F20 off 剔除", () => {
+  const entries = [
+    { bot: bot({ primaryChatId: "c1" }), f20: true, f23: true },
+    { bot: bot({ id: "bot_2", primaryChatId: "c2" }), f20: true, f23: false },
+    { bot: bot({ id: "bot_3", primaryChatId: "c3" }), f20: false, f23: true },
+    { bot: bot({ id: "bot_4", primaryChatId: null }), f20: true, f23: true },
+    { bot: bot({ id: "bot_5", primaryChatId: "c5", archived: true }), f20: true, f23: true },
   ];
-  const on = buildBotTargets(bots, { f23On: true });
-  assert.equal(on.length, 1);
-  assert.equal(on[0].id, "bots-plus:bot_1");
-  assert.equal(on[0].agentId, "c1");
-  assert.equal(on[0].sensitiveCheck, true);
-  assert.deepEqual(on[0].patterns, DEFAULT_SENSITIVE_PATTERNS);
-
-  const off = buildBotTargets([bots[0]], { f23On: false });
-  assert.equal(off[0].sensitiveCheck, false);
-  assert.deepEqual(off[0].patterns, []);
+  const targets = buildBotTargets(entries);
+  assert.equal(targets.length, 2);
+  assert.deepEqual(targets[0], { id: "bots-plus:bot_1", agentId: "c1", sensitiveCheck: true, patterns: DEFAULT_SENSITIVE_PATTERNS });
+  assert.deepEqual(targets[1], { id: "bots-plus:bot_2", agentId: "c2", sensitiveCheck: false, patterns: [] });
 });
 
 test("targets 写入：契约 schema 往返且无 tmp 残留", async () => {
   const dir = await tmp();
   const file = path.join(dir, "paseo-im-targets.json");
   const bridge = new PaseoImBridge(file);
-  await bridge.writeFromBots([bot({ primaryChatId: "c1" })], { f23On: true });
+  await bridge.writeFromBots([{ bot: bot({ primaryChatId: "c1" }), f20: true, f23: true }]);
   const parsed = paseoImTargetsV1.parse(JSON.parse(await fs.readFile(file, "utf8")));
   assert.equal(parsed.version, CONTRACT_VERSION);
   assert.equal(parsed.targets.length, 1);

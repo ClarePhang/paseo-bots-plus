@@ -123,6 +123,11 @@ export interface DueSlot {
   slotKey: string;
 }
 
+/** webhook 型 schedule 判定（单键对象 union；runNow 手动触发仅允许 webhook 型）。 */
+export function isWebhookSchedule(schedule: unknown): boolean {
+  return typeof schedule === "object" && schedule !== null && "webhook" in schedule;
+}
+
 /**
  * 判定 schedule 在 now 的待触发槽位（最小子集：daily time+weekdays / interval 自当日 00:00 对齐 / once at / 五字段 cron：数字、*、- 区间、/ 步长）。
  * 同日内 now ≥ 槽位起点且槽位未消费即触发（含补跑）；跨日不追。webhook/非法输入永不到点。
@@ -299,6 +304,7 @@ export class Scheduler {
   async runNow(botId: string, routineId: string): Promise<boolean> {
     const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
     if (!ref) return false;
+    if (!isWebhookSchedule(ref.routine.schedule)) return false; // 手动触发仅限 webhook 型（时间型走 tick 槽位）
     const now = this.deps.now();
     const st = await readJson<PersistedState>(this.statePath(botId, routineId));
     if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) return false;
