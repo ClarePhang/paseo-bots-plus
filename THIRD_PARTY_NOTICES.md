@@ -1,0 +1,49 @@
+# Third Party Notices
+
+本仓库吸收/冻结的第三方代码与其许可。对应设计约束：research 04-execution §4.4（v1.5.1）、02-design §3.9 红线⑨。
+
+## 1. oliexe/paseo-bots @ 0.2.0（vendor 快照）
+
+- 来源：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希）；解包存档于 research workspace `reference/paseo-bots@0.2.0/`（本仓不重复拷贝，机制移植时按文件引入并在此登记）。
+- 许可：MIT。版权与许可全文如下（原样保留自其 LICENSE）：
+
+```
+MIT License
+
+Copyright (c) 2026 Ondrej Rehacek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 2. agent-lobby @ 0.1.6（像素办公室吸收源；快照冻结于 `third_party/agent-lobby@0.1.6/`）
+
+- 来源：本机 Paseo 插件安装的 git checkout（`~/.paseo/plugins/lobby/a3d7201d-…/checkout`，commit `e23536c1dd5493d422579d833a77658403b1b4a9`，2026-10-22）。**上游仓库（linmh8/agent-lobby）已在调研期间删除**，无法取得上游 LICENSE 文件——快照内无 LICENSE，仅有 `package.json` 的 `"license": "MIT"` 声明（2026-11-11 记录）。
+- 版权人：按 git author 记 **linmhq**（commit e23536c 显示 `linmhh`，两处拼写并存，如实记录）。
+- 快照处置：已剥离 `.git/` 与 `.github/`；仅源码与文档（1.3 MB）。pixel 位图为代码生成，无独立素材资产。
+- 许可：按 package.json 声明为 MIT。其许可全文以上方第 1 节的 MIT 文本为准（标准 MIT 模板，版权行替换为上述版权人）。**法律注记**：无上游 LICENSE 原文的MIT 声明效力弱于完整 LICENSE 文件；若后续取得明确许可或原文，以取得的文本替换本注记。吸收代码（02 §3.9 U 批/P3 teams）随每次引入在此登记文件清单。
+
+### 已吸收文件登记（随批更新）
+
+| 批次 | 引入文件（自快照） | 用途 |
+|---|---|---|
+| （暂无——U 批拷码时登记） | | |
+
+## 3. nanoMuse（思想来源）
+
+- 许可：GPL-3.0+——**只学机制禁拷码**（记忆文件策略、触发器分类）。THIRD_PARTY_NOTICES 注明思想来源，无代码引入。
