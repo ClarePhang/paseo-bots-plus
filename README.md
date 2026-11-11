@@ -6,7 +6,9 @@ Personal bots for Paseo: flags-first features, routines, memory, approvals, skil
 
 ## 状态
 
-P0（5 spike + walking skeleton）进行中。当前为步骤 1 骨架：双入口 stub，RPC/契约随步骤 2–3 落地。
+P0（5 spike + walking skeleton）✅；A-D 修复批 ✅（每批走「实施→自审查→顾问审查→复核」pipeline，顾问驳回复核全量采纳）；E 批插件 UI ✅（commit `30b9fc0`）：Bots 面板/详情、审批卡（memory-write 批准→dream.apply）、Doctor 页、Flags 设置（Settings → Bots+ Flags）、侧边栏 + ⌘K 入口。
+
+门禁基线：typecheck 0（双 tsconfig）/ **114 tests** / daemon 注册 19 RPC。窗口 bot（`bot_window_probe`）每日例行运行至 2026-11-17 复盘；过程记录：research workspace `p0-log.md`。
 
 ## 开发
 
