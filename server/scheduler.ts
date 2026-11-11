@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { ProposalsPort } from "../shared/ports.ts";
+import { cronMatches, parseCron } from "../shared/cron.ts";
 import { appendAudit } from "./audit.ts";
 import { appendLine, readJson, writeJsonAtomic } from "./storage.ts";
 
@@ -30,6 +31,8 @@ export interface RoutineRef {
   botName: string;
   /** 主聊天 agent id（F17 停因归因用；index.server 从 bot.primaryChatId 填）。 */
   agentId?: string | null;
+  /** F05 无效（per-bot kill-switch）时 true：不触发、不消费槽位、不清闩（铁律 2 停机语义，防 L7 重新上膛）。 */
+  paused?: boolean;
   routine: {
     id: string;
     name: string;
@@ -56,6 +59,9 @@ export interface SchedulerDeps {
   isRunning(botId: string, routineId: string): Promise<boolean>;
   /** F17：observatory 停因桥（可选；缺省=停因不可得，降级不阻塞）。 */
   stopReasons?(agentId: string): Promise<Array<{ kind: string; reason: string; ts: string }>>;
+  /** B·复核 L7 闭合（可选）：registry 全量 routine 清单（含 paused/archived/no-chat；corrupt 文件标记）。
+   * 提供 clearAbsentLatches 判定：仅「bot 文件删除 / routine 移除 / 显式 enabled=false」才清闩。 */
+  routineInventory?: () => Promise<Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }>>;
   now(): Date;
 }
 
@@ -83,6 +89,14 @@ interface PersistedState extends RunRecord {
   latchCleared?: boolean;
 }
 
+interface PendingRun {
+  runId: string;
+  botId: string;
+  routineId: string;
+  ref: RoutineRef;
+  extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean };
+}
+
 function toRecord(st: PersistedState): RunRecord {
   return {
     botId: st.botId,
@@ -93,6 +107,7 @@ function toRecord(st: PersistedState): RunRecord {
     endedAt: st.endedAt,
     writeOccurred: st.writeOccurred,
     stopReason: st.stopReason,
+    bridgeStopReason: st.bridgeStopReason ?? null,
     consecutiveFailures: st.consecutiveFailures,
   };
 }
@@ -175,72 +190,8 @@ function onceSlot(v: unknown, now: Date): DueSlot | null {
   return { slotKey: `once:${at.toISOString()}` };
 }
 
-interface CronFields {
-  minutes: Set<number>;
-  hours: Set<number>;
-  doms: Set<number>;
-  months: Set<number>;
-  dows: Set<number>;
-  domAny: boolean;
-  dowAny: boolean;
-}
-
-/** 单字段：`*`、`n`、`a-b`、以及任意形式加 `/n` 步进。 */
-function parseCronField(token: string, lo: number, hi: number): { set: Set<number>; any: boolean } | null {
-  let base = token;
-  let step = 1;
-  const slash = token.indexOf("/");
-  if (slash >= 0) {
-    base = token.slice(0, slash);
-    step = Number(token.slice(slash + 1));
-    if (!Number.isInteger(step) || step < 1) return null;
-  }
-  let start = lo;
-  let end = hi;
-  let any = false;
-  if (base === "*") {
-    any = true;
-  } else {
-    const dash = base.indexOf("-");
-    if (dash >= 0) {
-      start = Number(base.slice(0, dash));
-      end = Number(base.slice(dash + 1));
-    } else {
-      start = Number(base);
-      end = slash >= 0 ? hi : start;
-    }
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < lo || end > hi || start > end) return null;
-  }
-  const set = new Set<number>();
-  for (let v = start; v <= end; v += step) set.add(v);
-  return { set, any };
-}
-
-/** 五字段 cron 最小子集（分 时 日 月 周）；dow 7≡0。非法表达式返回 null（永不到点）。 */
-export function parseCron(expr: string): CronFields | null {
-  const parts = expr.trim().split(/\s+/);
-  if (parts.length !== 5) return null;
-  const minutes = parseCronField(parts[0]!, 0, 59);
-  const hours = parseCronField(parts[1]!, 0, 23);
-  const doms = parseCronField(parts[2]!, 1, 31);
-  const months = parseCronField(parts[3]!, 1, 12);
-  const dows = parseCronField(parts[4]!, 0, 7);
-  if (!minutes || !hours || !doms || !months || !dows) return null;
-  if (dows.set.has(7)) {
-    dows.set.delete(7);
-    dows.set.add(0);
-  }
-  return { minutes: minutes.set, hours: hours.set, doms: doms.set, months: months.set, dows: dows.set, domAny: doms.any, dowAny: dows.any };
-}
-
-function cronMatches(f: CronFields, d: Date): boolean {
-  if (!f.minutes.has(d.getMinutes()) || !f.hours.has(d.getHours())) return false;
-  if (!f.months.has(d.getMonth() + 1)) return false;
-  const domOk = f.doms.has(d.getDate());
-  const dowOk = f.dows.has(d.getDay());
-  const dayOk = f.domAny && f.dowAny ? true : f.domAny ? dowOk : f.dowAny ? domOk : domOk || dowOk;
-  return dayOk;
-}
+/** cron 解析/匹配已下沉 shared/cron.ts（铁律 2 边界校验共用）；parseCron 由此再导出兼容既有测试。 */
+export { parseCron } from "../shared/cron.ts";
 
 function cronSlot(v: unknown, now: Date): DueSlot | null {
   const d = asRecord(v);
@@ -261,16 +212,58 @@ export class Scheduler {
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private inFlight: Promise<TickReport> | null = null;
+  /** agentId → 在途 run（已投递、等 turn.after finalize）。单 agent 单在途（铁律 1 由 dispatch 前置保证）。 */
+  private readonly pendingByAgent = new Map<string, PendingRun>();
+  /** requestId → 归因（permission.before 记录；permission.after 按其核销/置位，铁律 3 第②层）。 */
+  private readonly permissionByRequest = new Map<string, { agentId: string; cls: string; expiresAtMs: number }>();
 
   constructor(deps: SchedulerDeps) {
     this.deps = deps;
+  }
+
+  /** permission.before 归因登记：write/sensitive 类请求记录 requestId（过期 30min 自动清理，与租约同量级）。 */
+  notePermission(agentId: string, requestId: string, cls: string, nowMs: number): void {
+    if (cls !== "write" && cls !== "sensitive") return;
+    this.permissionByRequest.set(requestId, { agentId, cls, expiresAtMs: nowMs + 30 * 60_000 });
+    for (const [rid, entry] of this.permissionByRequest) {
+      if (entry.expiresAtMs < nowMs) this.permissionByRequest.delete(rid);
+    }
+  }
+
+  /** 铁律 3 第②层（permission.after 核销/置位）：allow 且 write/sensitive 且该 agent 有例行 pending → 置位；
+   * deny → 清登记不置位。用户聊天里的写（无 pending）不落到 routine（advisor 1.7 归因修正）。 */
+  async resolvePermissionOutcome(agentId: string, requestId: string, behavior: string): Promise<void> {
+    const entry = this.permissionByRequest.get(requestId);
+    this.permissionByRequest.delete(requestId);
+    if (!entry || entry.agentId !== agentId) return;
+    if (behavior === "allow" && this.pendingByAgent.has(agentId)) {
+      await this.markWriteOccurredByBot(agentId);
+    }
+  }
+
+  /** OMP ask 档写审批 = kind:"question"（A 批烟测钉死）。例行期间出现 question = 等人 → 立即 interrupted 转人工（不进 25min 式等待）。 */
+  async interruptPendingByQuestion(agentId: string, requestId: string): Promise<boolean> {
+    const pending = this.pendingByAgent.get(agentId);
+    if (!pending) return false;
+    this.pendingByAgent.delete(agentId);
+    const now = new Date();
+    const st = await readJson<PersistedState>(this.statePath(pending.botId, pending.routineId));
+    if (!st || st.state !== "running" || st.runId !== pending.runId) return false;
+    st.state = "interrupted";
+    st.endedAt = now.toISOString();
+    st.stopReason = `awaiting-question:${requestId.slice(0, 16)}`;
+    st.writeOccurred = true; // 保守偏置：问题未决，禁止自动重试
+    await writeJsonAtomic(this.statePath(pending.botId, pending.routineId), { ...st });
+    await appendLine(this.dayPath(pending.botId, pending.routineId, now), JSON.stringify(toRecord(st)));
+    return true;
   }
 
   /** 铁律 5：不依赖 App，自建节拍。 */
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      void this.tick();
+      // enabledRoutines 等依赖抛错不得变成 unhandled rejection 打死插件进程（L8）。
+      this.tick().catch((error) => console.warn("[scheduler] tick 失败：", error instanceof Error ? error.message : error));
     }, TICK_MS);
     this.timer.unref();
   }
@@ -304,6 +297,7 @@ export class Scheduler {
   async runNow(botId: string, routineId: string): Promise<boolean> {
     const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
     if (!ref) return false;
+    if (ref.paused) return false; // F05 无效：手动触发同停
     if (!isWebhookSchedule(ref.routine.schedule)) return false; // 手动触发仅限 webhook 型（时间型走 tick 槽位）
     const now = this.deps.now();
     const st = await readJson<PersistedState>(this.statePath(botId, routineId));
@@ -320,6 +314,7 @@ export class Scheduler {
     const present = new Set(refs.map((r) => `${r.botId}/${r.routine.id}`));
     await this.clearAbsentLatches(now, present);
     for (const ref of refs) {
+      if (ref.paused) continue; // paused：不触发、不消费槽位、不清闩（present 已计入，闩语义保持）
       const st = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
       if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) {
         continue; // 仍处熔断停用且 manifest 未变：不再触发
@@ -349,7 +344,7 @@ export class Scheduler {
     return report;
   }
 
-  /** 单次运行闭环：queued → running →（done | interrupted | failed→[自动重试|熔断停用]）。 */
+  /** 单次运行开环：queued → running（投递+登记 pending）；turn 结果由 reportTurnOutcome 异步 finalize（advisor 1.4：同步等待会卡死 tick/stop/reload）。 */
   private async runCycle(ref: RoutineRef, now: Date, slotKey: string, prev: PersistedState | null, report: TickReport): Promise<void> {
     const extras: Required<Pick<PersistedState, "lastSlotKey" | "scheduleSignature" | "latchCleared">> = {
       lastSlotKey: slotKey, // 入队即消费槽位，防重复触发
@@ -368,94 +363,182 @@ export class Scheduler {
       consecutiveFailures: prev?.consecutiveFailures ?? 0, // 再次 enabled：计数保留
     };
     await this.persist(rec, extras, now);
+    await this.dispatch(ref, rec, extras, now, report);
+  }
+
+  /** 投递并登记 pending（异步等 turn.after finalize）。send 失败=同步 failed 路径（含熔断/重试）。返回 "retry" 表示继续投递循环。 */
+  private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport): Promise<"retry" | "stop"> {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     for (;;) {
       rec.state = "running";
-      rec.startedAt = now.toISOString(); // 铁律 4：run record 即租约
+      rec.startedAt = now.toISOString();
       rec.endedAt = null;
       rec.stopReason = null;
       await this.persist(rec, extras, now);
-      let threw = false;
-      let returnedWrite = false;
+      let sendError: string | null = null;
       try {
-        const out = await this.deps.execute(ref.botId, ref.routine.id, ref.routine.prompt);
-        returnedWrite = out.writeOccurred === true;
-      } catch {
-        threw = true;
+        await this.deps.execute(ref.botId, ref.routine.id, ref.routine.prompt);
+      } catch (error) {
+        sendError = error instanceof Error ? error.message : String(error);
       }
-      // v1.4 三层置位：execute 返回值 ∪ 持久层（policyGate/对账运行中改写快照）
-      let writeOccurred = returnedWrite;
-      const live = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
-      if (live?.writeOccurred === true) writeOccurred = true;
-      rec.writeOccurred = writeOccurred;
-      rec.endedAt = now.toISOString();
-      if (!threw && !writeOccurred) {
-        rec.state = "done";
-        rec.stopReason = null;
-        rec.consecutiveFailures = 0;
-        await this.persist(rec, extras, now);
-        return;
+      if (sendError === null) {
+        // 投递成功：登记 pending，等 turn.after → reportTurnOutcome finalize；孤儿由租约对账兜底（铁律 4）。
+        const key = ref.agentId ?? ref.botId;
+        this.pendingByAgent.set(key, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras });
+        return "stop";
       }
-      if (writeOccurred) {
-        // 副作用已发生：禁止自动重试，转人工（interrupted）
-        rec.state = "interrupted";
-        rec.stopReason = threw ? "failed-after-write" : "write-reported";
-        await this.persist(rec, extras, now);
-        report.toHuman++;
-        return;
-      }
-      rec.state = "failed";
-      rec.stopReason = "execute-threw";
-      rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
-      rec.consecutiveFailures += 1;
-      await this.persist(rec, extras, now);
-      report.failed++;
-      if (rec.consecutiveFailures >= max) {
-        // F07 熔断：circuit-open → disabled + 提案卡（全程审计）
-        rec.state = "circuit-open";
-        rec.stopReason = `consecutive-failures>=${max}`;
-        await this.persist(rec, extras, now);
-        await appendAudit(this.deps.auditDir, {
-          ts: now.toISOString(),
-          actor: "scheduler",
-          action: "scheduler.circuit-open",
-          payload: { botId: ref.botId, routineId: ref.routine.id, runId: rec.runId, consecutiveFailures: rec.consecutiveFailures, max },
-        });
-        report.circuitOpened++;
-        rec.state = "disabled";
-        await this.persist(rec, extras, now);
-        await appendAudit(this.deps.auditDir, {
-          ts: now.toISOString(),
-          actor: "scheduler",
-          action: "scheduler.disabled",
-          payload: { botId: ref.botId, routineId: ref.routine.id, reason: "circuit-open" },
-        });
-        const card = await this.deps.proposals.createProposal({
-          botId: ref.botId,
-          kind: "routine-disabled",
-          title: `routine 已自动停用：${ref.botName} / ${ref.routine.name}`,
-          body: `routine ${ref.routine.id} 连续失败 ${rec.consecutiveFailures} 次（≥ max ${max}），已熔断停用（runId ${rec.runId}）。停因（F17）：${rec.bridgeStopReason ?? "停因不可得"}。人工处理后在 manifest 重新 enabled 即可再次入队。`,
-        });
-        await appendAudit(this.deps.auditDir, {
-          ts: now.toISOString(),
-          actor: "scheduler",
-          action: "scheduler.proposal",
-          payload: { botId: ref.botId, routineId: ref.routine.id, kind: "routine-disabled", cardId: card.cardId },
-        });
-        return;
-      }
-      if (rec.consecutiveFailures < 2) {
-        // 铁律 3 / F18：副作用前失败自动重试一次（回 queued）
-        report.autoRetried++;
-        rec.state = "queued";
-        rec.startedAt = null;
-        rec.endedAt = null;
-        rec.stopReason = "auto-retry";
-        await this.persist(rec, extras, now);
-        continue;
-      }
-      return; // 已 failed 落盘，等待人工或下个槽位
+      const outcome = await this.finalizeSendFailure(ref, rec, extras, now, report, sendError);
+      if (outcome === "retry") continue;
+      return "stop";
     }
+  }
+
+  /** send 失败收尾：持久层已置 writeOccurred → interrupted（写后失败禁自动重试）；否则 failed→熔断/重试。 */
+  private async finalizeSendFailure(
+    ref: RoutineRef,
+    rec: RunRecord,
+    extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean },
+    now: Date,
+    report: TickReport,
+    sendError: string,
+  ): Promise<"retry" | "stop"> {
+    const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
+    const live = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
+    if (live?.writeOccurred === true) {
+      rec.writeOccurred = true;
+      rec.state = "interrupted";
+      rec.stopReason = `failed-after-write:${sendError.slice(0, 60)}`;
+      await this.persist(rec, extras, now);
+      report.toHuman++;
+      return "stop";
+    }
+    rec.state = "failed";
+    rec.stopReason = `send-failed:${sendError.slice(0, 60)}`;
+    rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
+    rec.consecutiveFailures += 1;
+    await this.persist(rec, extras, now);
+    report.failed++;
+    if (rec.consecutiveFailures >= max) {
+      await this.openCircuit(ref, rec, extras, now, report);
+      return "stop";
+    }
+    if (rec.consecutiveFailures < 2) {
+      // 铁律 3 / F18：副作用前失败自动重试一次（回 queued）
+      report.autoRetried++;
+      rec.state = "queued";
+      rec.startedAt = null;
+      rec.endedAt = null;
+      rec.stopReason = "auto-retry";
+      await this.persist(rec, extras, now);
+      return "retry";
+    }
+    return "stop"; // 已 failed 落盘，等待人工或下个槽位
+  }
+
+  /** 熔断收尾：circuit-open → disabled + 提案卡（全程审计）。 */
+  private async openCircuit(
+    ref: RoutineRef,
+    rec: RunRecord,
+    extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean },
+    now: Date,
+    report: TickReport,
+  ): Promise<void> {
+    const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
+    rec.state = "circuit-open";
+    rec.stopReason = `consecutive-failures>=${max}`;
+    await this.persist(rec, extras, now);
+    await appendAudit(this.deps.auditDir, {
+      ts: now.toISOString(),
+      actor: "scheduler",
+      action: "scheduler.circuit-open",
+      payload: { botId: ref.botId, routineId: ref.routine.id, runId: rec.runId, consecutiveFailures: rec.consecutiveFailures, max },
+    });
+    report.circuitOpened++;
+    rec.state = "disabled";
+    await this.persist(rec, extras, now);
+    await appendAudit(this.deps.auditDir, {
+      ts: now.toISOString(),
+      actor: "scheduler",
+      action: "scheduler.disabled",
+      payload: { botId: ref.botId, routineId: ref.routine.id, reason: "circuit-open" },
+    });
+    const card = await this.deps.proposals.createProposal({
+      botId: ref.botId,
+      kind: "routine-disabled",
+      title: `routine 已自动停用：${ref.botName} / ${ref.routine.name}`,
+      body: `routine ${ref.routine.id} 连续失败 ${rec.consecutiveFailures} 次（≥ max ${max}），已熔断停用（runId ${rec.runId}）。停因（F17）：${rec.bridgeStopReason ?? "停因不可得"}。人工处理后在 manifest 重新 enabled 即可再次入队。`,
+    });
+    await appendAudit(this.deps.auditDir, {
+      ts: now.toISOString(),
+      actor: "scheduler",
+      action: "scheduler.proposal",
+      payload: { botId: ref.botId, routineId: ref.routine.id, kind: "routine-disabled", cardId: card.cardId },
+    });
+  }
+
+  /** turn.after 入口（index.server 转发）：finalize 该 agent 唯一的 pending run。无 pending → 用户 turn，忽略。 */
+  async reportTurnOutcome(agentId: string, outcome: { kind: string; error?: { message?: string }; reason?: string }): Promise<boolean> {
+    const pending = this.pendingByAgent.get(agentId);
+    if (!pending) return false; // 用户 turn / 非例行 turn：不消费 routine waiter
+    this.pendingByAgent.delete(agentId);
+    const { ref, extras } = pending;
+    const now = new Date();
+    const st = await readJson<PersistedState>(this.statePath(pending.botId, pending.routineId));
+    if (!st || st.state !== "running" || st.runId !== pending.runId) return false; // 已被租约对账/重试取代的过期 pending
+    const rec: RunRecord = {
+      botId: st.botId,
+      routineId: st.routineId,
+      runId: st.runId,
+      state: "done",
+      startedAt: st.startedAt,
+      endedAt: now.toISOString(),
+      writeOccurred: st.writeOccurred === true,
+      stopReason: null,
+      bridgeStopReason: st.bridgeStopReason ?? null,
+      consecutiveFailures: st.consecutiveFailures,
+    };
+    if (outcome.kind === "completed") {
+      // advisor 1.5：正常结束 + 写 = done（记录 writeOccurred）；只有失败 + 写才 interrupted
+      rec.stopReason = rec.writeOccurred ? "write-ok" : null;
+      rec.consecutiveFailures = 0;
+      await this.persist(rec, extras, now);
+      return true;
+    }
+    if (outcome.kind === "canceled") {
+      // 用户/平台主动停止：interrupted 转人工，不自动重试、不计失败（advisor 1.2）
+      rec.state = "interrupted";
+      rec.stopReason = `canceled:${(outcome.reason ?? "").slice(0, 60)}`;
+      await this.persist(rec, extras, now);
+      return true;
+    }
+    const reason = outcome.error?.message ?? outcome.reason ?? "未知原因";
+    if (rec.writeOccurred) {
+      rec.state = "interrupted";
+      rec.stopReason = `failed-after-write:${reason.slice(0, 60)}`;
+      await this.persist(rec, extras, now);
+      return true;
+    }
+    rec.state = "failed";
+    rec.stopReason = `turn-failed:${reason.slice(0, 60)}`;
+    rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
+    rec.consecutiveFailures += 1;
+    await this.persist(rec, extras, now);
+    const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
+    if (rec.consecutiveFailures >= max) {
+      await this.openCircuit(ref, rec, extras, now, { ...IDLE_REPORT });
+      return true;
+    }
+    if (rec.consecutiveFailures < 2) {
+      // 铁律 3 / F18：副作用前失败自动重试一次（重新投递+登记；send-only 快速返回，不阻塞）
+      rec.state = "queued";
+      rec.startedAt = null;
+      rec.endedAt = null;
+      rec.stopReason = "auto-retry";
+      await this.persist(rec, extras, now);
+      await this.dispatch(ref, rec, extras, new Date(), { ...IDLE_REPORT });
+      return true;
+    }
+    return true; // 已 failed 落盘，等待人工或下个槽位
   }
 
   /** F17：取该 agent 最近一条停因；桥缺失/空/异常 → null（降级不阻塞）。ISO ts 先 parse 再比较。 */
@@ -470,6 +553,22 @@ export class Scheduler {
       return latest ? `${latest.kind}:${latest.reason}` : null;
     } catch {
       return null;
+    }
+  }
+
+  /** 铁律 3 三层置位·第①层（L1 hook 调用）：写类工具放行执行前，把该 bot 所有 running run 的 writeOccurred 置位。 */
+  async markWriteOccurredByBot(botId: string): Promise<void> {
+    let routines: string[];
+    try {
+      routines = await fs.readdir(path.join(this.deps.runsDir, botId));
+    } catch {
+      return;
+    }
+    for (const routineId of routines) {
+      const st = await readJson<PersistedState>(this.statePath(botId, routineId));
+      if (st?.state === "running" && st.writeOccurred !== true) {
+        await writeJsonAtomic(this.statePath(botId, routineId), { ...st, writeOccurred: true });
+      }
     }
   }
 
@@ -491,11 +590,35 @@ export class Scheduler {
     }
   }
 
-  /** 本 tick 不在 enabledRoutines 里的 disabled 状态：外部已 enabled=false，清闩；再出现即视为重新 enabled。 */
+  /** 本 tick 不在 enabledRoutines 里的 disabled 状态：外部 enabled=false → 清闩；再入列重新触发。
+   * B·复核 L7 闭合：提供 routineInventory 时，corrupt/paused/no-chat/archived 的 routine 一律不清闩
+   * （暂态 provision 丢失/文件损坏不得重新上膛熔断 routine）；仅 bot 文件删除/routine 移除/显式 enabled=false 清。 */
   private async clearAbsentLatches(now: Date, present: Set<string>): Promise<void> {
+    let inventory: Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }> | null = null;
+    if (this.deps.routineInventory) {
+      inventory = await this.deps.routineInventory().catch(() => null);
+    }
     for (const st of await this.scanStates()) {
       if (st.state !== "disabled" || st.latchCleared === true) continue;
-      if (present.has(`${st.botId}/${st.routineId}`)) continue;
+      const key = `${st.botId}/${st.routineId}`;
+      if (present.has(key)) continue;
+      if (inventory) {
+        const botEntries = inventory.filter((e) => e.botId === st.botId);
+        if (botEntries.length === 0) {
+          // bot 文件已删除：允许清闩
+        } else if (botEntries.some((e) => "corrupt" in e && e.corrupt)) {
+          continue; // 损坏文件：保持停用，待修复
+        } else {
+          const routineEntry = botEntries.find((e) => "routineId" in e && e.routineId === st.routineId);
+          if (!routineEntry) {
+            // routine 已移除：允许清闩
+          } else if ((routineEntry as { enabled: boolean }).enabled === false) {
+            // 显式 enabled=false：允许清闩
+          } else {
+            continue; // bot 存在且 routine enabled（paused/no-chat/archived）：闩保持
+          }
+        }
+      }
       await writeJsonAtomic(this.statePath(st.botId, st.routineId), { ...st, latchCleared: true });
     }
   }

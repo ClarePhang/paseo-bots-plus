@@ -1,5 +1,6 @@
 /** BotSchema v1（02-design §3.1；v1.4 存储边界：registry/<botId>.json，cwd 外）。 */
 import { z } from "zod";
+import { cronFrequency } from "./cron.ts";
 
 export const avatarSchema = z
   .object({
@@ -92,6 +93,31 @@ export const botSchema = z
     channels: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   })
   .strict();
+
+/** 铁律 2 守卫（B 批 L6 → 复核闭合）：写路径（registry/compat import）使用本变体；纯 botSchema 保留给 omit/投影场景。
+ * - routines ≤20；routine id 唯一；
+ * - cron：全年枚举（闰年 366 天）——0 次触发=拒绝（静默死 routine）；最小间隔 <15min=拒绝（advisor 实测绕过样例闭合）。 */
+export const botSchemaWithIronLaws = botSchema.superRefine((bot, ctx) => {
+  if (bot.routines.length > 20) {
+    ctx.addIssue({ code: "custom", path: ["routines"], message: "routines 超过 20 个上限（铁律 2）" });
+  }
+  const seen = new Set<string>();
+  bot.routines.forEach((rt, i) => {
+    if (seen.has(rt.id)) {
+      ctx.addIssue({ code: "custom", path: ["routines", i, "id"], message: `routine id 重复：${rt.id}` });
+    }
+    seen.add(rt.id);
+    const schedule = rt.schedule as { cron?: { expr?: string } };
+    if (schedule && typeof schedule.cron?.expr === "string") {
+      const { minGapMinutes, matchesInYear } = cronFrequency(schedule.cron.expr);
+      if (matchesInYear === 0) {
+        ctx.addIssue({ code: "custom", path: ["routines", i, "schedule"], message: "cron 表达式在日历上永不触发（静默死 routine）" });
+      } else if (minGapMinutes !== null && minGapMinutes < 15) {
+        ctx.addIssue({ code: "custom", path: ["routines", i, "schedule"], message: `cron 最小触发间隔 ${minGapMinutes}min < 15min（铁律 2）` });
+      }
+    }
+  });
+});
 
 export type Bot = z.output<typeof botSchema>;
 export type BotInput = z.input<typeof botSchema>;

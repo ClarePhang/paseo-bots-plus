@@ -1,5 +1,6 @@
 import { defineSettings } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -107,6 +108,11 @@ export default function contribute(server: PluginServerContext) {
       bot: row.bot,
       effectiveFlags: Object.fromEntries(row.flags.map((f) => [f.id, f.effective])),
     };
+  });
+
+  // ── L2：turn 生命周期——tick 只投递+登记 pending（scheduler 内）；turn.after 转发 scheduler 异步 finalize（advisor 1.4）──
+  server.addHook("agent.turn.after", async ({ agent, outcome }) => {
+    await scheduler.reportTurnOutcome(agent.id, outcome);
   });
 
   server.handle(botsCreateRpc, async ({ bot: input }, context) => {
@@ -220,6 +226,16 @@ export default function contribute(server: PluginServerContext) {
       action: "permission.before",
       payload: { botId: row.bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName, kind: request.kind, cls: d.cls, respond: d.respond },
     });
+    // 铁律 3 置位：OMP ask 写审批 = kind:"question"（A 批烟测钉死）→ 例行期间等人工，立即 interrupted 转人工；
+    // tool 型 write/sensitive → notePermission 登记，permission.after allow 才置位（deny 不置位，核销语义）。
+    if (request.kind === "question") {
+      const interrupted = await scheduler.interruptPendingByQuestion(agent.id, d.requestId);
+      if (interrupted) {
+        console.warn(`[policyGate] bot ${row.bot.id} 例行等待人工审批，已转 interrupted`);
+      }
+    } else if (d.isToolCall && (d.cls === "write" || d.cls === "sensitive")) {
+      scheduler.notePermission(agent.id, d.requestId, d.cls, Date.now());
+    }
     if (d.autoAllow) {
       const conn = await sharedConnection();
       await conn.api.agents.ref(agent.id).respondToPermission({
@@ -227,6 +243,11 @@ export default function contribute(server: PluginServerContext) {
         response: { behavior: "allow" },
       });
     }
+  });
+
+  // 铁律 3 第②层：permission.after allow（且该 agent 有例行 pending）→ 置位 writeOccurred；deny 不置位。
+  server.addHook("agent.permission.after", async ({ agent, requestId, resolution }) => {
+    await scheduler.resolvePermissionOutcome(agent.id, requestId, resolution?.behavior ?? "");
   });
 
   server.handle(flagsListRpc, async ({ botId }) => {
@@ -344,13 +365,33 @@ export default function contribute(server: PluginServerContext) {
       .filter((r) => !r.bot.archived && r.bot.primaryChatId)
       .flatMap((r) => {
         const f05 = computeFlags(r.bot.flags, host).find((f) => f.id === "F05")?.effective ?? true;
-        if (!f05) return [];
+        if (!f05) {
+          // paused：仍进 refs（present 集合）以保持熔断闩语义，但 tick 跳过触发（L7 修复）
+          return r.bot.routines
+            .filter((rt) => rt.enabled)
+            .map((rt) => ({
+              botId: r.bot.id,
+              botName: r.bot.name,
+              agentId: r.bot.primaryChatId,
+              paused: true,
+              routine: {
+                id: rt.id,
+                name: rt.name,
+                prompt: rt.prompt,
+                schedule: rt.schedule as unknown,
+                enabled: rt.enabled,
+                circuitBreaker: rt.circuitBreaker,
+                lease: rt.lease,
+              },
+            }));
+        }
         return r.bot.routines
           .filter((rt) => rt.enabled)
           .map((rt) => ({
             botId: r.bot.id,
             botName: r.bot.name,
             agentId: r.bot.primaryChatId,
+            paused: false,
             routine: {
               id: rt.id,
               name: rt.name,
@@ -372,13 +413,43 @@ export default function contribute(server: PluginServerContext) {
     proposals: { createProposal: (input) => approvals.propose(input) },
     enabledRoutines,
     stopReasons: async (agentId) => (await observatoryBridge.stopReasons()).filter((r) => r.agentId === agentId),
-    execute: async (botId, _routineId, prompt) => {
+    routineInventory: async () => {
+      let files: string[] = [];
+      try {
+        files = (await fs.readdir(registryDir)).filter((f) => f.endsWith(".json"));
+      } catch {
+        return [];
+      }
+      const out: Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }> = [];
+      for (const file of files) {
+        const botId = path.basename(file, ".json");
+        let raw: unknown;
+        try {
+          raw = JSON.parse(await fs.readFile(path.join(registryDir, file), "utf8"));
+        } catch {
+          out.push({ botId, corrupt: true });
+          continue;
+        }
+        const routines = (raw as { routines?: unknown })?.routines;
+        if (!Array.isArray(routines)) {
+          out.push({ botId, corrupt: true });
+          continue;
+        }
+        for (const rt of routines) {
+          if (rt && typeof rt === "object" && typeof (rt as { id?: unknown }).id === "string") {
+            out.push({ botId, routineId: (rt as { id: string }).id, enabled: (rt as { enabled?: unknown }).enabled !== false });
+          }
+        }
+      }
+      return out;
+    },
+    execute: async (botId, routineId, prompt) => {
       const conn = await sharedConnection();
       const row = await getBot(registryDir, botId, {});
       if (!row?.bot.primaryChatId) throw new Error(`bot ${botId} 无主聊天（未 provision）`);
       await sendPrompt(conn.api, row.bot.primaryChatId, prompt);
       await recordUsage(usageDir, { flag: "F05", botId, event: "triggered", outcome: "ok" });
-      // writeOccurred 真值在 policyGate/对账三层置位接入后由 run 管线写入；当前返回 false。
+      // turn 结果信号走 agent.turn.after → scheduler.reportTurnOutcome（异步 finalize）；send 失败直接抛进 failed 路径。
       return { writeOccurred: false };
     },
     isRunning: async (botId, routineId) => {
@@ -398,7 +469,7 @@ export default function contribute(server: PluginServerContext) {
   let webhookStarted = false;
   const startWebhook = async (): Promise<void> => {
     if (webhookStarted) return;
-    const hookable = (await enabledRoutines()).filter((ref) => isWebhookSchedule(ref.routine.schedule));
+    const hookable = (await enabledRoutines()).filter((ref) => !ref.paused && isWebhookSchedule(ref.routine.schedule));
     for (const ref of hookable) {
       const { record, created } = await webhookSecrets.ensure(ref.botId, ref.routine.id);
       if (created) {

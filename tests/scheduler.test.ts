@@ -123,7 +123,7 @@ async function auditActions(auditDir: string, n = 20) {
   return lines.map((l) => JSON.parse(l) as { ts: string; actor: string; action: string; payload: unknown });
 }
 
-test("到点触发：daily 到点 → queued→running→done；同槽位不重复触发", async () => {
+test("到点触发：daily 到点 → queued→running→(pending)；turn completed → done；同槽位不重复触发", async () => {
   const h = await harness();
   h.setRefs([ref()]);
   h.setCurrent(AT(9, 0));
@@ -131,16 +131,24 @@ test("到点触发：daily 到点 → queued→running→done；同槽位不重�
   assert.equal(report.triggered, 1);
   assert.equal(h.executeCalls.length, 1);
   assert.equal(h.executeCalls[0]!.prompt, "写日报");
-  const records = await readRecords(h.runsDir, "bot-1", "r1");
-  assert.deepEqual(records.map((r) => r.state), ["queued", "running", "done"]);
+  let records = await readRecords(h.runsDir, "bot-1", "r1");
+  assert.deepEqual(records.map((r) => r.state), ["queued", "running"], "投递后登记 pending（异步 finalize）");
+  const states = await h.scheduler.states();
+  assert.equal(states.length, 1);
+  assert.equal(states[0]!.state, "running");
+  // 真实 turn 正常结束 → finalize done
+  assert.equal(await h.scheduler.reportTurnOutcome(ref().agentId ?? "bot-1", { kind: "completed" }), true);
+  records = await readRecords(h.runsDir, "bot-1", "r1");
   const done = records.at(-1)!;
   assert.equal(done.state, "done");
   assert.equal(done.writeOccurred, false);
   assert.equal(done.consecutiveFailures, 0);
   assert.ok(done.startedAt && done.endedAt);
-  const states = await h.scheduler.states();
-  assert.equal(states.length, 1);
-  assert.equal(states[0]!.state, "done");
+  const statesAfter = await h.scheduler.states();
+  assert.equal(statesAfter.length, 1);
+  assert.equal(statesAfter[0]!.state, "done");
+  // finalize 后同日槽位不重触发（槽位消费仍有效）
+  h.setCurrent(AT(9, 1));
   const again = await h.scheduler.tick();
   assert.equal(again.triggered, 0);
   assert.equal(h.executeCalls.length, 1);
@@ -201,23 +209,52 @@ test("铁律3/F18+熔断：副作用前失败自动重试一次，同因第二�
   assert.ok(entries.every((e) => e.actor === "scheduler"));
 });
 
-test("writeOccurred=true（注入体返回）→ interrupted 转人工，不自动重试", async () => {
+test("成功 + 写 → done（write-ok 记录），不转人工（advisor 1.5 回归）", async () => {
   const h = await harness();
   h.setRefs([ref()]);
-  h.setExecute(async () => ({ writeOccurred: true }));
   h.setCurrent(AT(9, 0));
+  // execute 投递期间 permission.before 置位写标记（铁律 3 第①层/第②层 allow）
+  const origExecute = h.executeCalls;
+  h.setExecute(async () => {
+    const st = await readJson<Record<string, unknown>>(stateFileOf(h));
+    await writeJsonAtomic(stateFileOf(h), { ...st, writeOccurred: true });
+    return { writeOccurred: false };
+  });
+  void origExecute;
   const report = await h.scheduler.tick();
-  assert.equal(report.toHuman, 1);
-  assert.equal(report.autoRetried, 0);
-  assert.equal(report.circuitOpened, 0);
-  const records = await readRecords(h.runsDir, "bot-1", "r1");
-  const interrupted = records.at(-1)!;
-  assert.equal(interrupted.state, "interrupted");
-  assert.equal(interrupted.writeOccurred, true);
-  assert.equal(interrupted.consecutiveFailures, 0);
+  assert.equal(report.triggered, 1);
+  const running = await readJson<{ state: string; writeOccurred: boolean }>(stateFileOf(h));
+  assert.equal(running?.state, "running", "投递后登记 pending，不阻塞 tick");
+  // 真实 turn 正常完成 → done（含写标记）
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "completed" }), true);
+  const rec = await readJson<{ state: string; writeOccurred: boolean; stopReason: string | null }>(stateFileOf(h));
+  assert.equal(rec?.state, "done");
+  assert.equal(rec?.writeOccurred, true);
+  assert.equal(rec?.stopReason, "write-ok");
+  await h.scheduler.stop();
 });
 
-test("v1.4 三层置位：execute 抛错但持久层已置 writeOccurred → interrupted", async () => {
+test("turn failed 且写过 → interrupted 转人工，不自动重试", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  h.setExecute(async () => {
+    const st = await readJson<Record<string, unknown>>(stateFileOf(h));
+    await writeJsonAtomic(stateFileOf(h), { ...st, writeOccurred: true });
+    return { writeOccurred: false };
+  });
+  const report = await h.scheduler.tick();
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "failed", error: { message: "写后崩溃" } }), true);
+  const rec = await readJson<{ state: string; writeOccurred: boolean; stopReason: string | null; consecutiveFailures: number }>(stateFileOf(h));
+  assert.equal(rec?.state, "interrupted");
+  assert.equal(rec?.writeOccurred, true);
+  assert.ok((rec?.stopReason ?? "").startsWith("failed-after-write"));
+  assert.equal(rec?.consecutiveFailures, 0, "interrupted 不计熔断失败");
+  assert.equal(report.autoRetried, 0);
+  await h.scheduler.stop();
+});
+
+test("v1.4 三层置位：send 抛错但持久层已置 writeOccurred → interrupted", async () => {
   const h = await harness();
   h.setRefs([ref()]);
   const stateFile = stateFileOf(h);
@@ -235,6 +272,41 @@ test("v1.4 三层置位：execute 抛错但持久层已置 writeOccurred → int
   assert.equal(interrupted.state, "interrupted");
   assert.equal(interrupted.writeOccurred, true);
   assert.equal(interrupted.consecutiveFailures, 0);
+  assert.ok((interrupted.stopReason ?? "").startsWith("failed-after-write"));
+});
+
+test("turn canceled → interrupted 转人工，不自动重试（advisor 1.2）", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick();
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "canceled", reason: "用户停止" }), true);
+  const rec = await readJson<{ state: string; stopReason: string | null; consecutiveFailures: number }>(stateFileOf(h));
+  assert.equal(rec?.state, "interrupted");
+  assert.ok((rec?.stopReason ?? "").startsWith("canceled"));
+  assert.equal(rec?.consecutiveFailures, 0);
+  await h.scheduler.stop();
+});
+
+test("turn failed 未写 → 自动重试一次（重新投递进 send 失败路径）", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  let calls = 0;
+  h.setExecute(async () => {
+    calls += 1;
+    if (calls === 1) return { writeOccurred: false }; // 首次投递成功（登记 pending）
+    throw new Error("重试投递失败"); // 自动重试的投递也失败 → send-failed 路径
+  });
+  await h.scheduler.tick();
+  assert.equal(calls, 1);
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "failed", error: { message: "boom" } }), true);
+  assert.equal(calls, 2, "自动重试重新投递");
+  const rec = await readJson<{ state: string; stopReason: string | null; consecutiveFailures: number }>(stateFileOf(h));
+  assert.equal(rec?.state, "failed");
+  assert.ok((rec?.stopReason ?? "").startsWith("send-failed"));
+  assert.equal(rec?.consecutiveFailures, 2, "turn-failed +1、send-failed +1");
+  await h.scheduler.stop();
 });
 
 test("熔断即达：预置 consecutiveFailures=9、max=10，一次失败直接停用（无自动重试）", async () => {
@@ -450,8 +522,11 @@ test("runNow：webhook 型 routine 允许手动触发并走同一闭环", async 
   const ok = await h.scheduler.runNow("bot-1", "r1");
   assert.equal(ok, true);
   assert.equal(h.executeCalls.length, 1);
-  const st = await readJson<{ state: string }>(stateFileOf(h));
-  assert.equal(st?.state, "done");
+  const running = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(running?.state, "running", "登记 pending 即返回（HTTP 不等 turn）");
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "completed" }), true);
+  const rec = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(rec?.state, "done");
   await h.scheduler.stop();
 });
 
@@ -473,4 +548,106 @@ test("runNow：webhook 型但 disabled 且闩未清 → 拒绝", async () => {
   assert.equal(ok, false);
   assert.equal(h.executeCalls.length, 0);
   await h.scheduler.stop();
+});
+
+test("paused ref：不触发、不消费槽位、不落快照（B 批 L7 回归）", async () => {
+  const h = await harness();
+  h.setCurrent(AT(9, 30)); // 槽位已过 → 若非 paused 会补跑，paused 必须完全不触发
+  h.setRefs([{ ...ref(), paused: true }]);
+  const report = await h.scheduler.tick();
+  assert.equal(report.triggered, 0);
+  assert.equal(h.executeCalls.length, 0);
+  const st = await readJson<{ state?: string }>(stateFileOf(h));
+  assert.equal(st, null, "paused 不落任何快照");
+  await h.scheduler.stop();
+});
+
+test("markWriteOccurredByBot：running run 置位、非 running 不动（铁律 3 第①层）", async () => {
+  const h = await harness();
+  await writeJsonAtomic(stateFileOf(h), {
+    botId: "bot-1", routineId: "r1", runId: "w1", state: "running",
+    startedAt: "2026-11-11T09:00:00.000Z", endedAt: null, writeOccurred: false,
+    stopReason: null, consecutiveFailures: 0, lastSlotKey: "daily:2026-11-11T09:00",
+  } as never);
+  await h.scheduler.markWriteOccurredByBot("bot-1");
+  const st = await readJson<{ writeOccurred: boolean; state: string }>(stateFileOf(h));
+  assert.equal(st?.writeOccurred, true);
+  assert.equal(st?.state, "running");
+
+  await writeJsonAtomic(stateFileOf(h), {
+    botId: "bot-1", routineId: "r1", runId: "w2", state: "done",
+    startedAt: null, endedAt: null, writeOccurred: false,
+    stopReason: null, consecutiveFailures: 0,
+  } as never);
+  await h.scheduler.markWriteOccurredByBot("bot-1");
+  const st2 = await readJson<{ writeOccurred: boolean }>(stateFileOf(h));
+  assert.equal(st2?.writeOccurred, false, "done 快照不置位");
+});
+
+test("第②层 permission.after：allow 且有 pending → 置位；deny/无 pending 不置位", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick(); // 登记 pending（agentId=bot-1）
+  h.scheduler.notePermission("bot-1", "req-w", "write", Date.now());
+  await h.scheduler.resolvePermissionOutcome("bot-1", "req-w", "deny");
+  let st = await readJson<{ writeOccurred: boolean }>(stateFileOf(h));
+  assert.equal(st?.writeOccurred, false, "deny 不置位");
+  await h.scheduler.resolvePermissionOutcome("bot-1", "req-w", "allow");
+  st = await readJson<{ writeOccurred: boolean }>(stateFileOf(h));
+  assert.equal(st?.writeOccurred, false, "entry 已消费，重放不置位");
+  h.scheduler.notePermission("bot-1", "req-w2", "write", Date.now());
+  await h.scheduler.resolvePermissionOutcome("bot-1", "req-w2", "allow");
+  st = await readJson<{ writeOccurred: boolean }>(stateFileOf(h));
+  assert.equal(st?.writeOccurred, true, "allow 置位");
+  await h.scheduler.stop();
+});
+
+test("question 审批：例行 pending → 立即 interrupted 保守置位（advisor 1.6）", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick();
+  assert.equal(await h.scheduler.interruptPendingByQuestion("bot-1", "q-req-1"), true);
+  const rec = await readJson<{ state: string; stopReason: string | null; writeOccurred: boolean }>(stateFileOf(h));
+  assert.equal(rec?.state, "interrupted");
+  assert.ok((rec?.stopReason ?? "").startsWith("awaiting-question"));
+  assert.equal(rec?.writeOccurred, true, "保守置位：问题未决禁自动重试");
+  await h.scheduler.stop();
+});
+
+test("routineInventory：corrupt/no-chat bot 不清闩（L7 闭合回归）", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bp-inv-"));
+  const runsDir = path.join(root, "runs");
+  const stateFile = path.join(runsDir, "bot-x", "r1", "state.json");
+  await writeJsonAtomic(stateFile, {
+    botId: "bot-x", routineId: "r1", runId: "s1", state: "disabled",
+    startedAt: null, endedAt: "2026-11-11T09:00:00.000Z", writeOccurred: false,
+    stopReason: "consecutive-failures>=10", consecutiveFailures: 10,
+    lastSlotKey: null, scheduleSignature: "sig", latchCleared: false,
+  } as never);
+  let inventory: Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }> = [{ botId: "bot-x", corrupt: true }];
+  const scheduler = new Scheduler({
+    runsDir,
+    auditDir: path.join(root, "audit"),
+    usageDir: path.join(root, "usage"),
+    journalDir: path.join(root, "journal"),
+    proposals: { createProposal: async (input) => ({ cardId: "c", createdAt: input.title }) },
+    enabledRoutines: async () => [], // present 为空：legacy 语义会清闩
+    execute: async () => ({ writeOccurred: false }),
+    isRunning: async () => false,
+    routineInventory: async () => inventory,
+    now: () => AT(10, 0),
+  });
+  await scheduler.tick();
+  let st = await readJson<{ latchCleared: boolean }>(stateFile);
+  assert.equal(st?.latchCleared, false, "corrupt bot 不清闩");
+  inventory = [{ botId: "bot-x", routineId: "r1", enabled: true }]; // no-chat 但 routine enabled → 不清
+  await scheduler.tick();
+  st = await readJson<{ latchCleared: boolean }>(stateFile);
+  assert.equal(st?.latchCleared, false, "no-chat bot 不清闩");
+  inventory = [{ botId: "bot-x", routineId: "r1", enabled: false }]; // 显式 disabled → 清
+  await scheduler.tick();
+  st = await readJson<{ latchCleared: boolean }>(stateFile);
+  assert.equal(st?.latchCleared, true, "显式 enabled=false 清闩");
 });

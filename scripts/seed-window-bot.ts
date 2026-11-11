@@ -35,7 +35,7 @@ console.log("[seed] bot 就绪 revision:", bot.revision, "routines:", bot.routin
 
 if (!bot.primaryChatId || !bot.workspaceId) {
   const provisioned = await provisionPrimaryChat(conn.api, bot, (id, patch) =>
-    updateBot(registryDir, { id, ...patch }, bot.revision));
+    updateBot(registryDir, { id, ...patch }, bot.revision), { f10: true });
   console.log("[seed] provisioned workspace:", provisioned.workspaceId, "primaryChat:", provisioned.primaryChatId);
 } else {
   console.log("[seed] 已就绪 workspace:", bot.workspaceId, "primaryChat:", bot.primaryChatId);

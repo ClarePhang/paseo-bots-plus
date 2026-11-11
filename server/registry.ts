@@ -1,7 +1,7 @@
 /** registry：bot 配置记录的 CRUD（控制面 registry/<botId>.json；原子写+revision 乐观锁）。 */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { botSchema, type Bot } from "../shared/bot-schema.ts";
+import { botSchema, botSchemaWithIronLaws, type Bot } from "../shared/bot-schema.ts";
 import { computeFlags, type FlagState } from "./flag-engine.ts";
 import { nowIso } from "./time.ts";
 import { readJson, writeJsonAtomic } from "./storage.ts";
@@ -24,8 +24,30 @@ function botFile(registryDir: string, id: string) {
 }
 
 async function readBot(registryDir: string, id: string): Promise<Bot | null> {
-  const raw = await readJson<unknown>(botFile(registryDir, id));
-  return raw === null ? null : botSchema.parse(raw);
+  const status = await readBotStatus(registryDir, id);
+  if (status.kind !== "ok") return null;
+  return status.bot;
+}
+
+type BotFileStatus = { kind: "ok"; bot: Bot } | { kind: "missing" } | { kind: "corrupt" };
+
+/** 三态读取（B·复核 3.3）：corrupt ≠ missing——create/update/archive 对 corrupt 拒绝覆盖（防数据损失/forward-compat 覆写）。 */
+async function readBotStatus(registryDir: string, id: string): Promise<BotFileStatus> {
+  let raw: unknown;
+  try {
+    raw = await readJson<unknown>(botFile(registryDir, id));
+  } catch (error) {
+    // L8：坏 JSON 只跳过该 bot（warn 节流交由调用方），不得炸掉 listBots/调度链；ENOENT 由 readJson 返回 null。
+    console.warn(`[registry] bot 文件损坏已跳过：${id}：${String(error).slice(0, 160)}`);
+    return { kind: "corrupt" };
+  }
+  if (raw === null) return { kind: "missing" };
+  const parsed = botSchema.safeParse(raw);
+  if (!parsed.success) {
+    console.warn(`[registry] bot 文件不合规已跳过：${id}：${parsed.error.message.slice(0, 160)}`);
+    return { kind: "corrupt" };
+  }
+  return { kind: "ok", bot: parsed.data };
 }
 
 async function writeBot(registryDir: string, bot: Bot) {
@@ -55,10 +77,13 @@ export async function getBot(registryDir: string, id: string, hostFlags: Record<
 }
 
 export async function createBot(registryDir: string, input: Omit<Bot, "revision" | "createdAt" | "updatedAt">): Promise<Bot> {
-  const existing = await readBot(registryDir, input.id);
-  if (existing) throw new Error(`bot 已存在：${input.id}`);
+  const status = await readBotStatus(registryDir, input.id);
+  if (status.kind === "corrupt") {
+    throw new Error(`registry 文件存在但不可解析（${input.id}.json）——请先修复/备份后再创建，拒绝静默覆盖`);
+  }
+  if (status.kind === "ok") throw new Error(`bot 已存在：${input.id}`);
   const ts = nowIso();
-  const bot = botSchema.parse({ ...input, revision: 0, createdAt: ts, updatedAt: ts });
+  const bot = botSchemaWithIronLaws.parse({ ...input, revision: 0, createdAt: ts, updatedAt: ts });
   return writeBot(registryDir, bot);
 }
 
@@ -67,12 +92,16 @@ export async function updateBot(
   patch: Partial<Bot> & { id: string },
   expectedRevision: number,
 ): Promise<Bot> {
-  const current = await readBot(registryDir, patch.id);
+  const status = await readBotStatus(registryDir, patch.id);
+  if (status.kind === "corrupt") {
+    throw new Error(`registry 文件损坏（${patch.id}.json），拒绝更新——请先修复`);
+  }
+  const current = status.kind === "ok" ? status.bot : null;
   if (!current) throw new Error(`bot 不存在：${patch.id}`);
   if (current.revision !== expectedRevision) {
     throw new RevisionConflictError(patch.id, expectedRevision, current.revision);
   }
-  const merged = botSchema.parse({ ...current, ...patch, id: patch.id, revision: current.revision + 1, updatedAt: nowIso() });
+  const merged = botSchemaWithIronLaws.parse({ ...current, ...patch, id: patch.id, revision: current.revision + 1, updatedAt: nowIso() });
   return writeBot(registryDir, merged);
 }
 
