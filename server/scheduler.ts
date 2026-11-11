@@ -317,18 +317,21 @@ export class Scheduler {
   }
 
   /** Webhook 手动触发入口：webhook 型 schedule 永不到点（dueSlot 恒 null），由 HTTP 入口直接走同一 runCycle 闭环
-   *  （熔断闩/租约检查与 tick 一致，槽位键一次性）。false = routine 未启用/不存在，或上一轮仍持租约（铁律 1）。 */
-  async runNow(botId: string, routineId: string): Promise<boolean> {
+   *  （熔断闩/租约检查与 tick 一致，槽位键一次性）。
+   *  返回区分（扫尾 S3）：ok=false=不可运行（未启用/paused/非 webhook/熔断闩/持租约）；
+   *  ok=true+triggered=true=已投递等 finalize；ok=true+triggered=false+reason="agent-busy"=接收但被单飞跳过。 */
+  async runNow(botId: string, routineId: string): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> {
     const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
-    if (!ref) return false;
-    if (ref.paused) return false; // F05 无效：手动触发同停
-    if (!isWebhookSchedule(ref.routine.schedule)) return false; // 手动触发仅限 webhook 型（时间型走 tick 槽位）
+    if (!ref) return { ok: false, triggered: false };
+    if (ref.paused) return { ok: false, triggered: false }; // F05 无效：手动触发同停
+    if (!isWebhookSchedule(ref.routine.schedule)) return { ok: false, triggered: false }; // 手动触发仅限 webhook 型（时间型走 tick 槽位）
     const now = this.deps.now();
     const st = await readJson<PersistedState>(this.statePath(botId, routineId));
-    if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) return false;
-    if (st?.state === "running" || (await this.deps.isRunning(botId, routineId))) return false;
-    await this.runCycle(ref, now, `webhook:${crypto.randomUUID()}`, st, { ...IDLE_REPORT });
-    return true;
+    if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) return { ok: false, triggered: false };
+    if (st?.state === "running" || (await this.deps.isRunning(botId, routineId))) return { ok: false, triggered: false };
+    const report: TickReport = { ...IDLE_REPORT };
+    await this.runCycle(ref, now, `webhook:${crypto.randomUUID()}`, st, report);
+    return report.skipped > 0 ? { ok: true, triggered: false, reason: "agent-busy" } : { ok: true, triggered: true };
   }
 
   private async runTick(now: Date): Promise<TickReport> {
@@ -395,7 +398,7 @@ export class Scheduler {
    * 占位生命周期（advisor D 1.1/1.2）：set 后贯穿投递循环（失败只标记 dispatching，不 delete）——
    * 成功转正（dispatching=false，等 turn.after）；终态（熔断/最终 failed）由 dispatch 删除占位；
    * 异常路径 catch 删除。占位滞留 = 该 bot 永久 agent-busy，故三条路径都必须收口。 */
-  private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport): Promise<"retry" | "stop"> {
+  private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport): Promise<"stop"> {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     const agentKey = ref.agentId ?? ref.botId;
     if (this.pendingByAgent.has(agentKey)) {
@@ -475,16 +478,20 @@ export class Scheduler {
     if (live?.writeOccurred === true) {
       rec.writeOccurred = true;
       rec.state = "interrupted";
+      rec.endedAt = now.toISOString();
       rec.stopReason = `failed-after-write:${sendError.slice(0, 60)}`;
       await this.persist(rec, extras, now);
       report.toHuman++;
       return "stop";
     }
     rec.state = "failed";
+    rec.endedAt = now.toISOString();
     rec.stopReason = `send-failed:${sendError.slice(0, 60)}`;
     rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
     if (rec.bridgeStopReason) {
       this.collect("F17", ref.botId, "metric", "ok", rec.bridgeStopReason);
+    } else {
+      this.collect("F17", ref.botId, "metric", "fail", null); // 分母：send 失败且停因不可得（对齐 turn 失败路径）
     }
     rec.consecutiveFailures += 1;
     await this.persist(rec, extras, now);

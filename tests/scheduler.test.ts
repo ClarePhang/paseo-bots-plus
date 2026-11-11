@@ -21,6 +21,7 @@ interface Harness {
   auditDir: string;
   executeCalls: { botId: string; routineId: string; prompt: string }[];
   proposals: { botId: string; kind: string; cardId: string }[];
+  usage: { flag: string; botId: string; event: string; outcome?: "ok" | "fail"; value?: unknown }[];
   setRefs(refs: RoutineRef[]): void;
   setExecute(fn: ExecuteFn): void;
   setIsRunning(fn: IsRunningFn): void;
@@ -38,11 +39,13 @@ async function harness(): Promise<Harness> {
   let execute: ExecuteFn = async () => ({ writeOccurred: false });
   let isRunning: IsRunningFn = async () => false;
   let cardSeq = 0;
+  const usage: { flag: string; botId: string; event: string; outcome?: "ok" | "fail"; value?: unknown }[] = [];
   const deps: SchedulerDeps = {
     runsDir,
     auditDir,
     usageDir: path.join(root, "usage"),
     journalDir: path.join(root, "journal"),
+    usageCollector: (e) => usage.push(e),
     proposals: {
       createProposal: async (input) => {
         const cardId = `card-${++cardSeq}`;
@@ -64,6 +67,7 @@ async function harness(): Promise<Harness> {
     auditDir,
     executeCalls,
     proposals,
+    usage,
     setRefs: (list) => {
       refs.list = list;
     },
@@ -511,7 +515,7 @@ test("runNow：非 webhook 型 routine 拒绝手动触发（A 批 F21 门禁）"
   const h = await harness();
   h.setRefs([ref({ schedule: { daily: { time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } } })]);
   const okDaily = await h.scheduler.runNow("bot-1", "r1");
-  assert.equal(okDaily, false, "daily 型不得经 runNow 触发");
+  assert.deepEqual(okDaily, { ok: false, triggered: false }, "daily 型不得经 runNow 触发");
   assert.equal(h.executeCalls.length, 0);
   await h.scheduler.stop();
 });
@@ -520,7 +524,7 @@ test("runNow：webhook 型 routine 允许手动触发并走同一闭环", async 
   const h = await harness();
   h.setRefs([ref({ id: "r1", schedule: { webhook: {} } })]);
   const ok = await h.scheduler.runNow("bot-1", "r1");
-  assert.equal(ok, true);
+  assert.deepEqual(ok, { ok: true, triggered: true });
   assert.equal(h.executeCalls.length, 1);
   const running = await readJson<{ state: string }>(stateFileOf(h));
   assert.equal(running?.state, "running", "登记 pending 即返回（HTTP 不等 turn）");
@@ -545,7 +549,7 @@ test("runNow：webhook 型但 disabled 且闩未清 → 拒绝", async () => {
     lastSlotKey: null, scheduleSignature: signature, latchCleared: false,
   } as never);
   const ok = await h.scheduler.runNow("bot-1", "r1");
-  assert.equal(ok, false);
+  assert.deepEqual(ok, { ok: false, triggered: false });
   assert.equal(h.executeCalls.length, 0);
   await h.scheduler.stop();
 });
@@ -694,6 +698,22 @@ test("send 失败 → 重试窗口内第二个 dispatch 必须 agent-busy skippe
   const r2state = await readJson<{ state: string }>(stateFileOf(h, "bot-1", "r2"));
   assert.ok(r1state, "r1 有快照");
   assert.ok(r2state, "r2 有快照");
+  await h.scheduler.stop();
+});
+
+test("send 失败两次 → failed 终态写 endedAt + F17 fail 分母（扫尾 S1/S2）", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setExecute(async () => {
+    throw new Error("send 炸");
+  });
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick(); // 第一次失败 → 自动重试 → 第二次失败 → 终态 failed
+  const st = await readJson<{ state: string; endedAt: string | null; stopReason: string | null }>(stateFileOf(h));
+  assert.equal(st?.state, "failed", "终态 failed");
+  assert.ok(st?.endedAt, "failed 终态必须写 endedAt（扫尾 S1）");
+  assert.ok(st?.stopReason?.startsWith("send-failed"), "stopReason 保留 send 失败原因");
+  assert.ok(h.usage.some((u) => u.flag === "F17" && u.outcome === "fail"), "send 失败补 F17 fail 分母（扫尾 S2）");
   await h.scheduler.stop();
 });
 

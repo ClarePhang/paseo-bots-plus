@@ -324,6 +324,9 @@ export async function applyDream(
   if (data.run.pruneSuggestions.length > 0) {
     archived.push(...(await deps.memory.pruneArchive()));
   }
+  // 边界语义（C 批 advisor 低危备注）：nextIndexLines=null/[] 且无 prune 建议 → 本分支返回 applied:true
+  // 但什么都没做（no-op 成功）。runDream 不会产出该形状（Gather 空 → reason:"no-changes"），仅手构造卡可触发；
+  // 保留 no-op 成功而非报错（与 archived-only 路径共用出口）。
   if (data.run.nextIndexLines === null || data.run.nextIndexLines.length === 0) {
     return { applied: true, reason: "archived-only", archived };
   }

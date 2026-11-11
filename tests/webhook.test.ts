@@ -34,7 +34,7 @@ function memorySecrets(records: HookSecretRecord[]): SecretsStore {
 }
 
 /** 调度器 spy：记录 runNow 调用；impl 控制返回值（默认可触发）。 */
-function spyScheduler(impl: (botId: string, routineId: string) => Promise<boolean> = async () => true): {
+function spyScheduler(impl: (botId: string, routineId: string) => Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> = async () => ({ ok: true, triggered: true })): {
   scheduler: WebhookScheduler;
   calls: { botId: string; routineId: string }[];
 } {
@@ -90,9 +90,20 @@ test("签名正确 → 200 并触发调度器（spy 记录 botId/routineId）", 
   await withServer(scheduler, memorySecrets([rec]), async (port) => {
     const res = await postHook(port, rec.hookId, "hello", signedHeaders("hello"));
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { ok: true });
+    assert.deepEqual(await res.json(), { ok: true, triggered: true });
   });
   assert.deepEqual(calls, [{ botId: "bot-1", routineId: "r1" }]);
+});
+
+test("agent-busy 跳过 → 200 但 triggered=false + reason（扫尾 S3：接收≠触发）", async () => {
+  const rec = hookRecord();
+  const { scheduler, calls } = spyScheduler(async () => ({ ok: true, triggered: false, reason: "agent-busy" }));
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const res = await postHook(port, rec.hookId, "hello", signedHeaders("hello"));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true, triggered: false, reason: "agent-busy" });
+  });
+  assert.equal(calls.length, 1);
 });
 
 test("签名错误 → 401，且不触发调度器", async () => {
@@ -133,7 +144,7 @@ test("并发：未完成 3 个时第 4 个 → 429；放行后前 3 个 200", as
       if (inFlight === 3) started.resolve();
       try {
         await gate.promise;
-        return true;
+        return { ok: true, triggered: true };
       } finally {
         inFlight--;
       }
@@ -178,7 +189,7 @@ test("文本超 48k → 413（字节在限内、签名有效）", async () => {
 
 test("调度器拒绝触发（未启用/持租约）→ 409", async () => {
   const rec = hookRecord();
-  const { scheduler, calls } = spyScheduler(async () => false);
+  const { scheduler, calls } = spyScheduler(async () => ({ ok: false, triggered: false }));
   await withServer(scheduler, memorySecrets([rec]), async (port) => {
     const res = await postHook(port, rec.hookId, "hello", signedHeaders("hello"));
     assert.equal(res.status, 409);

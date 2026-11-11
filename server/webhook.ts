@@ -15,8 +15,9 @@ import path from "node:path";
 import { readJson, writeJsonAtomic } from "./storage.ts";
 
 export interface WebhookScheduler {
-  /** server/scheduler.ts 的最小公开入口：false = 未启用/不存在/上一轮仍持租约。 */
-  runNow(botId: string, routineId: string): Promise<boolean>;
+  /** server/scheduler.ts 的最小公开入口（扫尾 S3）：ok=false=不可运行（未启用/paused/非 webhook/熔断闩/持租约）；
+   *  ok=true+triggered=false+reason="agent-busy"=接收但被 per-agent 单飞跳过。 */
+  runNow(botId: string, routineId: string): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }>;
 }
 
 export interface HookSecretRecord {
@@ -287,9 +288,15 @@ export class WebhookServer {
     }
     this.inflight++; // 与上一检查间无 await，事件循环内原子
     try {
-      const ok = await this.scheduler.runNow(record.botId, record.routineId);
-      breadcrumb(`POST /hooks/${hookId} bytes=${body.bytes} result=${ok ? "triggered" : "409-not-runnable"}`);
-      respond(res, ok ? 200 : 409, ok ? { ok: true } : { ok: false, error: "not-runnable" });
+      const rn = await this.scheduler.runNow(record.botId, record.routineId);
+      breadcrumb(`POST /hooks/${hookId} bytes=${body.bytes} result=${rn.ok ? (rn.triggered ? "triggered" : `200-skipped-${rn.reason}`) : "409-not-runnable"}`);
+      respond(
+        res,
+        rn.ok ? 200 : 409,
+        rn.ok
+          ? { ok: true, triggered: rn.triggered, ...(rn.reason ? { reason: rn.reason } : {}) }
+          : { ok: false, error: "not-runnable" },
+      );
     } catch (error) {
       breadcrumb(`POST /hooks/${hookId} bytes=${body.bytes} result=500-trigger err=${(error as Error).name}`);
       respond(res, 500, { ok: false, error: "trigger-failed" });
