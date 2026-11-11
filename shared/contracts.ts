@@ -134,3 +134,39 @@ export const approvalsDecideRpc = defineRpc({
   input: z.object({ cardId: z.string().regex(/^card-[a-z0-9]+$/), approve: z.boolean(), note: z.string().max(500).optional() }).strict(),
   output: z.object({ applied: z.boolean(), status: z.enum(["applied", "rejected", "already-decided", "not-found"]) }).strict(),
 });
+
+/** ── dream.run / dream.apply（E·复核：契约下沉 shared，使 client 可绑定；server/dream.ts 只留实现）── */
+export const dreamRunResultSchema = z.object({
+  ok: z.boolean(),
+  reason: z.enum(["proposed", "no-changes", "dream-failed"]),
+  cardId: z.string().nullable(),
+  shasumBefore: z.string(),
+  diff: z.string(),
+  /** 批准后 dream.apply 的写回内容；null=无索引变更（仅归档建议）或 dream-failed。 */
+  nextIndexLines: z.array(z.string()).nullable(),
+  pruneSuggestions: z.array(z.string()),
+  topicsRead: z.number().int(),
+  gatherCapped: z.boolean(),
+  latencyMs: z.number(),
+});
+export type DreamRunResult = z.output<typeof dreamRunResultSchema>;
+
+export const dreamApplyResultSchema = z.object({
+  applied: z.boolean(),
+  reason: z.enum(["applied", "archived-only", "not-approved", "card-missing", "conflict", "dream-failed"]),
+  archived: z.array(z.string()),
+});
+export type DreamApplyResult = z.output<typeof dreamApplyResultSchema>;
+
+export const dreamRunRpc = defineRpc({
+  name: "dream.run",
+  input: z.object({ botId: z.string() }).strict(),
+  output: dreamRunResultSchema,
+});
+
+export const dreamApplyRpc = defineRpc({
+  name: "dream.apply",
+  // C⑦：apply 只带 cardId——写回内容从服务端卡片 data 绑定读取，不信任客户端回传（advisor 复核 ⑧）。
+  input: z.object({ botId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), cardId: z.string().regex(/^card-[a-z0-9]+$/) }).strict(),
+  output: dreamApplyResultSchema,
+});

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { defineRpc } from "@getpaseo/plugin";
+import { dreamRunResultSchema, dreamApplyResultSchema, type DreamRunResult, type DreamApplyResult } from "../shared/contracts.ts";
 import type { ProposalsPort } from "../shared/ports.ts";
 import { MAX_INDEX_LINES, memoryIndexFile, pruneArchive, readMemoryIndex, writeMemoryIndex, type MemoryPaths } from "./memory.ts";
 import { readJson } from "./storage.ts";
@@ -65,42 +65,7 @@ export interface DreamDeps {
   record?: DreamUsageRecorder;
 }
 
-// ── 契约（dream.run / dream.apply；contracts.ts 归并为接线时再移动） ──
-
-export const dreamRunResultSchema = z.object({
-  ok: z.boolean(),
-  reason: z.enum(["proposed", "no-changes", "dream-failed"]),
-  cardId: z.string().nullable(),
-  shasumBefore: z.string(),
-  diff: z.string(),
-  /** 批准后 dream.apply 的写回内容；null=无索引变更（仅归档建议）或 dream-failed。 */
-  nextIndexLines: z.array(z.string()).nullable(),
-  pruneSuggestions: z.array(z.string()),
-  topicsRead: z.number().int(),
-  gatherCapped: z.boolean(),
-  latencyMs: z.number(),
-});
-export type DreamRunResult = z.output<typeof dreamRunResultSchema>;
-
-export const dreamApplyResultSchema = z.object({
-  applied: z.boolean(),
-  reason: z.enum(["applied", "archived-only", "not-approved", "card-missing", "conflict", "dream-failed"]),
-  archived: z.array(z.string()),
-});
-export type DreamApplyResult = z.output<typeof dreamApplyResultSchema>;
-
-export const dreamRunRpc = defineRpc({
-  name: "dream.run",
-  input: z.object({ botId: z.string() }).strict(),
-  output: dreamRunResultSchema,
-});
-
-export const dreamApplyRpc = defineRpc({
-  name: "dream.apply",
-  // C⑦：apply 只带 cardId——写回内容从服务端卡片 data 绑定读取，不信任客户端回传（advisor 复核 ⑧）。
-  input: z.object({ botId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), cardId: z.string().regex(/^card-[a-z0-9]+$/) }).strict(),
-  output: dreamApplyResultSchema,
-});
+// ── 契约（dream.run / dream.apply）已下沉 shared/contracts.ts（E·复核：client 绑定需要纯 zod 契约）──
 
 /** 服务端卡片 data 载荷（ProposalInput.data 绑定）——zod 校验在 applyDream 入口强制（C·复核 ⑦.3）。 */
 export const dreamCardDataSchema = z

@@ -11,12 +11,11 @@ import {
   dreamMemoryPort,
   parseDreamReply,
   runDream,
-  type DreamApplyResult,
   type DreamDeps,
   type DreamMemoryPort,
-  type DreamRunResult,
   type DreamUsageEvent,
 } from "../server/dream.ts";
+import type { DreamApplyResult, DreamRunResult } from "../shared/contracts.ts";
 import { ensureMemory, memoryIndexFile, memoryPaths, readMemoryIndex, undoLast } from "../server/memory.ts";
 import { writeJsonAtomic } from "../server/storage.ts";
 import type { ProposalCard, ProposalInput } from "../shared/ports.ts";

@@ -16,13 +16,15 @@ import {
   compatExportUpstreamRpc,
   compatImportUpstreamRpc,
   doctorRunRpc,
+  dreamApplyRpc,
+  dreamRunRpc,
   flagsListRpc,
   flagsSetRpc,
 } from "./shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
 import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir } from "./server/paths.ts";
 import { memoryPaths } from "./server/memory.ts";
-import { runDream, applyDream, dreamRunRpc, dreamApplyRpc, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "./server/dream.ts";
+import { runDream, applyDream, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "./server/dream.ts";
 import { ObservatoryBridge } from "./server/bridges/observatory.ts";
 import { PaseoImBridge } from "./server/bridges/paseo-im.ts";
 import { WebhookServer, fileSecretsStore } from "./server/webhook.ts";
