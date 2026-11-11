@@ -594,7 +594,7 @@ export default function contribute(server: PluginServerContext) {
     return applyDream(await dreamDepsFor(botId), { cardId });
   });
 
-  // ── C⑦：approvals.pending/decide（F08 审批表面；SDK 无 server 端 timeline append 面（pluginTimelineItems 为 client capability）→ RPC 即表面）──
+  // ── C⑦：approvals.pending/decide（F08 审批表面；SDK PaseoApi 层无 server 端 timeline append 面（pluginTimelineItems 为 client capability；DaemonClient.appendAgentTimelineItem 实存，P4 评估接线）→ RPC 即表面）──
   server.handle(approvalsPendingRpc, async () => {
     const cards = await approvals.pending();
     return {

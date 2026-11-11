@@ -111,7 +111,7 @@ export const auditTailRpc = defineRpc({
   output: z.object({ lines: z.array(z.string()) }),
 });
 
-/** ── approvals.pending/decide（C⑦：F08 审批表面；SDK 无 timeline 面实锤，RPC 即表面）── */
+/** ── approvals.pending/decide（C⑦：F08 审批表面；SDK PaseoApi 层无 timeline append 面，RPC 即表面）── */
 export const approvalsPendingRpc = defineRpc({
   name: "approvals.pending",
   input: z.object({}).strict(),
