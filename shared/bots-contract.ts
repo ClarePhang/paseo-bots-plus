@@ -38,12 +38,14 @@ export const paseoImTargetsV1 = z
     version: z.literal(CONTRACT_VERSION),
     targets: z
       .array(
-        z.object({
-          id: z.string(),
-          agentId: z.string(),
-          sensitiveCheck: z.boolean(),
-          patterns: z.array(z.string()).default([]),
-        }),
+        z
+          .object({
+            id: z.string(),
+            agentId: z.string(),
+            sensitiveCheck: z.boolean(),
+            patterns: z.array(z.string()).default([]),
+          })
+          .strict(),
       )
       .default([]),
   })

@@ -43,7 +43,7 @@ export interface DreamModelPort {
 
 /** 审批卡状态读取端口（硬闸门：非 approved 一律拒绝写回）。 */
 export interface DreamApprovalsPort {
-  loadCard(cardId: string): Promise<{ status: string } | null>;
+  loadCard(cardId: string): Promise<{ status: string; input?: { data?: unknown } } | null>;
 }
 
 /** F15 usage 采样事件（事件名固定 dream.run；接线映射 recordUsage flag=F15）。 */
@@ -84,7 +84,7 @@ export type DreamRunResult = z.output<typeof dreamRunResultSchema>;
 
 export const dreamApplyResultSchema = z.object({
   applied: z.boolean(),
-  reason: z.enum(["applied", "not-approved", "card-missing", "card-mismatch", "conflict", "dream-failed"]),
+  reason: z.enum(["applied", "archived-only", "not-approved", "card-missing", "conflict", "dream-failed"]),
   archived: z.array(z.string()),
 });
 export type DreamApplyResult = z.output<typeof dreamApplyResultSchema>;
@@ -97,9 +97,30 @@ export const dreamRunRpc = defineRpc({
 
 export const dreamApplyRpc = defineRpc({
   name: "dream.apply",
-  input: z.object({ botId: z.string(), cardId: z.string(), run: dreamRunResultSchema }).strict(),
+  // C⑦：apply 只带 cardId——写回内容从服务端卡片 data 绑定读取，不信任客户端回传（advisor 复核 ⑧）。
+  input: z.object({ botId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), cardId: z.string().regex(/^card-[a-z0-9]+$/) }).strict(),
   output: dreamApplyResultSchema,
 });
+
+/** 服务端卡片 data 载荷（ProposalInput.data 绑定）——zod 校验在 applyDream 入口强制（C·复核 ⑦.3）。 */
+export const dreamCardDataSchema = z
+  .object({
+    run: z
+      .object({
+        shasumBefore: z.string(),
+        nextIndexLines: z.array(z.string()).nullable(),
+        pruneSuggestions: z.array(z.string()),
+      })
+      .strict(),
+  })
+  .strict();
+export interface DreamCardData {
+  run: {
+    shasumBefore: string;
+    nextIndexLines: string[] | null;
+    pruneSuggestions: string[];
+  };
+}
 
 // ── 真实实现（接线用；测试不经过这里） ──
 
@@ -265,6 +286,9 @@ export async function runDream(deps: DreamDeps): Promise<DreamRunResult> {
         kind: "memory-write",
         title: `[dream] MEMORY 固化提案 · ${deps.botId}`,
         body: proposalBody({ botId: deps.botId, shasumBefore, diff, stale, topicsRead, gatherCapped }),
+        data: {
+          run: { shasumBefore, nextIndexLines: diff !== "" ? nextLines : null, pruneSuggestions: stale },
+        },
       });
       cardId = card.cardId;
     }
@@ -313,27 +337,30 @@ export async function runDream(deps: DreamDeps): Promise<DreamRunResult> {
   }
 }
 
-/** 写回（用户批准后）：三重闸门——卡必须 approved 且与 run 同源、MEMORY shasum 未漂移；归档走既有 pruneArchive。 */
+/** 写回（用户批准后）：内容从服务端卡片 data 绑定（不信任客户端回传，advisor 复核 ⑧）。
+ * 闸门：卡存在且 approved；MEMORY shasum 未漂移 → conflict；归档走既有 pruneArchive。
+ * 归档-only 卡（nextIndexLines=null 且有 prune 建议）→ 只归档（C⑦ L10 修复）。 */
 export async function applyDream(
   deps: Pick<DreamDeps, "memory" | "approvals">,
-  input: { cardId: string; run: DreamRunResult },
+  input: { cardId: string },
 ): Promise<DreamApplyResult> {
-  if (!input.run.ok || input.run.nextIndexLines === null) {
-    return { applied: false, reason: "dream-failed", archived: [] };
-  }
-  if (input.run.cardId === null || input.run.cardId !== input.cardId) {
-    return { applied: false, reason: "card-mismatch", archived: [] };
-  }
   const card = await deps.approvals.loadCard(input.cardId);
   if (!card) return { applied: false, reason: "card-missing", archived: [] };
   if (card.status !== "approved") return { applied: false, reason: "not-approved", archived: [] };
-  let archived: string[] = [];
-  if (input.run.nextIndexLines.length > 0) {
-    const applied = await deps.memory.applyIndex(input.run.nextIndexLines, input.run.shasumBefore);
+  const raw = (card.input as { data?: unknown } | undefined)?.data;
+  const parsedData = dreamCardDataSchema.safeParse(raw);
+  if (!parsedData.success) return { applied: false, reason: "dream-failed", archived: [] };
+  const data: DreamCardData = parsedData.data;
+  const archived: string[] = [];
+  if (data.run.nextIndexLines !== null && data.run.nextIndexLines.length > 0) {
+    const applied = await deps.memory.applyIndex(data.run.nextIndexLines, data.run.shasumBefore);
     if (!applied.applied) return { applied: false, reason: "conflict", archived: [] };
   }
-  if (input.run.pruneSuggestions.length > 0) {
-    archived = await deps.memory.pruneArchive();
+  if (data.run.pruneSuggestions.length > 0) {
+    archived.push(...(await deps.memory.pruneArchive()));
+  }
+  if (data.run.nextIndexLines === null || data.run.nextIndexLines.length === 0) {
+    return { applied: true, reason: "archived-only", archived };
   }
   return { applied: true, reason: "applied", archived };
 }

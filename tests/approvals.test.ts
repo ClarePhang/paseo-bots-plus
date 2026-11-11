@@ -71,7 +71,7 @@ test("decide approve：applied=true，卡置 approved，审计 decide 行存在"
   const input1 = input();
   const card = await svc.propose(input1);
   const result = await svc.decide(card.cardId, true, "同意");
-  assert.deepEqual(result, { applied: true });
+  assert.deepEqual(result, { applied: true, status: "applied" });
   const stored = readCard(input1.botId, card.cardId);
   assert.equal(stored.status, "approved");
   assert.ok(typeof stored.decidedAt === "string");
@@ -83,21 +83,21 @@ test("decide approve：applied=true，卡置 approved，审计 decide 行存在"
   assert.equal(row.payload?.approve, true);
 });
 
-test("decide reject：applied=false，卡置 rejected", async () => {
+test("decide reject：applied=false、status=rejected，卡置 rejected", async () => {
   const { svc } = newService();
   const input1 = input();
   const card = await svc.propose(input1);
-  assert.deepEqual(await svc.decide(card.cardId, false), { applied: false });
+  assert.deepEqual(await svc.decide(card.cardId, false), { applied: false, status: "rejected" });
   const stored = readCard(input1.botId, card.cardId);
   assert.equal(stored.status, "rejected");
 });
 
-test("decide 未知卡抛错", async () => {
+test("decide 未知卡：not-found（不再抛错炸 RPC 面）", async () => {
   const { svc } = newService();
-  await assert.rejects(svc.decide("card-missing", true), /提案卡不存在/);
+  assert.deepEqual(await svc.decide("card-missing", true), { applied: false, status: "not-found" });
 });
 
-test("重复 decide 幂等：applied=false、状态不变、不追加审计", async () => {
+test("重复 decide 幂等：already-decided、状态不变、不追加审计", async () => {
   const { svc, auditDir } = newService();
   const input1 = input();
   const card = await svc.propose(input1);
@@ -105,7 +105,7 @@ test("重复 decide 幂等：applied=false、状态不变、不追加审计", as
   const decideCount = () =>
     auditRows(auditDir).then((rows) => rows.filter((r) => r.action === "decide").length);
   assert.equal(await decideCount(), 1);
-  assert.deepEqual(await svc.decide(card.cardId, false), { applied: false });
+  assert.deepEqual(await svc.decide(card.cardId, false), { applied: false, status: "already-decided" });
   assert.equal(readCard(input1.botId, card.cardId).status, "approved");
   assert.equal(await decideCount(), 1, "重复 decide 不应追加审计行");
 });

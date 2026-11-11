@@ -110,3 +110,27 @@ export const auditTailRpc = defineRpc({
   input: z.object({ n: z.number().int().min(1).max(200).default(20) }),
   output: z.object({ lines: z.array(z.string()) }),
 });
+
+/** ── approvals.pending/decide（C⑦：F08 审批表面；SDK 无 timeline 面实锤，RPC 即表面）── */
+export const approvalsPendingRpc = defineRpc({
+  name: "approvals.pending",
+  input: z.object({}).strict(),
+  output: z.object({
+    cards: z.array(
+      z.object({
+        botId: z.string(),
+        cardId: z.string(),
+        kind: z.string(),
+        title: z.string(),
+        body: z.string(),
+        createdAt: z.string(),
+      }).strict(),
+    ),
+  }),
+});
+
+export const approvalsDecideRpc = defineRpc({
+  name: "approvals.decide",
+  input: z.object({ cardId: z.string().regex(/^card-[a-z0-9]+$/), approve: z.boolean(), note: z.string().max(500).optional() }).strict(),
+  output: z.object({ applied: z.boolean(), status: z.enum(["applied", "rejected", "already-decided", "not-found"]) }).strict(),
+});

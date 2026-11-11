@@ -5,6 +5,8 @@ export interface ProposalInput {
   kind: "routine-disabled" | "fix-script" | "flag-promotion" | "memory-write" | "custom";
   title: string;
   body: string;
+  /** 服务端绑定载荷（C⑦）：dream.apply 从卡片读回，不信任客户端回传（advisor 复核修复）。 */
+  data?: unknown;
 }
 
 export interface ProposalCard {

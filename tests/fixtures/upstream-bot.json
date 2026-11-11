@@ -1,36 +1,41 @@
 {
-  "id": "bot_from_upstream",
-  "name": "Upstream Sample",
-  "title": "从上游导入",
-  "description": "compat golden fixture（上游 0.2.0 导出形状）",
-  "avatar": { "seed": "upstream", "palette": 2, "shape": "circle", "imageUrl": null },
-  "hostId": null,
-  "provider": "openai",
-  "model": "gpt-5.5",
-  "modeId": null,
-  "thinkingOptionId": null,
-  "soul": "你是上游示例。",
-  "mcpServerIds": ["fetch"],
-  "alwaysAllow": ["fetch/get"],
-  "skillIds": [],
-  "apps": [],
-  "appRules": {},
-  "voice": { "name": null, "readReplies": false },
-  "contactBots": "ask",
-  "routines": [
-    {
-      "id": "r1",
-      "name": "日报",
-      "prompt": "采集",
-      "enabled": true,
-      "schedule": { "daily": { "time": "08:30", "weekdays": [1, 2, 3, 4, 5] } },
-      "resultsChatId": null
-    }
-  ],
-  "playbooks": [],
-  "cwd": null,
-  "pinned": false,
-  "archived": false,
-  "createdAt": "2026-11-01T00:00:00.000Z",
-  "updatedAt": "2026-11-02T00:00:00.000Z"
+  "format": "paseo-bots",
+  "version": 2,
+  "bot": {
+    "name": "Fixture Bot",
+    "title": "Golden Fixture",
+    "description": "上游 0.2.0 bots.export v2 信封的真实形状（server/share.ts ExportV2Schema）",
+    "avatar": { "seed": "fixture", "palette": null, "shape": "circle", "imageUrl": null },
+    "soul": "fixture soul",
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "modeId": null,
+    "thinkingOptionId": null,
+    "routines": [
+      {
+        "id": "r1",
+        "name": "daily-report",
+        "prompt": "写日报",
+        "enabled": false,
+        "schedule": { "kind": "daily", "time": "09:00", "weekdays": [1, 2, 3, 4, 5] },
+        "resultsChatId": null,
+        "createdAt": "2026-11-01T00:00:00.000Z"
+      },
+      {
+        "id": "r2",
+        "name": "weekly-digest",
+        "prompt": "周报",
+        "enabled": false,
+        "schedule": { "kind": "cron", "expression": "0 9 * * 1" },
+        "resultsChatId": null,
+        "createdAt": "2026-11-01T00:00:00.000Z"
+      }
+    ],
+    "playbooks": [
+      { "id": "pb1", "name": "trigger", "triggers": ["日报"], "instructions": "按模板输出" }
+    ]
+  },
+  "skills": [],
+  "mcpServers": [],
+  "files": {}
 }

@@ -24,6 +24,10 @@ export interface RunRecord {
   /** F17：observatory 桥停因（kind:reason；桥不可得=null）。 */
   bridgeStopReason?: string | null;
   consecutiveFailures: number;
+  /** F18 同因签名（最近一次失败的原因归一化；不同因重置固化卡状态）。 */
+  lastFailureSig?: string | null;
+  /** F18 固化提案卡已发（同因 + 每 bot/routine 一次防 spam；run 成功时复位）。 */
+  f18Proposed?: boolean;
 }
 
 export interface RoutineRef {
@@ -33,6 +37,8 @@ export interface RoutineRef {
   agentId?: string | null;
   /** F05 无效（per-bot kill-switch）时 true：不触发、不消费槽位、不清闩（铁律 2 停机语义，防 L7 重新上膛）。 */
   paused?: boolean;
+  /** per-bot F18 生效值（false → 副作用前失败不自动重试，直接 failed 转人工）。 */
+  f18?: boolean;
   routine: {
     id: string;
     name: string;
@@ -62,6 +68,8 @@ export interface SchedulerDeps {
   /** B·复核 L7 闭合（可选）：registry 全量 routine 清单（含 paused/archived/no-chat；corrupt 文件标记）。
    * 提供 clearAbsentLatches 判定：仅「bot 文件删除 / routine 移除 / 显式 enabled=false」才清闩。 */
   routineInventory?: () => Promise<Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }>>;
+  /** R18 采集器（可选）：F06/F07/F17/F18 事件出口；index.server 接 recordUsage。 */
+  usageCollector?: (entry: { flag: string; botId: string; event: string; outcome?: "ok" | "fail"; value?: unknown }) => void;
   now(): Date;
 }
 
@@ -87,6 +95,8 @@ interface PersistedState extends RunRecord {
   scheduleSignature?: string | null;
   /** disabled 后曾从 enabledRoutines 消失（外部 enabled=false），再出现视为重新 enabled。 */
   latchCleared?: boolean;
+  /** F18 同因固化提案卡已发（每 bot/routine 一次，防 spam）。 */
+  f18Proposed?: boolean;
 }
 
 interface PendingRun {
@@ -95,6 +105,8 @@ interface PendingRun {
   routineId: string;
   ref: RoutineRef;
   extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean };
+  /** dispatch 时刻已在进行的 turn（steer 会并入它；其 turn.after 不属于本 run）。 */
+  preTurnId: string | null;
 }
 
 function toRecord(st: PersistedState): RunRecord {
@@ -109,6 +121,8 @@ function toRecord(st: PersistedState): RunRecord {
     stopReason: st.stopReason,
     bridgeStopReason: st.bridgeStopReason ?? null,
     consecutiveFailures: st.consecutiveFailures,
+    lastFailureSig: st.lastFailureSig ?? null,
+    f18Proposed: st.f18Proposed,
   };
 }
 
@@ -214,20 +228,27 @@ export class Scheduler {
   private inFlight: Promise<TickReport> | null = null;
   /** agentId → 在途 run（已投递、等 turn.after finalize）。单 agent 单在途（铁律 1 由 dispatch 前置保证）。 */
   private readonly pendingByAgent = new Map<string, PendingRun>();
+  /** agentId → 当前进行中 turn 的 turnId（turn.before 登记；dispatch 记录 preTurnId 用于归属判定）。 */
+  private readonly turnStarts = new Map<string, string>();
   /** requestId → 归因（permission.before 记录；permission.after 按其核销/置位，铁律 3 第②层）。 */
-  private readonly permissionByRequest = new Map<string, { agentId: string; cls: string; expiresAtMs: number }>();
+  private readonly permissionByRequest = new Map<string, { agentId: string; botId: string; cls: string; expiresAtMs: number }>();
 
   constructor(deps: SchedulerDeps) {
     this.deps = deps;
   }
 
   /** permission.before 归因登记：write/sensitive 类请求记录 requestId（过期 30min 自动清理，与租约同量级）。 */
-  notePermission(agentId: string, requestId: string, cls: string, nowMs: number): void {
+  notePermission(agentId: string, requestId: string, cls: string, nowMs: number, botId: string): void {
     if (cls !== "write" && cls !== "sensitive") return;
-    this.permissionByRequest.set(requestId, { agentId, cls, expiresAtMs: nowMs + 30 * 60_000 });
+    this.permissionByRequest.set(requestId, { agentId, botId, cls, expiresAtMs: nowMs + 30 * 60_000 });
     for (const [rid, entry] of this.permissionByRequest) {
       if (entry.expiresAtMs < nowMs) this.permissionByRequest.delete(rid);
     }
+  }
+
+  /** turn.before 登记（index.server 转发）：dispatch 用它判定 pre-turn 归属。 */
+  noteTurnStart(agentId: string, turnId: string | null): void {
+    if (turnId) this.turnStarts.set(agentId, turnId);
   }
 
   /** 铁律 3 第②层（permission.after 核销/置位）：allow 且 write/sensitive 且该 agent 有例行 pending → 置位；
@@ -237,7 +258,7 @@ export class Scheduler {
     this.permissionByRequest.delete(requestId);
     if (!entry || entry.agentId !== agentId) return;
     if (behavior === "allow" && this.pendingByAgent.has(agentId)) {
-      await this.markWriteOccurredByBot(agentId);
+      await this.markWriteOccurredByBot(entry.botId);
     }
   }
 
@@ -323,6 +344,7 @@ export class Scheduler {
       if (!slot || slot.slotKey === (st?.lastSlotKey ?? null)) continue;
       // 铁律 1：上轮仍在跑（注入判定 or 快照仍持租约）→ skipped，只记日志不动快照
       if (st?.state === "running" || (await this.deps.isRunning(ref.botId, ref.routine.id))) {
+        this.collect("F06", ref.botId, "triggered", "ok", "previous-run-running");
         const skip: RunRecord = {
           botId: ref.botId,
           routineId: ref.routine.id,
@@ -366,12 +388,25 @@ export class Scheduler {
     await this.dispatch(ref, rec, extras, now, report);
   }
 
-  /** 投递并登记 pending（异步等 turn.after finalize）。send 失败=同步 failed 路径（含熔断/重试）。返回 "retry" 表示继续投递循环。 */
+  /** 投递并登记 pending（异步等 turn.after finalize）。send 失败=同步 failed 路径（含熔断/重试）。返回 "retry" 表示继续投递循环。
+   * B·复核 final：per-agent 单飞（pending 已在 → skipped）；记录 preTurnId（send 时刻进行中的 turn），turn.after
+   * 只接受“非该 pre-turn”的结束事件（steer 并入 pre-turn 时等下一个 turn）；startedAt 用 dispatch 真实时刻。 */
   private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport): Promise<"retry" | "stop"> {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
+    const agentKey = ref.agentId ?? ref.botId;
+    if (this.pendingByAgent.has(agentKey)) {
+      // per-agent 单飞：上一 run 的 turn 未 finalize（铁律 1 的 daemon 侧兜底）
+      rec.state = "skipped";
+      rec.stopReason = "agent-busy";
+      await this.persist(rec, extras, now);
+      report.skipped++;
+      return "stop";
+    }
+    const dispatchNow = new Date();
+    const preTurnId = this.turnStarts.get(agentKey) ?? null;
     for (;;) {
       rec.state = "running";
-      rec.startedAt = now.toISOString();
+      rec.startedAt = dispatchNow.toISOString();
       rec.endedAt = null;
       rec.stopReason = null;
       await this.persist(rec, extras, now);
@@ -383,14 +418,17 @@ export class Scheduler {
       }
       if (sendError === null) {
         // 投递成功：登记 pending，等 turn.after → reportTurnOutcome finalize；孤儿由租约对账兜底（铁律 4）。
-        const key = ref.agentId ?? ref.botId;
-        this.pendingByAgent.set(key, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras });
+        this.pendingByAgent.set(agentKey, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras, preTurnId });
         return "stop";
       }
       const outcome = await this.finalizeSendFailure(ref, rec, extras, now, report, sendError);
       if (outcome === "retry") continue;
       return "stop";
     }
+  }
+
+  private collect(flag: string, botId: string, event: string, outcome?: "ok" | "fail", value?: unknown): void {
+    this.deps.usageCollector?.({ flag, botId, event, outcome, value });
   }
 
   /** send 失败收尾：持久层已置 writeOccurred → interrupted（写后失败禁自动重试）；否则 failed→熔断/重试。 */
@@ -415,6 +453,9 @@ export class Scheduler {
     rec.state = "failed";
     rec.stopReason = `send-failed:${sendError.slice(0, 60)}`;
     rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
+    if (rec.bridgeStopReason) {
+      this.collect("F17", ref.botId, "metric", "ok", rec.bridgeStopReason);
+    }
     rec.consecutiveFailures += 1;
     await this.persist(rec, extras, now);
     report.failed++;
@@ -422,9 +463,10 @@ export class Scheduler {
       await this.openCircuit(ref, rec, extras, now, report);
       return "stop";
     }
-    if (rec.consecutiveFailures < 2) {
-      // 铁律 3 / F18：副作用前失败自动重试一次（回 queued）
+    if (rec.consecutiveFailures < 2 && ref.f18 !== false) {
+      // 铁律 3 / F18：副作用前失败自动重试一次（回 queued）；F18 off → 不自动重试
       report.autoRetried++;
+      this.collect("F18", ref.botId, "triggered", "ok", "auto-retry");
       rec.state = "queued";
       rec.startedAt = null;
       rec.endedAt = null;
@@ -477,9 +519,14 @@ export class Scheduler {
   }
 
   /** turn.after 入口（index.server 转发）：finalize 该 agent 唯一的 pending run。无 pending → 用户 turn，忽略。 */
-  async reportTurnOutcome(agentId: string, outcome: { kind: string; error?: { message?: string }; reason?: string }): Promise<boolean> {
+  async reportTurnOutcome(agentId: string, turnId: string | null, outcome: { kind: string; error?: { message?: string; code?: string }; reason?: string }): Promise<boolean> {
     const pending = this.pendingByAgent.get(agentId);
     if (!pending) return false; // 用户 turn / 非例行 turn：不消费 routine waiter
+    if (pending.preTurnId !== null && turnId !== null && turnId === pending.preTurnId) {
+      // dispatch 前已在跑的旧 turn 结束：解除 pre-turn 绑定，pending 保留（本 run prompt 排入下一 turn）
+      pending.preTurnId = null;
+      return false;
+    }
     this.pendingByAgent.delete(agentId);
     const { ref, extras } = pending;
     const now = new Date();
@@ -496,11 +543,14 @@ export class Scheduler {
       stopReason: null,
       bridgeStopReason: st.bridgeStopReason ?? null,
       consecutiveFailures: st.consecutiveFailures,
+      lastFailureSig: st.lastFailureSig ?? null,
+      f18Proposed: st.f18Proposed,
     };
     if (outcome.kind === "completed") {
-      // advisor 1.5：正常结束 + 写 = done（记录 writeOccurred）；只有失败 + 写才 interrupted
+      // advisor 1.5：正常结束 + 写 = done（记录 writeOccurred）；只有失败 + 写才 interrupted；成功复位 F18 固化卡
       rec.stopReason = rec.writeOccurred ? "write-ok" : null;
       rec.consecutiveFailures = 0;
+      rec.f18Proposed = false;
       await this.persist(rec, extras, now);
       return true;
     }
@@ -512,24 +562,34 @@ export class Scheduler {
       return true;
     }
     const reason = outcome.error?.message ?? outcome.reason ?? "未知原因";
+    const failureSig = outcome.error?.code ?? reason.slice(0, 60);
     if (rec.writeOccurred) {
       rec.state = "interrupted";
       rec.stopReason = `failed-after-write:${reason.slice(0, 60)}`;
+      rec.lastFailureSig = failureSig;
       await this.persist(rec, extras, now);
       return true;
     }
     rec.state = "failed";
     rec.stopReason = `turn-failed:${reason.slice(0, 60)}`;
+    rec.lastFailureSig = failureSig;
     rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
+    if (rec.bridgeStopReason) {
+      this.collect("F17", ref.botId, "metric", "ok", rec.bridgeStopReason);
+    } else {
+      this.collect("F17", ref.botId, "metric", "fail", null); // 分母：停因不可得
+    }
     rec.consecutiveFailures += 1;
     await this.persist(rec, extras, now);
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     if (rec.consecutiveFailures >= max) {
       await this.openCircuit(ref, rec, extras, now, { ...IDLE_REPORT });
+      this.collect("F07", ref.botId, "triggered", "fail", `consecutive-failures>=${max}`);
       return true;
     }
-    if (rec.consecutiveFailures < 2) {
+    if (rec.consecutiveFailures < 2 && ref.f18 !== false) {
       // 铁律 3 / F18：副作用前失败自动重试一次（重新投递+登记；send-only 快速返回，不阻塞）
+      this.collect("F18", ref.botId, "triggered", "ok", "auto-retry");
       rec.state = "queued";
       rec.startedAt = null;
       rec.endedAt = null;
@@ -537,6 +597,23 @@ export class Scheduler {
       await this.persist(rec, extras, now);
       await this.dispatch(ref, rec, extras, new Date(), { ...IDLE_REPORT });
       return true;
+    }
+    // F18 同因固化：同一签名第二次失败（未达熔断）且 ≥2 次 → 固化脚本提案卡；不同因 → 更新签名不出卡
+    const sameCause = st.lastFailureSig != null && st.lastFailureSig === rec.lastFailureSig;
+    if (sameCause && rec.consecutiveFailures >= 2 && rec.f18Proposed !== true) {
+      try {
+        const card = await this.deps.proposals.createProposal({
+          botId: ref.botId,
+          kind: "fix-script",
+          title: `F18 固化脚本提案：${ref.botName} / ${ref.routine.name}`,
+          body: `routine ${ref.routine.id} 同因连续失败（签名 ${rec.lastFailureSig}）。建议沉淀可重跑修复脚本/技能后人工处置。`,
+        });
+        rec.f18Proposed = true;
+        await this.persist(rec, extras, now);
+        this.collect("F18", ref.botId, "metric", "ok", { cardId: card.cardId, signature: rec.lastFailureSig });
+      } catch {
+        // 提案失败不阻塞 failed 落盘
+      }
     }
     return true; // 已 failed 落盘，等待人工或下个槽位
   }

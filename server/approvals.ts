@@ -41,6 +41,9 @@ export class ApprovalService {
     this.deps = deps;
   }
 
+  /** 进程内 decide 串行锁（C⑦）：并发 decide 同卡时第二个读到 approved → applied=false（advisor 指出的竞态）。 */
+  private decideChain: Promise<unknown> = Promise.resolve();
+
   /** 进程内单调时间戳：同毫秒连续 propose 不撞 cardId（仍保持 card-<ts36> 形态）。 */
   private nextCardTs(): number {
     const ts = Math.max(Date.now(), this.lastCardTs + 1);
@@ -66,21 +69,33 @@ export class ApprovalService {
     return { cardId, createdAt };
   }
 
-  /** 审批：仅 pending 可决；approve→applied=true，reject→applied=false；
-   * 重复 decide 幂等（不改状态、不追加审计）返回 applied=false。 */
-  async decide(cardId: string, approve: boolean, note?: string): Promise<{ applied: boolean }> {
+  /** 审批：仅 pending 可决；approve→applied，reject→applied=false；重复/不存在 → status 区分（不追加审计）。
+   * 单张坏卡 JSON 只跳过该卡（warn），不炸整个 pending/decide 面。decide 走进程内串行锁。 */
+  decide(cardId: string, approve: boolean, note?: string): Promise<{ applied: boolean; status: "applied" | "rejected" | "already-decided" | "not-found" }> {
+    const run = this.decideChain.then(() => this.decideNow(cardId, approve, note));
+    this.decideChain = run.catch(() => {});
+    return run;
+  }
+
+  private async decideNow(cardId: string, approve: boolean, note?: string): Promise<{ applied: boolean; status: "applied" | "rejected" | "already-decided" | "not-found" }> {
     let botId: string | undefined;
     let card: PendingCard | null = null;
     for (const dir of await listBotDirs()) {
-      const found = await readJson<PendingCard>(path.join(cardsRoot, dir, `${cardId}.json`));
+      let found: PendingCard | null = null;
+      try {
+        found = await readJson<PendingCard>(path.join(cardsRoot, dir, `${cardId}.json`));
+      } catch (error) {
+        console.warn(`[approvals] 坏卡跳过：${dir}/${cardId}：${String(error).slice(0, 120)}`);
+        continue;
+      }
       if (found) {
         botId = dir;
         card = found;
         break;
       }
     }
-    if (!card || !botId) throw new Error(`提案卡不存在：${cardId}`);
-    if (card.status !== "pending") return { applied: false };
+    if (!card || !botId) return { applied: false, status: "not-found" };
+    if (card.status !== "pending") return { applied: false, status: "already-decided" };
     await appendAudit(this.deps.auditDir, {
       ts: nowIso(),
       actor: "approvals",
@@ -94,17 +109,23 @@ export class ApprovalService {
       note,
     };
     await writeJsonAtomic(path.join(cardsRoot, botId, `${cardId}.json`), updated);
-    return { applied: approve };
+    return { applied: approve, status: approve ? "applied" : "rejected" };
   }
 
-  /** 全部 pending 卡（跨 bot；按 createdAt 升序）。 */
+  /** 全部 pending 卡（跨 bot；按 createdAt 升序）。单张坏卡 JSON 跳过 + warn，不炸整个面（C⑦ 容错）。 */
   async pending(): Promise<PendingCard[]> {
     const pending: PendingCard[] = [];
     for (const dir of await listBotDirs()) {
       const botDir = path.join(cardsRoot, dir);
       for (const name of await fs.readdir(botDir)) {
         if (!name.endsWith(".json")) continue;
-        const card = await readJson<PendingCard>(path.join(botDir, name));
+        let card: PendingCard | null = null;
+        try {
+          card = await readJson<PendingCard>(path.join(botDir, name));
+        } catch (error) {
+          console.warn(`[approvals] 坏卡跳过：${dir}/${name}：${String(error).slice(0, 120)}`);
+          continue;
+        }
         if (card?.status === "pending") pending.push(card);
       }
     }

@@ -1,11 +1,134 @@
-/** D10 兼容层：上游 oliexe/paseo-bots 0.2.0 导出 JSON ↔ bots+ Bot。golden fixture 驱动（tests/fixtures/upstream-bot.json）。 */
-import { botSchema, upstreamBotSchema, type Bot, type UpstreamBot } from "../shared/bot-schema.ts";
+/** D10 兼容层 v2（C⑨）：上游 oliexe/paseo-bots 0.2.0 `bots.export` 文件包（server/share.ts ExportV2Schema）双向。
+ * v2 信封 = {format, version:2, bot: BotFields(name/title/description/avatar/soul/provider/model/modeId/
+ * thinkingOptionId/routines/playbooks), skills[], mcpServers[], files{}}；上游 routine 为 kind 鉴别 union
+ * （cron=expression、interval≥5、必填 createdAt）。导入统一经 botSchemaWithIronLaws（铁律 2 在写入时强制，
+ * 上游 <15min interval 会得到明确错误而非静默放宽）；导出 routines 以 paused（enabled:false）交付。
+ * 旧"裸 Bot 对象"自造形状已废除（P0/P1 审查 F-1：与真实上游双向不互通）。 */
+import { z } from "zod";
+import { parseCron } from "../shared/cron.ts";
+import { avatarSchema, botSchemaWithIronLaws, type Bot } from "../shared/bot-schema.ts";
+
+const FORMAT = z.enum(["paseo-bots", "paseo-bot"]);
+
+const upstreamScheduleSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("daily"), time: z.string(), weekdays: z.array(z.number().int().min(0).max(6)).default([0, 1, 2, 3, 4, 5, 6]) }).strict(),
+  z.object({ kind: z.literal("interval"), minutes: z.number().int().min(5).max(1440) }).strict(),
+  z.object({ kind: z.literal("once"), at: z.string() }).strict(),
+  z.object({ kind: z.literal("cron"), expression: z.string() }).strict(),
+  z.object({ kind: z.literal("webhook") }).strict(),
+]);
+
+const upstreamRoutineSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    prompt: z.string(),
+    enabled: z.boolean().default(true),
+    schedule: upstreamScheduleSchema,
+    resultsChatId: z.string().nullable().default(null),
+    createdAt: z.string(),
+  })
+  .strict();
+
+const upstreamPlaybookSchema = z
+  .object({ id: z.string(), name: z.string(), triggers: z.array(z.string()).default([]), instructions: z.string() })
+  .strict();
+
+const upstreamBotFieldsSchema = z
+  .object({
+    name: z.string(),
+    title: z.string().default(""),
+    description: z.string().default(""),
+    avatar: z.unknown().optional(),
+    soul: z.string().default(""),
+    provider: z.string(),
+    model: z.string().nullable().default(null),
+    modeId: z.string().nullable().default(null),
+    thinkingOptionId: z.string().nullable().default(null),
+    routines: z.array(upstreamRoutineSchema).default([]),
+    playbooks: z.array(upstreamPlaybookSchema).default([]),
+  })
+  .strict();
+
+const exportV2Schema = z
+  .object({
+    format: FORMAT,
+    version: z.literal(2),
+    bot: upstreamBotFieldsSchema,
+    skills: z.array(z.object({ id: z.string() }).passthrough()).default([]),
+    mcpServers: z.array(z.unknown()).default([]),
+    files: z.record(z.string(), z.string()).default({}),
+  })
+  .strict();
+
+type UpstreamRoutine = z.output<typeof upstreamRoutineSchema>;
+
+/** 上游 schedule（kind union）→ bots+ 单键 union。interval<15min 抛明确错误（铁律 2，不静默放宽）。 */
+function upstreamScheduleToOurs(up: UpstreamRoutine["schedule"]): unknown {
+  switch (up.kind) {
+    case "daily":
+      return { daily: { time: up.time, weekdays: up.weekdays } };
+    case "interval":
+      if (up.minutes < 15) {
+        throw new Error(`上游 interval ${up.minutes}min 低于铁律 2 下限 15min——导入需调整后重试（D10 保真，不静默放宽）`);
+      }
+      return { interval: { minutes: up.minutes } };
+    case "once":
+      return { once: { at: up.at } };
+    case "cron": {
+      if (parseCron(up.expression) === null) {
+        throw new Error(`bots+ cron 子集不支持该表达式（支持五字段：* 数字 - /）：${up.expression}——导入需调整后重试`);
+      }
+      return { cron: { expr: up.expression } };
+    }
+    default:
+      return { webhook: {} };
+  }
+}
+
+/** bots+ schedule → 上游 kind union（导出 routines 以 paused 交付，与上游导出语义一致）。 */
+function oursScheduleToUpstream(schedule: unknown) {
+  const s = (schedule ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  if (s.daily) {
+    const daily = s.daily as { time: string; weekdays?: number[] };
+    return { kind: "daily", time: daily.time, weekdays: daily.weekdays ?? [0, 1, 2, 3, 4, 5, 6] };
+  }
+  if (s.interval) {
+    const interval = s.interval as { minutes: number };
+    return { kind: "interval", minutes: interval.minutes };
+  }
+  if (s.once) return { kind: "once", at: (s.once as { at: string }).at };
+  if (s.cron) return { kind: "cron", expression: (s.cron as { expr: string }).expr };
+  return { kind: "webhook" };
+}
 
 export function importUpstream(json: string): Bot {
-  const upstream = upstreamBotSchema.parse(JSON.parse(json));
-  const ts = upstream.createdAt || new Date().toISOString();
-  const bot: Bot = botSchema.parse({
-    ...upstream,
+  const parsed = exportV2Schema.parse(JSON.parse(json));
+  if (parsed.skills.length > 0 || parsed.mcpServers.length > 0 || Object.keys(parsed.files).length > 0) {
+    console.warn(`[compat] 上游包含 skills(${parsed.skills.length})/mcpServers(${parsed.mcpServers.length})/files(${Object.keys(parsed.files).length}) —— bots+ 导入仅覆盖 bot 字段，其余未迁移（library 承载待接入）`);
+  }
+  const ts = new Date().toISOString();
+  const avatar = parsed.bot.avatar ? avatarSchema.safeParse(parsed.bot.avatar) : null;
+  const bot = botSchemaWithIronLaws.parse({
+    id: `imported-${Date.now().toString(36)}`,
+    name: parsed.bot.name,
+    title: parsed.bot.title,
+    description: parsed.bot.description,
+    avatar: avatar && avatar.success ? parsed.bot.avatar : undefined,
+    soul: parsed.bot.soul,
+    provider: parsed.bot.provider,
+    model: parsed.bot.model,
+    modeId: parsed.bot.modeId,
+    thinkingOptionId: parsed.bot.thinkingOptionId,
+    routines: parsed.bot.routines.map((rt) => ({
+      id: rt.id,
+      name: rt.name,
+      prompt: rt.prompt,
+      enabled: rt.enabled,
+      schedule: upstreamScheduleToOurs(rt.schedule),
+      resultsChatId: rt.resultsChatId,
+    })),
+    playbooks: parsed.bot.playbooks,
     schemaVersion: 1,
     revision: 0,
     workspaceId: null,
@@ -15,41 +138,41 @@ export function importUpstream(json: string): Bot {
     flags: {},
     channels: {},
     createdAt: ts,
-    updatedAt: upstream.updatedAt || ts,
+    updatedAt: ts,
   });
   return bot;
 }
 
-/** 导出=仅投影上游字段（bots+ 专有字段丢弃），供 `paseo-bots` 导入。 */
-export function exportUpstream(bot: Bot): UpstreamBot {
-  return upstreamBotSchema.parse({
-    id: bot.id,
-    name: bot.name,
-    title: bot.title,
-    description: bot.description,
-    avatar: bot.avatar,
-    hostId: bot.hostId,
-    provider: bot.provider,
-    model: bot.model,
-    modeId: bot.modeId,
-    thinkingOptionId: bot.thinkingOptionId,
-    soul: bot.soul,
-    mcpServerIds: bot.mcpServerIds,
-    alwaysAllow: bot.alwaysAllow,
-    skillIds: bot.skillIds,
-    apps: bot.apps,
-    appRules: bot.appRules,
-    voice: bot.voice,
-    contactBots: bot.contactBots,
-    routines: bot.routines.map((r) => {
-      const { circuitBreaker: _cb, lease: _ls, ...upstreamRoutine } = r;
-      return upstreamRoutine;
-    }),
-    playbooks: bot.playbooks,
-    cwd: bot.cwd,
-    pinned: bot.pinned,
-    archived: bot.archived,
-    createdAt: bot.createdAt,
-    updatedAt: bot.updatedAt,
-  });
+/** 导出=v2 文件包**对象**（由 RPC 层一次性 stringify——advisor 复核 ⑨.1：函数返回字符串会造成双重编码）。
+ * routines paused 交付；skills/mcpServers/files 空占位=最小 bot 包，不含 library 技能/MCP（文档声明）。 */
+export function exportUpstream(bot: Bot) {
+  const payload = {
+    format: "paseo-bots",
+    version: 2,
+    bot: {
+      name: bot.name,
+      title: bot.title,
+      description: bot.description,
+      avatar: bot.avatar,
+      soul: bot.soul,
+      provider: bot.provider,
+      model: bot.model,
+      modeId: bot.modeId,
+      thinkingOptionId: bot.thinkingOptionId,
+      routines: bot.routines.map((r) => ({
+        id: r.id,
+        name: r.name,
+        prompt: r.prompt,
+        enabled: false, // paused：与上游导出语义一致（share.ts "Routines arrive paused"）
+        schedule: oursScheduleToUpstream(r.schedule),
+        resultsChatId: r.resultsChatId,
+        createdAt: bot.createdAt,
+      })),
+      playbooks: bot.playbooks,
+    },
+    skills: [],
+    mcpServers: [],
+    files: {},
+  };
+  return exportV2Schema.parse(payload);
 }

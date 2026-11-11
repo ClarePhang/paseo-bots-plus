@@ -137,7 +137,7 @@ test("到点触发：daily 到点 → queued→running→(pending)；turn comple
   assert.equal(states.length, 1);
   assert.equal(states[0]!.state, "running");
   // 真实 turn 正常结束 → finalize done
-  assert.equal(await h.scheduler.reportTurnOutcome(ref().agentId ?? "bot-1", { kind: "completed" }), true);
+  assert.equal(await h.scheduler.reportTurnOutcome(ref().agentId ?? "bot-1", null, { kind: "completed" }), true);
   records = await readRecords(h.runsDir, "bot-1", "r1");
   const done = records.at(-1)!;
   assert.equal(done.state, "done");
@@ -226,7 +226,7 @@ test("成功 + 写 → done（write-ok 记录），不转人工（advisor 1.5 �
   const running = await readJson<{ state: string; writeOccurred: boolean }>(stateFileOf(h));
   assert.equal(running?.state, "running", "投递后登记 pending，不阻塞 tick");
   // 真实 turn 正常完成 → done（含写标记）
-  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "completed" }), true);
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "completed" }), true);
   const rec = await readJson<{ state: string; writeOccurred: boolean; stopReason: string | null }>(stateFileOf(h));
   assert.equal(rec?.state, "done");
   assert.equal(rec?.writeOccurred, true);
@@ -244,7 +244,7 @@ test("turn failed 且写过 → interrupted 转人工，不自动重试", async 
     return { writeOccurred: false };
   });
   const report = await h.scheduler.tick();
-  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "failed", error: { message: "写后崩溃" } }), true);
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "写后崩溃" } }), true);
   const rec = await readJson<{ state: string; writeOccurred: boolean; stopReason: string | null; consecutiveFailures: number }>(stateFileOf(h));
   assert.equal(rec?.state, "interrupted");
   assert.equal(rec?.writeOccurred, true);
@@ -280,7 +280,7 @@ test("turn canceled → interrupted 转人工，不自动重试（advisor 1.2）
   h.setRefs([ref()]);
   h.setCurrent(AT(9, 0));
   await h.scheduler.tick();
-  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "canceled", reason: "用户停止" }), true);
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "canceled", reason: "用户停止" }), true);
   const rec = await readJson<{ state: string; stopReason: string | null; consecutiveFailures: number }>(stateFileOf(h));
   assert.equal(rec?.state, "interrupted");
   assert.ok((rec?.stopReason ?? "").startsWith("canceled"));
@@ -300,7 +300,7 @@ test("turn failed 未写 → 自动重试一次（重新投递进 send 失败路
   });
   await h.scheduler.tick();
   assert.equal(calls, 1);
-  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "failed", error: { message: "boom" } }), true);
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "failed", error: { message: "boom" } }), true);
   assert.equal(calls, 2, "自动重试重新投递");
   const rec = await readJson<{ state: string; stopReason: string | null; consecutiveFailures: number }>(stateFileOf(h));
   assert.equal(rec?.state, "failed");
@@ -524,7 +524,7 @@ test("runNow：webhook 型 routine 允许手动触发并走同一闭环", async 
   assert.equal(h.executeCalls.length, 1);
   const running = await readJson<{ state: string }>(stateFileOf(h));
   assert.equal(running?.state, "running", "登记 pending 即返回（HTTP 不等 turn）");
-  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", { kind: "completed" }), true);
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", null, { kind: "completed" }), true);
   const rec = await readJson<{ state: string }>(stateFileOf(h));
   assert.equal(rec?.state, "done");
   await h.scheduler.stop();
@@ -589,14 +589,14 @@ test("第②层 permission.after：allow 且有 pending → 置位；deny/无 pe
   h.setRefs([ref()]);
   h.setCurrent(AT(9, 0));
   await h.scheduler.tick(); // 登记 pending（agentId=bot-1）
-  h.scheduler.notePermission("bot-1", "req-w", "write", Date.now());
+  h.scheduler.notePermission("bot-1", "req-w", "write", Date.now(), "bot-1");
   await h.scheduler.resolvePermissionOutcome("bot-1", "req-w", "deny");
   let st = await readJson<{ writeOccurred: boolean }>(stateFileOf(h));
   assert.equal(st?.writeOccurred, false, "deny 不置位");
   await h.scheduler.resolvePermissionOutcome("bot-1", "req-w", "allow");
   st = await readJson<{ writeOccurred: boolean }>(stateFileOf(h));
   assert.equal(st?.writeOccurred, false, "entry 已消费，重放不置位");
-  h.scheduler.notePermission("bot-1", "req-w2", "write", Date.now());
+  h.scheduler.notePermission("bot-1", "req-w2", "write", Date.now(), "bot-1");
   await h.scheduler.resolvePermissionOutcome("bot-1", "req-w2", "allow");
   st = await readJson<{ writeOccurred: boolean }>(stateFileOf(h));
   assert.equal(st?.writeOccurred, true, "allow 置位");

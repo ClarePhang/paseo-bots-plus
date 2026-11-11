@@ -32,9 +32,9 @@ export class PaseoImBridge {
     this.file = file;
   }
 
-  /** 全量写入 targets 注册表（原子写；paseo-im loader 热载）。 */
+  /** 全量写入 targets 注册表（原子写；写前 parse 契约 fail-fast——未来 builder 多字段即刻暴露，而非读方静默拒收）。 */
   async writeTargets(targets: PaseoImTargetsV1["targets"]) {
-    const doc: PaseoImTargetsV1 = { version: CONTRACT_VERSION, targets };
+    const doc = paseoImTargetsV1.parse({ version: CONTRACT_VERSION, targets });
     const dir = path.dirname(this.file);
     await fs.mkdir(dir, { recursive: true });
     const tmp = path.join(dir, `.tmp-${process.pid}-${Date.now()}`);

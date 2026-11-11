@@ -5,20 +5,14 @@ import path from "node:path";
 export interface UsageEvent {
   flag: string;
   botId: string;
-  event: "enabled" | "triggered" | "disabled" | "metric";
+  event: "enabled" | "triggered" | "disabled" | "cleared" | "metric";
   outcome: "ok" | "fail" | null;
   latencyMs: number | null;
   value: unknown;
   ts: string;
 }
 
-export class MemoryWipError extends Error {
-  constructor(fn: string) {
-    super(`P1 WIP：W5 实现 ${fn}`);
-  }
-}
-
-const EVENT_VALID: Record<string, true> = { enabled: true, triggered: true, disabled: true, metric: true };
+const EVENT_VALID: Record<string, true> = { enabled: true, triggered: true, disabled: true, cleared: true, metric: true };
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const MIN_SAMPLES = 8;
 

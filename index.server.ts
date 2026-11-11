@@ -5,6 +5,8 @@ import path from "node:path";
 import { z } from "zod";
 import {
   auditTailRpc,
+  approvalsPendingRpc,
+  approvalsDecideRpc,
   botsArchiveRpc,
   botsCreateRpc,
   botsGetRpc,
@@ -111,8 +113,12 @@ export default function contribute(server: PluginServerContext) {
   });
 
   // ── L2：turn 生命周期——tick 只投递+登记 pending（scheduler 内）；turn.after 转发 scheduler 异步 finalize（advisor 1.4）──
-  server.addHook("agent.turn.after", async ({ agent, outcome }) => {
-    await scheduler.reportTurnOutcome(agent.id, outcome);
+  // turn.before/after 登记（L2 归属：dispatch 记 preTurnId，turn.after 按 turnId 判归属）
+  server.addHook("agent.turn.before", async ({ agent, turnId }) => {
+    scheduler.noteTurnStart(agent.id, turnId ?? null);
+  });
+  server.addHook("agent.turn.after", async ({ agent, turnId, outcome }) => {
+    await scheduler.reportTurnOutcome(agent.id, turnId ?? null, outcome);
   });
 
   server.handle(botsCreateRpc, async ({ bot: input }, context) => {
@@ -226,6 +232,12 @@ export default function contribute(server: PluginServerContext) {
       action: "permission.before",
       payload: { botId: row.bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName, kind: request.kind, cls: d.cls, respond: d.respond },
     });
+    if (d.isToolCall) {
+      await recordUsage(usageDir, { flag: "F10", botId: row.bot.id, event: "triggered", value: { cls: d.cls, respond: d.respond } });
+      if (d.autoAllow) {
+        await recordUsage(usageDir, { flag: "F09", botId: row.bot.id, event: "triggered", outcome: "ok", value: "whitelist-auto-allow" });
+      }
+    }
     // 铁律 3 置位：OMP ask 写审批 = kind:"question"（A 批烟测钉死）→ 例行期间等人工，立即 interrupted 转人工；
     // tool 型 write/sensitive → notePermission 登记，permission.after allow 才置位（deny 不置位，核销语义）。
     if (request.kind === "question") {
@@ -234,7 +246,7 @@ export default function contribute(server: PluginServerContext) {
         console.warn(`[policyGate] bot ${row.bot.id} 例行等待人工审批，已转 interrupted`);
       }
     } else if (d.isToolCall && (d.cls === "write" || d.cls === "sensitive")) {
-      scheduler.notePermission(agent.id, d.requestId, d.cls, Date.now());
+      scheduler.notePermission(agent.id, d.requestId, d.cls, Date.now(), row.bot.id);
     }
     if (d.autoAllow) {
       const conn = await sharedConnection();
@@ -282,6 +294,7 @@ export default function contribute(server: PluginServerContext) {
       const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
       return { ok: bot.flags[id] === value };
     });
+    await recordUsage(usageDir, { flag: id, botId: scope === "host" ? "__host__" : botId ?? "__host__", event: value === true ? "enabled" : value === false ? "disabled" : "cleared", value: { scope, previous } });
     // F21 运行时 kill-switch：OFF → 关监听器；ON → 签发+启动（§3.2 OFF=不建端口/不注册桥）。
     if (scope === "host" && id === "F21") {
       if (value === true) {
@@ -296,13 +309,20 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(doctorRunRpc, async () => {
     const host = await hostFlags();
+    const circuitStates: Record<string, string> = {};
+    for (const s of await scheduler.states()) {
+      circuitStates[`${s.botId}/${s.routineId}`] = s.state;
+    }
     const report = await collectDoctor({
       auditDir,
       botFlags: {},
       hostFlags: host,
       defs: FLAGS,
+      circuitStates,
       bridgeHealth: await bridgeHealth(),
     });
+    await recordUsage(usageDir, { flag: "F16", botId: "__doctor__", event: "triggered", outcome: "ok" });
+    await recordUsage(usageDir, { flag: "F11", botId: "__doctor__", event: "metric", outcome: report.bridgeHealth.audit ? "fail" : "ok", value: { chainBrokenAt: report.bridgeHealth.audit ?? null } });
     return {
       flags: report.flags,
       auditTail: report.auditTail,
@@ -311,8 +331,17 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
-  server.handle(compatImportUpstreamRpc, async ({ json }) => {
+  server.handle(compatImportUpstreamRpc, async ({ json }, context) => {
     const bot = await importUpstream(json);
+    const host = await hostFlags();
+    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
+    try {
+      assertModeIdSafe(bot.provider, bot.modeId, f10);
+    } catch {
+      // 上游危险 modeId：归一化为 null（provision 走 provider 安全兜底），拒绝理由入审计
+      bot.modeId = null;
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: bot.id, key: "modeId(import)", valueKind: "上游导入档位", provider: bot.provider } });
+    }
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "compat.import", payload: { botId: bot.id } });
     const created = await createBot(registryDir, bot);
     void settings;
@@ -323,6 +352,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(compatExportUpstreamRpc, async ({ id }) => {
     const row = await getBot(registryDir, id, {});
     if (!row) throw new Error(`bot 不存在：${id}`);
+    // 单次编码：exportUpstream 返回对象（C·复核 ⑨.1 双重编码修复）
     return { json: JSON.stringify(exportUpstream(row.bot), null, 2) };
   });
 
@@ -357,6 +387,22 @@ export default function contribute(server: PluginServerContext) {
   };
   // kill-switch 启动一致性：F20 停机期间被关 → load 时写空表清掉 stale targets（P2 复核发现③同族）。
   syncImTargetsSafe("plugin.load");
+  // R18 分母基线：启动时对每个生效 flag 发 enabled 基线（host + 每 bot），weeklyStats 留存分母不再恒 0。
+  void (async () => {
+    try {
+      const host = await hostFlags();
+      for (const s of computeFlags({}, host, FLAGS)) {
+        if (s.effective) await recordUsage(usageDir, { flag: s.id, botId: "__host__", event: "enabled", value: { baseline: true, source: s.source } });
+      }
+      for (const r of await listBots(registryDir, host)) {
+        for (const s of computeFlags(r.bot.flags, host, FLAGS)) {
+          if (s.effective) await recordUsage(usageDir, { flag: s.id, botId: r.bot.id, event: "enabled", value: { baseline: true, source: s.source } });
+        }
+      }
+    } catch (error) {
+      console.warn("[usage] 基线失败：", String(error).slice(0, 120));
+    }
+  })();
 
   const enabledRoutines = async () => {
     const host = await hostFlags();
@@ -365,6 +411,7 @@ export default function contribute(server: PluginServerContext) {
       .filter((r) => !r.bot.archived && r.bot.primaryChatId)
       .flatMap((r) => {
         const f05 = computeFlags(r.bot.flags, host).find((f) => f.id === "F05")?.effective ?? true;
+        const f18 = computeFlags(r.bot.flags, host).find((f) => f.id === "F18")?.effective ?? true;
         if (!f05) {
           // paused：仍进 refs（present 集合）以保持熔断闩语义，但 tick 跳过触发（L7 修复）
           return r.bot.routines
@@ -374,6 +421,7 @@ export default function contribute(server: PluginServerContext) {
               botName: r.bot.name,
               agentId: r.bot.primaryChatId,
               paused: true,
+              f18,
               routine: {
                 id: rt.id,
                 name: rt.name,
@@ -392,6 +440,7 @@ export default function contribute(server: PluginServerContext) {
             botName: r.bot.name,
             agentId: r.bot.primaryChatId,
             paused: false,
+            f18,
             routine: {
               id: rt.id,
               name: rt.name,
@@ -442,6 +491,9 @@ export default function contribute(server: PluginServerContext) {
         }
       }
       return out;
+    },
+    usageCollector: (e) => {
+      void recordUsage(usageDir, { flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});
     },
     execute: async (botId, routineId, prompt) => {
       const conn = await sharedConnection();
@@ -524,9 +576,29 @@ export default function contribute(server: PluginServerContext) {
     if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
     return runDream(await dreamDepsFor(botId));
   });
-  server.handle(dreamApplyRpc, async ({ botId, cardId, run }) => {
+  server.handle(dreamApplyRpc, async ({ botId, cardId }) => {
     if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
-    return applyDream(await dreamDepsFor(botId), { cardId, run });
+    return applyDream(await dreamDepsFor(botId), { cardId });
+  });
+
+  // ── C⑦：approvals.pending/decide（F08 审批表面；SDK 无 server 端 timeline append 面（pluginTimelineItems 为 client capability）→ RPC 即表面）──
+  server.handle(approvalsPendingRpc, async () => {
+    const cards = await approvals.pending();
+    return {
+      cards: cards.map((c) => ({
+        botId: c.input.botId,
+        cardId: c.cardId,
+        kind: c.input.kind,
+        title: c.input.title,
+        body: c.input.body,
+        createdAt: c.createdAt,
+      })),
+    };
+  });
+  server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
+    const result = await approvals.decide(cardId, approve, note);
+    await recordUsage(usageDir, { flag: "F08", botId: "__approvals__", event: "metric", outcome: result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status } });
+    return result;
   });
 
   scheduler.start();
