@@ -11,6 +11,8 @@ export const runsDir = path.join(dataRoot, "runs");
 export const auditDir = path.join(dataRoot, "audit");
 export const usageDir = path.join(dataRoot, "usage");
 export const secretsDir = path.join(dataRoot, "secrets");
+/** F33 relay 控制面状态（{port, secret}；0600——见 server/relay.ts）。 */
+export const relayStateFile = path.join(dataRoot, "relay.json");
 
 /** bots-contract/v1 共享契约目录（三仓中立区：observatory 写导出、paseo-im 读 targets、bots+ 双向）。 */
 export const contractDir = path.join(paseoHome, "plugin-data", "bots-contract");
