@@ -19,6 +19,8 @@ export { SoulEditor } from "./soul-editor.tsx";
 export { PlaybooksEditor } from "./playbooks-editor.tsx";
 export { ModelEditor } from "./model-editor.tsx";
 export type { ModelEditorProps, ModelCatalog, ProviderCatalogEntry, ProviderModelOption } from "./model-editor.tsx";
+export { SearchPicker } from "./search-picker.tsx";
+export type { SearchPickerProps, SearchPickerTexts } from "./search-picker.tsx";
 export { RoutineEditor } from "./routine-editor.tsx";
 export { AccessEditor } from "./access-editor.tsx";
 export type { AccessEditorProps, AccessFieldFlags } from "./access-editor.tsx";

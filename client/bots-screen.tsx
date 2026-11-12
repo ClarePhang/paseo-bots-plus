@@ -137,7 +137,9 @@ function useModelCatalog(): ModelCatalog {
         .filter((entry) => entry.enabled)
         .map((entry) => ({
           id: entry.provider,
-          label: (entry.label ?? entry.provider) + (entry.status === "ready" ? "" : ` (${entry.status})`),
+          // V 批复核 P2-1：label 不拼状态后缀（error 语义走 disabled 样式+统一提示行）。
+          label: entry.label ?? entry.provider,
+          status: entry.status,
           models: (entry.models ?? [])
             .filter((model) => model.isSelectable !== false)
             .map((model) => ({

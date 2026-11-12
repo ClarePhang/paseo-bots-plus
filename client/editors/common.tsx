@@ -104,7 +104,7 @@ export function useCommitRun(onCommit: BotCommit, onError?: (message: string) =>
 export function ChipSelect<T extends string | number | null>({ colors, value, options, onChange, disabled }: {
   colors: Colors;
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; disabled?: boolean }[];
   onChange(value: T): void;
   disabled?: boolean;
 }) {
@@ -112,12 +112,13 @@ export function ChipSelect<T extends string | number | null>({ colors, value, op
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {options.map((option) => {
         const selected = option.value === value;
+        const itemDisabled = disabled === true || option.disabled === true;
         return (
           <Pressable
             key={String(option.value)}
             accessibilityRole="button"
-            accessibilityState={{ selected, disabled: disabled === true }}
-            disabled={disabled}
+            accessibilityState={{ selected, disabled: itemDisabled }}
+            disabled={itemDisabled}
             onPress={() => onChange(option.value)}
             style={{
               paddingVertical: 4,
@@ -126,9 +127,10 @@ export function ChipSelect<T extends string | number | null>({ colors, value, op
               borderWidth: 1,
               borderColor: selected ? colors.accent : colors.border,
               backgroundColor: selected ? colors.surface2 : "transparent",
+              opacity: itemDisabled ? 0.45 : 1,
             }}
           >
-            <Text style={{ fontSize: 13, color: selected ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
+            <Text style={{ fontSize: 13, color: selected ? colors.foreground : colors.foregroundMuted, textDecorationLine: itemDisabled && !selected ? "line-through" : "none" }}>{option.label}</Text>
           </Pressable>
         );
       })}
