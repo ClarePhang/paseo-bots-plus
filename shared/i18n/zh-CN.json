@@ -246,6 +246,7 @@
   "office.row.subagent": "，子代理",
   "office.summary.loading": "读取代理…",
   "office.summary.truncated": " · 前 2000",
+  "office.team.room": "团队 · {name}",
   "office.toggle.toList": "切换到列表",
   "office.toggle.toOffice": "切换到办公室",
   "office.zoom.auto": "自动",

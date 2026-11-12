@@ -246,6 +246,7 @@
   "office.row.subagent": ", sub-agent",
   "office.summary.loading": "Loading agents…",
   "office.summary.truncated": " · first 2000",
+  "office.team.room": "Team · {name}",
   "office.toggle.toList": "Switch to list",
   "office.toggle.toOffice": "Switch to office",
   "office.zoom.auto": "Auto",

@@ -42,7 +42,7 @@
 | F21 | webhook 入站触发（含限流） | channel | OFF | 需入站端口 | 不监听端口 | OpenMausBot | F05 | webhook 触发数 |
 | F22 | 晨报/proactive 分诊 | channel | OFF | 主动打扰需先验证信噪比 | 无晨报 | OpenDuet+dsh 宪法 | F05+F17 | 晨报打开率；信噪比评分 |
 | F23 | 出站敏感信息检查（**paseo-im 发送侧承载**） | channel | OFF | 先观察误报率；开启 F20 时 doctor 标红建议开启 | 不做出站检查 | paseo-im（v1.2 移交） | F20 | 拦截率；误报率 |
-| F24 | 团队/Chief-of-Staff | smart | OFF | 多 bot 语义复杂，后置 | 单 bot 模式 | paseo-bots | F33 | 分派任务完成率 |
+| F24 | 团队/Chief-of-Staff | smart | OFF | 多 bot 语义复杂，后置；teams.json（logo/leadId/memberIds/instructions 沿上游 TeamFile）+`teams.*` RPC（create/list/get/update/archive，roster fail-closed：memberIds 须指向存在且未归档 bot、leadId∈memberIds，revision 乐观锁）+list_bots/bots.list 增 team 视图+office team room（有 team 的 bot 进 team 房间，无 team 现状） | 单 bot 模式 | paseo-bots | F33 | 分派任务完成率 |
 | F25 | ask_bot bot 间多轮委派 | smart | OFF | 同上；上游 #3/#4 的完整解 | 不可委派 | paseo-bots issues | F24 | 委派响应率（askbot_requested/answered/timeout/perm-wait 事件，v1.6）。**变更仅对新 chat 生效（既有 chat config 已固化）** |
 | F26 | dream 记忆固化（4 阶段+90 天） | smart | OFF *（D-1：P2 手动→P3 晋级 ON）* | 域内固化 +4pp 零回归（opendreams）；diff 预览+dreamModel 兜底 | 手动整理记忆 | dream-skill/opendreams | F04 | MEMORY.md 行数下降比；重复询问次数 |
 | F27 | 主动触发器（变化/阈值/上线） | smart | OFF | 触发器风暴风险 | 仅定时触发 | nanoMuse | F05 | 命中率；误触发数 |

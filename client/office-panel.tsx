@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { usePaseo, type PluginClientContext, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, PixelRatio, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { botsListRpc, flagsListRpc } from "../shared/contracts.ts";
+import { botsListRpc, flagsListRpc, teamsListRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { fmt } from "./editors/form-logic.ts";
@@ -135,6 +135,8 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   const crew = useCrew(paseo, active);
   // The bots list costs an RPC: it is polled only while the pane is active.
   const bots = useRpcPoll(client, botsListRpc, {}, active ? botsPollMs : null);
+  // F24 team 房间分组所需：teams.list（无 teams 时不分组，房间=bot 现状）。
+  const teams = useRpcPoll(client, teamsListRpc, {}, active ? botsPollMs : null);
   const reducedMotion = useReducedMotion();
 
   // 窄屏没有办公室：列表就是全部，也没有切换按钮可回到办公室。
@@ -162,14 +164,20 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
 
   const botsMap = useMemo<ReadonlyMap<string, BotSummary>>(() => {
     const out = new Map<string, BotSummary>();
-    for (const bot of bots.data?.bots ?? []) out.set(bot.id, bot);
+    // SDK z.input 侧 team 带 default 可缺省：归一化为 null，供 team 房间分组判断。
+    for (const bot of bots.data?.bots ?? []) out.set(bot.id, { ...bot, team: bot.team ?? null });
     return out;
   }, [bots.data]);
 
   const roots = useMemo(() => buildBotForest(crew.agents.values(), null), [crew.agents]);
   const nodes = useMemo(() => indexNodes(roots), [roots]);
   const counts = useMemo(() => countStates(roots), [roots]);
-  const groups = useMemo(() => groupByBot(roots, botsMap), [roots, botsMap]);
+  // F24：仅未归档 team 参与房间分组；名单为空时 bot.team 永不命中 → 房间=bot 现状。
+  const liveTeams = useMemo(
+    () => (teams.data?.teams ?? []).filter((team) => !team.archivedAt),
+    [teams.data],
+  );
+  const groups = useMemo(() => groupByBot(roots, botsMap, liveTeams), [roots, botsMap, liveTeams]);
 
   const office = mode === "office";
   // Small in a side pane, larger in a wide one, or the size picked by hand.

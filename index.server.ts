@@ -20,6 +20,11 @@ import {
   dreamRunRpc,
   flagsListRpc,
   flagsSetRpc,
+  teamsArchiveRpc,
+  teamsCreateRpc,
+  teamsGetRpc,
+  teamsListRpc,
+  teamsUpdateRpc,
 } from "./shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
 import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir, relayStateFile } from "./server/paths.ts";
@@ -32,6 +37,7 @@ import { appendAudit, tailLines } from "./server/audit.ts";
 import { readJson } from "./server/storage.ts";
 import { computeFlags, recordUsage } from "./server/flag-engine.ts";
 import { archiveBot, createBot, getBot, listBots, updateBot } from "./server/registry.ts";
+import { archiveTeam, createTeam, readTeams, readTeamsSafe, teamOfBot, updateTeam } from "./server/teams.ts";
 import { captureBotSnapshot, historyDir } from "./server/history.ts";
 import { exportUpstream, importUpstream } from "./server/compat.ts";
 import { collectDoctor } from "./server/doctor.ts";
@@ -76,7 +82,10 @@ export default function contribute(server: PluginServerContext) {
   };
   const relayListBots = async (): Promise<RelayBotEntry[]> => {
     const rows = await listBots(registryDir, await hostFlags());
-    return rows.map(({ bot }) => ({ id: bot.id, name: bot.name, title: bot.title, description: bot.description, provider: bot.provider, model: bot.model, archived: bot.archived }));
+    // F24 team 视图：bot → 所属 team id（未归档 team；proposals §1.2 list_bots 增 team 字段）。
+    // T7：投影读走 safe（teams.json 损坏不拖垮 relay）。
+    const teams = await readTeamsSafe(dataRoot);
+    return rows.map(({ bot }) => ({ id: bot.id, name: bot.name, title: bot.title, description: bot.description, provider: bot.provider, model: bot.model, archived: bot.archived, team: teamOfBot(teams, bot.id)?.id ?? null }));
   };
   /** 三态门 per-bot 工具可见性：F33 off→∅；F25 off→list_bots；contactBots=off→再隐 ask_bot。未知 bot→∅（fail-closed）。 */
   const relayVisibleTools = async (botId: string): Promise<ReadonlySet<string> | null> => {
@@ -133,6 +142,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(botsListRpc, async () => {
     const host = await hostFlags();
     const rows = await listBots(registryDir, host);
+    const teams = await readTeamsSafe(dataRoot);
     return {
       bots: rows.map(({ bot, flags }) => ({
         id: bot.id,
@@ -143,6 +153,7 @@ export default function contribute(server: PluginServerContext) {
         effectiveFlags: Object.fromEntries(flags.map((f) => [f.id, f.effective])),
         unmetRequires: Object.fromEntries(flags.filter((f) => f.requiresUnmet.length > 0).map((f) => [f.id, f.requiresUnmet])),
         source: "registry",
+        team: teamOfBot(teams, bot.id)?.id ?? null,
       })),
     };
   });
@@ -262,6 +273,32 @@ export default function contribute(server: PluginServerContext) {
     return { ok };
   });
 
+  // ── teams.*（F24：团队 CRUD；audit 先于动作；roster 校验在写层 fail-closed）──
+  server.handle(teamsCreateRpc, async ({ team }, context) => {
+    const created = await auditMutation("teams.create", { teamId: team.id, leadId: team.leadId }, async () => createTeam(dataRoot, team));
+    await recordUsage(usageDir, { flag: "F24", botId: created.leadId, event: "metric", value: "teams.create" });
+    void context;
+    return { team: created };
+  });
+
+  server.handle(teamsListRpc, async () => ({ teams: (await readTeams(dataRoot)).teams }));
+
+  server.handle(teamsGetRpc, async ({ id }) => {
+    const team = (await readTeams(dataRoot)).teams.find((t) => t.id === id);
+    if (!team) throw new Error(`team 不存在：${id}`);
+    return { team };
+  });
+
+  server.handle(teamsUpdateRpc, async ({ team: patch, expectedRevision }) => {
+    const updated = await auditMutation("teams.update", { teamId: patch.id, revision: expectedRevision }, async () => updateTeam(dataRoot, patch, expectedRevision));
+    return { team: updated };
+  });
+
+  server.handle(teamsArchiveRpc, async ({ id }) => {
+    const ok = await auditMutation("teams.archive", { teamId: id }, async () => archiveTeam(dataRoot, id));
+    return { ok };
+  });
+
   // walking skeleton：幂等建主聊天 → 发 prompt（执行=平台，插件只投递）。
   server.handle(botsSendRpc, async ({ botId, text }, context) => {
     const host = await hostFlags();
@@ -343,8 +380,17 @@ export default function contribute(server: PluginServerContext) {
       const conn = await sharedConnection();
       // OMP question-kind（MCP 工具审批经 title 反解）：裸 {behavior:"allow"} 被判 cancelled——必须带 answers 载荷；
       // permissionAllowResponse=null（options 不含 Approve）→ 不自动应答，请求留给宿主 UI 人工（P2.6 保守门）。
+      // P3 残余③：null 分支补审计行如实标注——前置行的 respond="allow" 是 policy 判断，实际未应答（落人工）。
       const response = permissionAllowResponse(request);
-      if (response === null) return;
+      if (response === null) {
+        await appendAudit(auditDir, {
+          ts: new Date().toISOString(),
+          actor: "policyGate",
+          action: "permission.autoAllow.unanswered",
+          payload: { botId: bot.id, agentId: agent.id, requestId: d.requestId, reason: "options-missing-approve" },
+        });
+        return;
+      }
       await conn.api.agents.ref(agent.id).respondToPermission({ requestId: d.requestId, response });
     }
   });

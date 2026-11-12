@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { safeModeId as sharedSafeModeId, PROVIDER_OPTION_ALLOWLIST } from "../shared/policy-gate.ts";
-import { assertProviderOptionsSafe, safeModeId as serverSafeModeId } from "../server/policy-gate.ts";
+import { safeModeId as sharedSafeModeId, PROVIDER_OPTION_ALLOWLIST, BOT_TOOL_CLASSES as sharedClasses } from "../shared/policy-gate.ts";
+import { assertProviderOptionsSafe, safeModeId as serverSafeModeId, BOT_TOOL_CLASSES as serverClasses } from "../server/policy-gate.ts";
 
 /** R 批 advisor-2 裁决④：shared 投影与 server 权威词表的 parity 锚——
  *  P4 re-export 前任何一侧改动让 UI 显示与服务端语义分叉时此测试必红。
@@ -42,4 +42,14 @@ test("parity：allowlist 键喂政策合法值 → server 不剥离（键集两�
   assert.equal(PROVIDER_OPTION_ALLOWLIST.claude, undefined);
   const stripped = assertProviderOptionsSafe("claude", { anything: 1 }, true);
   assert.ok(stripped.strippedKeys.includes("anything"), "claude 未知键应被剥离");
+});
+
+test("parity：BOT_TOOL_CLASSES 两侧镜像相等（F25 显式分类表；P3 残余①补锚）", () => {
+  assert.deepEqual(sharedClasses, serverClasses);
+  // 反解语义的关键锚：分类表只覆盖 bots-plus 三工具且 ask_bot=sensitive（hook 永不自动应答）。
+  for (const [qualified, cls] of Object.entries(serverClasses)) {
+    assert.match(qualified, /^bots-plus\//, `分类表键应为 server 限定形态: ${qualified}`);
+    assert.ok(["read", "write", "sensitive"].includes(cls), `非法分类: ${qualified}=${cls}`);
+  }
+  assert.equal(serverClasses["bots-plus/ask_bot"], "sensitive");
 });

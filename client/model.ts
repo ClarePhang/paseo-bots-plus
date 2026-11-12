@@ -334,10 +334,12 @@ export interface BotSummary {
   name: string;
   title: string;
   archived: boolean;
+  /** F24：所属未归档 team id（bots.list 投影；无 team=null）。SDK z.input 侧可缺省，消费处归一化。 */
+  team: string | null;
 }
 
 export interface BotGroup extends CrewGroup {
-  /** The room key everywhere below the model: a bot id, not a workspace id. */
+  /** The room key everywhere below the model: a bot id, or `team:<id>` for a team room (F24). */
   botId: string;
 }
 
@@ -415,25 +417,54 @@ export function buildBotForest(agents: Iterable<PaseoAgent>, botId: string | nul
   return roots.sort(compareNodes);
 }
 
-/** Groups roots by the bot each chat agent belongs to. Groups needing attention come first. */
+/**
+ * F24 team 房间的输入：teams.list 行的房间推导所需字段——纯数据结构，
+ * office model 不 import server 层。
+ */
+export interface TeamRef {
+  id: string;
+  name: string;
+  memberIds: readonly string[];
+}
+
+/** Teams whose room a bot joins (02 §3.6 拍板)：bot.team 命中名单才生效。 */
+const teamRoomPrefix = "team:";
+
+/**
+ * Groups roots by the bot each chat agent belongs to — or, when that bot
+ * carries a `team` that is on the list, by that team: every bot of one team
+ * shares a single `team:<id>` room named after it. Groups needing attention
+ * come first.
+ */
 export function groupByBot(
   roots: CrewNode[],
   bots: ReadonlyMap<string, BotSummary> | null,
+  teams: ReadonlyArray<TeamRef> | null = null,
 ): BotGroup[] {
+  const teamById = teams ? new Map(teams.map((team) => [team.id, team])) : null;
   const buckets = new Map<string, CrewNode[]>();
   for (const root of roots) {
-    const id = botOf(root.agent) ?? "";
-    const bucket = buckets.get(id) ?? [];
+    const botId = botOf(root.agent) ?? "";
+    const bot = bots?.get(botId);
+    // T4：归档 bot 不进 team 房间（team 键会绕过 office-panel 的按 group.botId 归档过滤）→ 回 bot 房间由既有过滤收掉。
+    const team = bot && !bot.archived ? bot.team && teamById?.get(bot.team) : undefined;
+    const key = team ? `${teamRoomPrefix}${team.id}` : botId;
+    const bucket = buckets.get(key) ?? [];
     bucket.push(root);
-    buckets.set(id, bucket);
+    buckets.set(key, bucket);
   }
   const groups: BotGroup[] = [];
   for (const [botId, nodes] of buckets) {
-    const bot = bots?.get(botId);
+    const team = botId.startsWith(teamRoomPrefix) ? teamById?.get(botId.slice(teamRoomPrefix.length)) : undefined;
+    const bot = team ? undefined : bots?.get(botId);
     groups.push({
       botId,
       workspaceId: botId,
-      name: bot ? bot.title || bot.name || botId : botId.slice(0, 8),
+      name: team
+        ? fmt(t("office.team.room"), { name: team.name })
+        : bot
+          ? bot.title || bot.name || botId
+          : botId.slice(0, 8),
       roots: nodes,
       counts: countStates(nodes),
     });

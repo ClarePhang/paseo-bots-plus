@@ -24,6 +24,7 @@ function botEntry(overrides: Partial<RelayBotEntry> & { id: string; name: string
     provider: "omp",
     model: null,
     archived: false,
+    team: null,
     ...overrides,
   };
 }
@@ -230,7 +231,7 @@ test("tools/list：三个工具名（list_bots/ask_bot/check_chat）+ inputSchem
   });
 });
 
-test("list_bots：返回 registry 清单（排除调用方与 archived），字段=id/name/title/description/provider/model", async () => {
+test("list_bots：返回 registry 清单（排除调用方与 archived），字段=id/name/title/description/provider/model/team（F24）", async () => {
   const statePath = await tmpStatePath();
   await withRelay(fakeDeps(registry(), statePath), async (_relay, port, secret) => {
     const body = await callTool(port, secret, CALLER, AGENT, "list_bots");
@@ -240,7 +241,9 @@ test("list_bots：返回 registry 清单（排除调用方与 archived），字�
     assert.deepEqual(listed.map((b) => b.id), ["bot_2"]);
     assert.equal(listed[0]!.name, "Helper");
     assert.equal(listed[0]!.provider, "claude");
-    assert.deepEqual(Object.keys(listed[0]!).sort(), ["description", "id", "model", "name", "provider", "title"]);
+    // F24 team 视图：默认装配无 teams.json → team=null（team 非空值场景=tests/teams.test.ts teamOfBot 锚）。
+    assert.deepEqual(Object.keys(listed[0]!).sort(), ["description", "id", "model", "name", "provider", "team", "title"]);
+    assert.equal(listed[0]!.team, null);
   });
 });
 

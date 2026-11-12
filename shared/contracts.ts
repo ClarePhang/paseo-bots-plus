@@ -2,6 +2,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { avatarSchema, botSchema } from "./bot-schema.ts";
+import { teamSchema } from "./teams-schema.ts";
 
 const empty = z.object({}).strict();
 const idInput = z.object({ id: z.string() }).strict();
@@ -22,6 +23,8 @@ export const botsListRpc = defineRpc({
         effectiveFlags: z.record(z.string(), z.boolean()),
         unmetRequires: z.record(z.string(), z.array(z.string())),
         source: z.string(),
+        // F24：所属未归档 team id（无 team=null）——UI 团队标识与 office team room 分组。
+        team: z.string().nullable().default(null),
       }),
     ),
   }),
@@ -57,6 +60,57 @@ export const botsSendRpc = defineRpc({
   name: "bots.send",
   input: z.object({ botId: z.string(), text: z.string().min(1) }),
   output: z.object({ workspaceId: z.string(), primaryChatId: z.string() }),
+});
+
+/** ── teams.*（F24：团队 CRUD 与 roster；02 §3.1 teams.json）── */
+const teamInput = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(80),
+  logo: z.string().max(64).nullable().default(null),
+  leadId: z.string(),
+  memberIds: z.array(z.string()).min(1).max(20),
+  instructions: z.string().max(8192).nullable().default(null),
+});
+
+export const teamsCreateRpc = defineRpc({
+  name: "teams.create",
+  input: z.object({ team: teamInput }),
+  output: z.object({ team: teamSchema }),
+});
+
+export const teamsListRpc = defineRpc({
+  name: "teams.list",
+  input: empty,
+  output: z.object({ teams: z.array(teamSchema) }),
+});
+
+export const teamsGetRpc = defineRpc({
+  name: "teams.get",
+  input: idInput,
+  output: z.object({ team: teamSchema }),
+});
+
+/** teams.update 的 patch 面：**无 default**（T1——default(null) 经 .partial() 仍会填充，
+ * 部分更新把 logo/instructions 冲成 null 丢数据）；字段全部可选。 */
+const teamPatchInput = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(80).optional(),
+  logo: z.string().max(64).nullable().optional(),
+  leadId: z.string().optional(),
+  memberIds: z.array(z.string()).min(1).max(20).optional(),
+  instructions: z.string().max(8192).nullable().optional(),
+});
+
+export const teamsUpdateRpc = defineRpc({
+  name: "teams.update",
+  input: z.object({ team: teamPatchInput, expectedRevision: z.number().int() }),
+  output: z.object({ team: teamSchema }),
+});
+
+export const teamsArchiveRpc = defineRpc({
+  name: "teams.archive",
+  input: idInput,
+  output: z.object({ ok: z.boolean() }),
 });
 
 /** ── flags.list/set ── */

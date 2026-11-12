@@ -99,6 +99,8 @@ export interface RelayBotEntry {
   provider: string;
   model: string | null;
   archived: boolean;
+  /** F24 team 视图：所属未归档 team id（无 team=null）。 */
+  team: string | null;
 }
 
 /** 一次工具调用的来源身份（relay 从 URL+token 鉴别后注入）。 */
@@ -129,7 +131,7 @@ export function spikeTools(): RelayTool[] {
       async run(_args, caller) {
         const bots = await caller.listBots();
         const others = bots.filter((b) => b.id !== caller.botId && !b.archived);
-        return JSON.stringify(others.map(({ id, name, title, description, provider, model }) => ({ id, name, title, description, provider, model })));
+        return JSON.stringify(others.map(({ id, name, title, description, provider, model, team }) => ({ id, name, title, description, provider, model, team })));
       },
     }),
     defineTool({

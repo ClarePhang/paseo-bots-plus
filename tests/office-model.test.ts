@@ -888,7 +888,7 @@ describe("shareOffice and sharePresences", () => {
 });
 
 describe("bot=room mapping", () => {
-  const bots = new Map<string, BotSummary>([["bot-1", { id: "bot-1", name: "Bot One", title: "一号机器人", archived: false }]]);
+  const bots = new Map<string, BotSummary>([["bot-1", { id: "bot-1", name: "Bot One", title: "一号机器人", archived: false, team: null }]]);
 
   it("seats a bot's two labelled chats at two desks, and reads the routine role label", () => {
     const primary = agent({ id: "bot-1-chat", labels: { "bots-plus.bot": "bot-1" } });
