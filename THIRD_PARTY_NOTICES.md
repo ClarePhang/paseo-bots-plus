@@ -4,7 +4,8 @@
 
 ## 1. oliexe/paseo-bots @ 0.2.0（vendor 快照）
 
-- 来源：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希）；解包存档于 research workspace `reference/paseo-bots@0.2.0/`（本仓不重复拷贝，机制移植时按文件引入并在此登记）。
+- 来源：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希）；解包存档于 `/home/clare/workspace/clare_workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`（**不入库**——薄引用政策，索引见 workspace `reference/README.md`；本仓不重复拷贝，机制移植时按文件引入并在此登记）。
+- 入库口径（2026-11-12 两仓分工拍板）：上游开源可再获取，**默认不入库**（机制按文件移植）；如出现真实需要（上游消失/离线构建/互导测试需要稳定基线），按 §2 agent-lobby 快照惯例冻结到 `third_party/paseo-bots@0.2.0/` 并在本节登记。当前不快照。
 - 许可：MIT。版权与许可全文如下（原样保留自其 LICENSE）：
 
 ```
@@ -34,6 +35,7 @@ SOFTWARE.
 ## 2. agent-lobby @ 0.1.6（像素办公室吸收源；快照冻结于 `third_party/agent-lobby@0.1.6/`）
 
 - 来源：本机 Paseo 插件安装的 git checkout（`~/.paseo/plugins/lobby/a3d7201d-…/checkout`，commit `e23536c1dd5493d422579d833a77658403b1b4a9`，2026-10-22）。**上游仓库（linmh8/agent-lobby）已在调研期间删除**，无法取得上游 LICENSE 文件——快照内无 LICENSE，仅有 `package.json` 的 `"license": "MIT"` 声明（2026-11-11 记录）。
+- 备注（2026-11-12）：本地安装仍在盘（`~/.paseo/plugins/lobby/a3d7201d-be0b-42df-a5cd-be0f6e06ff20/checkout`，v0.1.6）且开源（MIT）——快照入库属其他考虑（移植期 diff 参照），当前保留；如无其他考虑，可按两仓分工转薄引用（研究仓登记 + 按文件移植），转出前需拍板。
 - 版权人：按 git author 记 **linmhq**（commit e23536c 显示 `linmhh`，两处拼写并存，如实记录）。
 - 快照处置：已剥离 `.git/` 与 `.github/`；仅源码与文档（1.3 MB）。pixel 位图为代码生成，无独立素材资产。
 - 许可：按 package.json 声明为 MIT。其许可全文以上方第 1 节的 MIT 文本为准（标准 MIT 模板，版权行替换为上述版权人）。**法律注记**：无上游 LICENSE 原文的MIT 声明效力弱于完整 LICENSE 文件；若后续取得明确许可或原文，以取得的文本替换本注记。吸收代码（02 §3.9 U 批/P3 teams）随每次引入在此登记文件清单。
