@@ -2,8 +2,10 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { usePaseo, type PluginClientContext, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, PixelRatio, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { botsListRpc } from "../shared/contracts.ts";
+import { botsListRpc, flagsListRpc } from "../shared/contracts.ts";
+import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
+import { fmt } from "./editors/form-logic.ts";
 import { useCrew, useShown, useWake, type Crew } from "./crew-state.ts";
 import {
   STATE_LABEL,
@@ -125,9 +127,14 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   const [size, setSize] = useState({ view: 0, height: 0, scene: 0 });
   // The host keeps a pane mounted behind another tab; then nothing here runs.
   const shown = useShown(paneShown(size.view, size.height));
-  const crew = useCrew(paseo, shown);
-  // The bots list costs an RPC: it is polled only while the pane can show it.
-  const bots = useRpcPoll(client, botsListRpc, {}, shown ? botsPollMs : null);
+  // F24 门控（register-then-verify）：off=未启用空态；开启后 ≤30s 自动出现（无需 reload）。
+  const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
+  const f24On = flags.data?.flags.find((f) => f.id === "F24")?.effective ?? false;
+  // flag-first（advisor-2 R 批 P1）：F24 on→off 后订阅/轮询/唤醒必须停——active 贯穿全部数据面。
+  const active = shown && f24On;
+  const crew = useCrew(paseo, active);
+  // The bots list costs an RPC: it is polled only while the pane is active.
+  const bots = useRpcPoll(client, botsListRpc, {}, active ? botsPollMs : null);
   const reducedMotion = useReducedMotion();
 
   // 窄屏没有办公室：列表就是全部，也没有切换按钮可回到办公室。
@@ -298,7 +305,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
       now,
     );
   }, [shown, office, nodes, planWithVisitors, crew.agents, now]);
-  useWake(wakeAt, turn, () => setTurn((count) => count + 1));
+  useWake(active ? wakeAt : null, turn, () => setTurn((count) => count + 1));
 
   const onViewLayout = (event: LayoutChangeEvent) => {
     const width = Math.round(event.nativeEvent.layout.width);
@@ -311,13 +318,16 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   };
 
   const chips = STATE_ORDER.filter((state) => counts[state] > 0);
-  const summaryText = crew.phase === "loading" ? "读取代理…" : summary(counts) + (crew.truncated ? " · 前 2000" : "");
+  const summaryText =
+    crew.phase === "loading"
+      ? t("office.summary.loading")
+      : summary(counts) + (crew.truncated ? t("office.summary.truncated") : "");
 
   const header = (
     <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", flexShrink: 1 }} numberOfLines={1}>
-          Bots+ 办公室
+          {t("office.panel.title")}
         </Text>
         <Text style={{ color: colors.foregroundMuted, fontSize: 12, flex: 1 }} numberOfLines={1}>
           {summaryText}
@@ -325,14 +335,14 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
         {layout.compact ? null : (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={office ? "切换到列表" : "切换到办公室"}
+            accessibilityLabel={office ? t("office.toggle.toList") : t("office.toggle.toOffice")}
             onPress={() => {
               setClosedBot(null);
               setMode(office ? "list" : "office");
             }}
             style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 }}
           >
-            <Text style={{ color: colors.accent, fontSize: 13 }}>{office ? "列表" : "办公室"}</Text>
+            <Text style={{ color: colors.accent, fontSize: 13 }}>{office ? t("office.mode.list") : t("office.mode.office")}</Text>
           </Pressable>
         )}
         {office ? (
@@ -340,16 +350,16 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
             {zoom !== null ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="恢复自动缩放"
+                accessibilityLabel={t("office.zoom.auto.a11y")}
                 onPress={() => setZoom(null)}
                 style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
               >
-                <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>自动</Text>
+                <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("office.zoom.auto")}</Text>
               </Pressable>
             ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="把办公室画小一号"
+              accessibilityLabel={t("office.zoom.out.a11y")}
               disabled={zoomOut === null}
               onPress={() => zoomOut !== null && setZoom(zoomOut)}
               style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: zoomOut === null ? 0.4 : 1 }}
@@ -358,7 +368,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="把办公室画大一号"
+              accessibilityLabel={t("office.zoom.in.a11y")}
               disabled={zoomIn === null}
               onPress={() => zoomIn !== null && setZoom(zoomIn)}
               style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: zoomIn === null ? 0.4 : 1 }}
@@ -369,15 +379,14 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
         ) : null}
       </View>
       {office && folded > 0 ? (
-        <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>
-          {folded} 个只有已关闭聊天的 bot 未显示。
-        </Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{fmt(t("office.foldedNote"), { count: folded })}</Text>
       ) : null}
-      {crew.error ? <Text style={{ color: colors.statusDanger, fontSize: 11 }}>{crew.error}</Text> : null}
+      {crew.dirError ? <Text style={{ color: colors.statusDanger, fontSize: 11 }}>{crew.dirError}</Text> : null}
+      {crew.feedError ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.feedError"), { message: crew.feedError })}</Text> : null}
       {feedStale ? (
-        <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{feed.error ?? "实时不可用（断线或预算已满）"}</Text>
+        <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{feed.error ?? t("office.feedStale")}</Text>
       ) : null}
-      {bots.error ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>bot 清单不可用：{bots.error}</Text> : null}
+      {bots.error ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.botsError"), { message: bots.error })}</Text> : null}
       {chips.length > 0 ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {chips.map((state) => (
@@ -393,6 +402,20 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
     </View>
   );
 
+  // F24 未开启 → 未启用空态（注册常在；flags 30s 轮询，开启后自动出现——register-then-verify）。
+  if (!f24On) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.colors.surface0, padding: 16, gap: 8, justifyContent: "center" }}>
+        <Text style={{ color: colors.foreground, fontSize: 15 }}>
+          {flags.loading ? t("office.panel.loading") : fmt(t("office.panel.disabled"), { flag: "F24" })}
+        </Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          {t("office.panel.disabledHint")}
+        </Text>
+      </View>
+    );
+  }
+
   return (
     // Behind another tab nothing here is painted; its loops are held, not left to the host to notice.
     <MotionPaused.Provider value={!shown}>
@@ -401,9 +424,9 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
         {office ? (
           <View style={{ flex: 1, minHeight: 0, paddingTop: 8 }} onLayout={onSceneLayout}>
             {roots.length === 0 ? (
-              <Empty theme={theme} label={crew.phase === "loading" ? "" : "还没有 bot——先在 agent 里用 bots.create 创建。"} />
+              <Empty theme={theme} label={crew.phase === "loading" ? "" : t("office.empty.create")} />
             ) : visibleGroups.length === 0 ? (
-              <Empty theme={theme} label="没有人。" />
+              <Empty theme={theme} label={t("office.empty.nobody")} />
             ) : size.scene > 0 ? (
               <OfficeScene
                 theme={theme}
@@ -436,7 +459,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
             filtered={closedBotGroup}
             now={now}
             phase={crew.phase}
-            emptyLabel="还没有 bot——先在 agent 里用 bots.create 创建。"
+            emptyLabel={t("office.empty.create")}
             onClearFilter={() => setClosedBot(null)}
             onOpen={openAgent}
           />
@@ -528,7 +551,7 @@ function OfficeList({
       return (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${displayTitle(node.agent)}，${STATE_LABEL[node.state]}${node.depth > 0 ? "，子代理" : ""}`}
+          accessibilityLabel={fmt(t("office.row.a11y"), { title: displayTitle(node.agent), state: STATE_LABEL[node.state] }) + (node.depth > 0 ? t("office.row.subagent") : "")}
           onPress={() => onOpen(node.agent.id)}
           style={{
             minHeight: 44,
@@ -560,7 +583,7 @@ function OfficeList({
       {filtered ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`只看 ${filtered.name}，按一下显示全部 bot`}
+          accessibilityLabel={fmt(t("office.filter.a11y"), { name: filtered.name })}
           onPress={onClearFilter}
           style={{
             minHeight: 44,
@@ -573,9 +596,9 @@ function OfficeList({
           }}
         >
           <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 12 }}>
-            只看 {filtered.name}
+            {fmt(t("office.filter.only"), { name: filtered.name })}
           </Text>
-          <Text style={{ color: colors.accent, fontSize: 12 }}>显示全部</Text>
+          <Text style={{ color: colors.accent, fontSize: 12 }}>{t("office.filter.all")}</Text>
         </Pressable>
       ) : null}
       {/* A directory can hold thousands of agents; only the rows on screen are built. */}

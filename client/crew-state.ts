@@ -68,7 +68,10 @@ export interface CrewApi {
 export interface CrewSink {
   agents(agents: ReadonlyMap<string, PaseoAgent>): void;
   phase(phase: "loading" | "ready" | "error"): void;
-  error(error: string | null): void;
+  /** The directory load failed (paged agents.list); only a successful load clears it. */
+  dirError(error: string | null): void;
+  /** The live list subscription failed; a feed opening again clears it. */
+  feedError(error: string | null): void;
   truncated(truncated: boolean): void;
 }
 
@@ -145,11 +148,11 @@ export function createCrewController(
         if (run !== generation || !alive) return;
         showAgents(keepKnown(agents, loaded.agents));
         sink.truncated(loaded.truncated);
-        sink.error(null);
+        sink.dirError(null);
         showPhase("ready");
       } catch (cause) {
         if (run !== generation || !alive) return;
-        sink.error(message(cause));
+        sink.dirError(message(cause));
         showPhase(phase === "ready" ? "ready" : "error");
       }
     })();
@@ -176,8 +179,9 @@ export function createCrewController(
           return;
         }
         feed = mine;
-        // The live channel is up again: a feed error reported earlier is over.
-        sink.error(null);
+        // The live channel is up again: a feed error reported earlier is over. It stays on
+        // its own channel — a directory error from reload is cleared only by a reload.
+        sink.feedError(null);
         const first = result.subscriptionId;
         mine.subscribe?.({
           // The snapshot this call returned comes round once more here. Any other is the subscription
@@ -190,11 +194,15 @@ export function createCrewController(
           // view keeps drawing a directory it is no longer following live.
           error(cause) {
             if (feed === mine) feed = null;
-            sink.error(message(cause));
+            sink.feedError(message(cause));
           },
         });
       })
-      .catch(() => {})
+      .catch((cause) => {
+        // The subscribing list call itself failed: the feed never opened. Say so on the
+        // feed channel (the backstop retries); the directory error is a separate matter.
+        if (alive) sink.feedError(message(cause));
+      })
       .finally(() => {
         opening = false;
       });
@@ -274,7 +282,10 @@ export function keepKnown(before: Map<string, PaseoAgent>, after: Map<string, Pa
 export interface Crew {
   agents: ReadonlyMap<string, PaseoAgent>;
   phase: "loading" | "ready" | "error";
-  error: string | null;
+  /** The directory load failed; cleared by a successful load only. */
+  dirError: string | null;
+  /** The live list subscription failed; cleared when a feed opens again. */
+  feedError: string | null;
   truncated: boolean;
   reload: () => void;
 }
@@ -283,7 +294,8 @@ export interface Crew {
 export function useCrew(paseo: PaseoApi, shown = true): Crew {
   const [agents, setAgents] = useState<ReadonlyMap<string, PaseoAgent>>(() => new Map());
   const [phase, setPhase] = useState<Crew["phase"]>("loading");
-  const [error, setError] = useState<string | null>(null);
+  const [dirError, setDirError] = useState<string | null>(null);
+  const [feedError, setFeedError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const controller = useRef<CrewController | null>(null);
 
@@ -292,7 +304,8 @@ export function useCrew(paseo: PaseoApi, shown = true): Crew {
     const mine = createCrewController(paseo as CrewApi, {
       agents: setAgents,
       phase: setPhase,
-      error: setError,
+      dirError: setDirError,
+      feedError: setFeedError,
       truncated: setTruncated,
     });
     controller.current = mine;
@@ -305,7 +318,7 @@ export function useCrew(paseo: PaseoApi, shown = true): Crew {
 
   const reload = useCallback(() => controller.current?.reload(), []);
 
-  return { agents, phase, error, truncated, reload };
+  return { agents, phase, dirError, feedError, truncated, reload };
 }
 
 /** Runs `onWake` once, just past `at`; nothing while `at` is null. `turn` re-arms it for the same moment. */

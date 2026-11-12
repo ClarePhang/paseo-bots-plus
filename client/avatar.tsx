@@ -5,10 +5,11 @@
 //   已独立登记，不复用其 API；避免第二套约定时引用混淆）。
 // - AvatarProps 以 shared/bot-schema avatarSchema 的输出类型为准（seed/palette/shape/imageUrl）。
 // - 主题暗色判定 SDK 面缺失（PluginTheme 无 dark 标志）→ dark 走显式 prop，缺省 false（浅色粉底）；
+//   调用方统一用 controls/native 的 nativeTokens(colors).dark（surface0 亮度判定，WeakMap 缓存）。
 //   vendor 的 AvatarTheme context 与 TeamLogo（依赖 groups/team-logo 模块）本仓无消费方，不移植。
 // - 删除本仓未用的 spriteAvatar/grayscaleAvatar/SPLASH_LINEUP/randomSeed（保持最小面）。
 // 禁 DOM：react-native 原语；确定性与上游一致（同 seed+palette 出同图）。
-import { useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Image, View } from "react-native";
 import type { z } from "zod";
 import type { avatarSchema } from "../shared/bot-schema.ts";
@@ -688,12 +689,29 @@ function radiusFor(shape: AvatarSpec["shape"], size: number): number {
   return shape === "square" ? size * 0.12 : shape === "rounded" ? size * 0.28 : size / 2;
 }
 
+/**
+ * bot 头像渲染：imageUrl 优先（加载失败回退 seed sprite——R 批 ④c，失败态随 imageUrl
+ * 变更复位）；否则确定性 seed sprite。`dark` 由调用方按主题明暗传入（PluginTheme 无
+ * 明暗字段；调用方用 controls/native 的 nativeTokens(colors).dark，即 surface0 亮度判定）。
+ */
 export function Avatar({ avatar, size, dark = false }: { avatar: AvatarSpec; size: number; dark?: boolean }) {
   const palette = avatar.palette ?? null;
   const sprite = useMemo(() => pixelAvatar(avatar.seed, palette, { dark }), [avatar.seed, palette, dark]);
   const radius = radiusFor(avatar.shape, size);
-  if (avatar.imageUrl) {
-    return <Image accessibilityIgnoresInvertColors source={{ uri: avatar.imageUrl }} style={{ width: size, height: size, borderRadius: radius }} />;
+  // R 批 ④c：imageUrl 加载失败 → 回退 seed sprite；换链接（含清除）时重试。
+  const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => {
+    setImageFailed(false);
+  }, [avatar.imageUrl]);
+  if (avatar.imageUrl && !imageFailed) {
+    return (
+      <Image
+        accessibilityIgnoresInvertColors
+        source={{ uri: avatar.imageUrl }}
+        style={{ width: size, height: size, borderRadius: radius }}
+        onError={() => setImageFailed(true)}
+      />
+    );
   }
   return <PixelSprite sprite={sprite} size={size} radius={radius} />;
 }
@@ -701,8 +719,22 @@ export function Avatar({ avatar, size, dark = false }: { avatar: AvatarSpec; siz
 /**
  * Draws a generated sprite: one View per same-coloured run on a rounded background. Avatars
  * sit inset in their frame except when small; `inset` false fills it (team logos).
+ * R 批 ④b：memo 化——位图（sprite 对象引用）与尺寸原语均不变时不重渲染（列表滚动/轮询
+ * 重排不再逐帧重建像素行）；sprite 由 Avatar 侧 useMemo 按 seed/palette/dark 稳定持有。
  */
-export function PixelSprite({ sprite, size, radius = size / 2, grid = SPRITE_SIZE, inset = true }: { sprite: PixelAvatar; size: number; radius?: number; grid?: number; inset?: boolean }) {
+export const PixelSprite = memo(function PixelSprite({
+  sprite,
+  size,
+  radius = size / 2,
+  grid = SPRITE_SIZE,
+  inset = true,
+}: {
+  sprite: PixelAvatar;
+  size: number;
+  radius?: number;
+  grid?: number;
+  inset?: boolean;
+}) {
   // Small avatars (list rows) use the full frame so each sprite pixel stays about one point.
   const inner = !inset || size <= 24 ? size : size * 0.82;
   const pixel = inner / grid;
@@ -734,4 +766,4 @@ export function PixelSprite({ sprite, size, radius = size / 2, grid = SPRITE_SIZ
       </View>
     </View>
   );
-}
+});

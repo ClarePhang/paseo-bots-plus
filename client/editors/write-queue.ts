@@ -11,6 +11,9 @@
  *   编辑器族经 common.useCommitRun 就地显示并可选 onError 旁路）。
  * - mutate 在队列 worker 内同步执行：只做纯映射（current → patch），不得有副作用；
  *   mutate 抛出（如客户端铁律预检）同样原样上抛、不重试。
+ * - no-op 检测（R 批 LV-4）：patch 应用到 current 后若与 current 深等（JSON.stringify 比对，
+ *   依赖编辑器 patch 的稳定键序），跳过 bots.update 直接返回 current——同值提交不占一次
+ *   提交、不产生审计/快照行、不推 revision。
  */
 import { useRef } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
@@ -57,6 +60,10 @@ export function createWriteQueue(client: Pick<PluginClientContext, "rpc">, optio
       const detail = await client.rpc(botsGetRpc, { id: botId });
       const current = detail.bot as Bot;
       const { revision: _stale, ...patch } = mutate(current);
+      // no-op（R 批 LV-4）：patch 应用后与 current 深等 → 不发 update（同值提交不推 revision、
+      // 不产生审计/快照行）。比对按 JSON.stringify：编辑器 patch 以固定字面量构造，键序稳定。
+      const next = { ...current, ...patch };
+      if (JSON.stringify(next) === JSON.stringify(current)) return current;
       try {
         const updated = await client.rpc(botsUpdateRpc, {
           bot: { ...patch, id: patch.id ?? botId },

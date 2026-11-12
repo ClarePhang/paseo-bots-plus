@@ -1,7 +1,6 @@
 import type { PluginClientContext, PluginSidebarItemProps, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useEffect } from "react";
-import { flagsListRpc } from "./shared/contracts.ts";
 import { t } from "./shared/locales.ts";
 // 首个静态 import：先注册 i18n 字典，再求值各 screen/editor（editors 模块顶层求值 t()）。
 import "./client/register-locales.ts";
@@ -39,37 +38,20 @@ function OfficePanelMount(props: PluginWorkspacePanelProps & { client: PluginCli
 }
 
 /**
- * host 级 F24 门控注册（office-panel.tsx 头部片段原样落地）：flagsListRpc({botId:null})
- * 查 host 生效 flags，F24 effective=false（含 requires F33 未满足、RPC 失败）一律不注册，
- * 下一次插件 reload 重试。变档实时性 v1 不做（reload 生效，见片段注释）。
+ * 办公室面板注册（v1.2 register-then-verify）：contribute 同步期**无条件注册**。
+ * 实测（LV-11 FAIL，2026-11-12）：v1 的异步 .then 里 addWorkspacePanel 被 App 吞掉——
+ * 面板注册面只认 contribute 同步期（lobby 同款约束）；F24 前置查询路线作废。
+ * F24 门控移入面板组件内（flags 30s 轮询：off=未启用空态；开启后 ≤30s 自动出现，无需 reload）。
  */
 function registerOffice(client: PluginClientContext): () => void {
-  const removers: Array<() => void> = [];
-  let cancelled = false;
-  void client
-    .rpc(flagsListRpc, { botId: null })
-    .then((result) => {
-      if (cancelled) return;
-      const f24 = result.flags.find((flag) => flag.id === "F24")?.effective ?? false;
-      if (!f24) return;
-      removers.push(
-        client.addWorkspacePanel({
-          id: "bots-plus-office",
-          title: t("office.panel.title"),
-          icon: "Bot",
-          // explorer 侧栏旁的工作室面板；要全宽 surface 另议（v1 不做）。
-          locations: ["explorer"],
-          Component: (panelProps) => <OfficePanelMount {...panelProps} client={client} />,
-        }),
-      );
-    })
-    .catch(() => {
-      // flags RPC 失败 = 服务端没起来：不注册，等下一次插件 reload。
-    });
-  return () => {
-    cancelled = true;
-    for (const remove of removers) remove();
-  };
+  return client.addWorkspacePanel({
+    id: "bots-plus-office",
+    title: t("office.panel.title"),
+    icon: "Bot",
+    // explorer 侧栏旁的工作室面板；要全宽 surface 另议（v1 不做）。
+    locations: ["explorer"],
+    Component: (panelProps) => <OfficePanelMount {...panelProps} client={client} />,
+  });
 }
 
 /** E 批（UI1–UI4）+ U4 集成：办公室面板注册（F24 门控）、头部按钮、i18n 字典注册。 */

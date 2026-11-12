@@ -60,7 +60,8 @@ function sink() {
   const seen = {
     agents: [] as ReadonlyMap<string, PaseoAgent>[],
     phases: [] as ("loading" | "ready" | "error")[],
-    errors: [] as (string | null)[],
+    dirErrors: [] as (string | null)[],
+    feedErrors: [] as (string | null)[],
     truncated: [] as boolean[],
   };
   const impl: CrewSink = {
@@ -70,8 +71,11 @@ function sink() {
     phase(phase) {
       seen.phases.push(phase);
     },
-    error(error) {
-      seen.errors.push(error);
+    dirError(error) {
+      seen.dirErrors.push(error);
+    },
+    feedError(error) {
+      seen.feedErrors.push(error);
     },
     truncated(truncated) {
       seen.truncated.push(truncated);
@@ -262,8 +266,9 @@ describe("crew controller", () => {
       assert.deepStrictEqual(seen.phases, ["ready"]);
       assert.deepStrictEqual([...(seen.agents.at(-1)?.keys() ?? [])], ["a1"]);
       assert.deepStrictEqual(seen.truncated, [false]);
-      // The load clears the error state, and the live channel says it is up again.
-      assert.deepStrictEqual(seen.errors, [null, null]);
+      // The load clears the directory error, and the live channel says it is up again.
+      assert.deepStrictEqual(seen.dirErrors, [null]);
+      assert.deepStrictEqual(seen.feedErrors, [null]);
       assert.strictEqual(daemon.calls.subscribe, 1);
       assert.strictEqual(daemon.calls.list, 1);
       // Both calls ask for the whole pool: archived out, background (sub-agents) in.
@@ -354,6 +359,41 @@ describe("crew controller", () => {
     }
   });
 
+  it("reports directory and feed failures on separate channels", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const daemon = fakeDaemon();
+    daemon.directory.push(agent("a1"));
+    const { seen, impl } = sink();
+    const controller = createCrewController(daemon.api, impl, { backstopMs: 20 });
+    try {
+      controller.start();
+      await settle();
+      assert.deepStrictEqual(seen.dirErrors, [null]);
+      assert.deepStrictEqual(seen.feedErrors, [null]);
+      // Directory load fails after ready: its channel says so, the phase stays ready.
+      daemon.failNext();
+      controller.reload();
+      await settle();
+      assert.strictEqual(seen.dirErrors.at(-1), "agents down");
+      assert.deepStrictEqual(seen.phases.at(-1), "ready");
+      // The feed dropping is feed-channel news; the directory error stays put (advisor P2 场景).
+      daemon.dropFeeds();
+      assert.strictEqual(seen.feedErrors.at(-1), "dropped");
+      assert.strictEqual(seen.dirErrors.at(-1), "agents down");
+      // The backstop reopens the feed: only the feed error clears; a directory error
+      // waits for a successful reload.
+      t.mock.timers.tick(20);
+      await settle();
+      assert.strictEqual(seen.feedErrors.at(-1), null);
+      assert.strictEqual(seen.dirErrors.at(-1), "agents down");
+      controller.reload();
+      await settle();
+      assert.strictEqual(seen.dirErrors.at(-1), null);
+    } finally {
+      controller.stop();
+    }
+  });
+
   it("keeps what it had and reports the error when a load fails after it was ready", async (t) => {
     t.mock.timers.enable({ apis: ["setInterval"] });
     const daemon = fakeDaemon();
@@ -367,7 +407,9 @@ describe("crew controller", () => {
       controller.reload();
       await settle();
       assert.deepStrictEqual(seen.phases, ["ready", "ready"]);
-      assert.strictEqual(seen.errors.at(-1), "agents down");
+      assert.strictEqual(seen.dirErrors.at(-1), "agents down");
+      // The feed channel is untouched by a directory failure.
+      assert.deepStrictEqual(seen.feedErrors, [null]);
       assert.deepStrictEqual([...(seen.agents.at(-1)?.keys() ?? [])], ["a1"]);
     } finally {
       controller.stop();
@@ -387,12 +429,12 @@ describe("crew controller", () => {
     assert.strictEqual(daemon.feeds.size, 0);
     assert.strictEqual(daemon.listeners.size, 0);
     assert.strictEqual(daemon.calls.releases, 1);
-    const count = seen.agents.length + seen.phases.length + seen.errors.length + seen.truncated.length;
+    const count = seen.agents.length + seen.phases.length + seen.dirErrors.length + seen.feedErrors.length + seen.truncated.length;
     daemon.emit(upsert(agent("late")));
     // Past the backstop: a tick does nothing, the interval was cleared with the rest.
     t.mock.timers.tick(120);
     await settle();
-    assert.strictEqual(seen.agents.length + seen.phases.length + seen.errors.length + seen.truncated.length, count);
+    assert.strictEqual(seen.agents.length + seen.phases.length + seen.dirErrors.length + seen.feedErrors.length + seen.truncated.length, count);
     assert.strictEqual(daemon.calls.list, 1);
   });
 });

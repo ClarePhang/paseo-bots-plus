@@ -8,6 +8,11 @@
  * - 级联语义：换 provider → 清 model/thinking、modeId 取该 provider defaultModeId；
  *   换 model → 清 thinking（thinking 选项跟随所选 model，缺省取 isDefault model 的）。
  * - provider/model 自由文本输入仍保留（catalog 不可用时的降级面；bot 现值不在目录时并入选项，防丢）。
+ *   R 批 ③：catalog.loading=true（懒发现未完成）→ 有目录的字段对缺数据渲染「目录加载中…」
+ *   占位行；落定仍空 → 退自由文本 InputField（旧行为）。
+ * - R 批 ⑤（F10 clamp 对齐，f10 由调用方传 effectiveFlags）：mode 下拉按 safeModeId 过滤
+ *   危险/未知档位；providerOptions 增键限定 policy-gate 白名单（未知键拒加+提示）；既有
+ *   不合规 modeId / 键显示警告条（不静默）。F10 关 → 全部行为不变。
  * - providerOptions：键值编辑（添加/移除即时提交；改值=删了重加）。值按字面收敛：
  *   true/false→布尔、数字串→数字、其余→字符串（rpcTimeoutMs 类数字键需要）。
  *   F10 clamp 允许值提示见 providerOptions.hint（键白名单文案）；服务端错误经 onCommit reject
@@ -18,7 +23,9 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon, SettingsCard, TextInput } from "@getpaseo/plugin/client/ui";
 import { Button, InputField, StackedRow } from "../controls/index.ts";
+import type { Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
+import { PROVIDER_OPTION_ALLOWLIST, safeModeId } from "../../shared/policy-gate.ts";
 import { coerceOptionValue, fmt } from "./form-logic.ts";
 import { ChipSelect, CommitError, EditorFooter, useBotForm, useCommitRun, type EditorBaseProps } from "./common.tsx";
 
@@ -49,6 +56,9 @@ export interface ModelCatalog {
 export interface ModelEditorProps extends EditorBaseProps {
   /** providers.snapshot() 级联目录；不传=全自由文本（旧行为）。 */
   catalog?: ModelCatalog;
+  /** F10（审批网关）生效（BotDetailScreen 按 effectiveFlags 传入）：mode 选项按
+   * safeModeId 过滤、providerOptions 键限定白名单、既有不合规值显示警告条。缺省=false。 */
+  f10?: boolean;
 }
 
 interface ModelDraft {
@@ -58,11 +68,16 @@ interface ModelDraft {
   thinkingOptionId: string;
 }
 
+/** 目录懒发现进行中：缺数据字段的占位行（R 批 ③）——替代「空白 chips/盲填自由文本」。 */
+function CatalogLoadingRow({ colors }: { colors: Colors }) {
+  return <Text style={{ fontSize: 12, color: colors.foregroundMuted, paddingHorizontal: 16, paddingVertical: 4 }}>{t("model.catalog.loading")}</Text>;
+}
+
 function optionValueText(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
 }
 
-export function ModelEditor({ bot, onCommit, colors, onError, disabled: externalDisabled, catalog }: ModelEditorProps) {
+export function ModelEditor({ bot, onCommit, colors, onError, disabled: externalDisabled, catalog, f10 = false }: ModelEditorProps) {
   const { draft, setDraft, reset, formKey } = useBotForm(bot, (b) => ({
     provider: b.provider,
     model: b.model ?? "",
@@ -76,26 +91,41 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
   const [optionValue, setOptionValue] = useState("");
 
   const providerInvalid = draft.provider.trim().length === 0;
+  const provider = draft.provider.trim();
   const catalogUsable = catalog !== undefined && catalog.error === null;
-  const entry = catalogUsable ? catalog.providers.find((p) => p.id === draft.provider.trim()) ?? null : null;
+  // R 批 ③：目录仍在懒发现（waitForReady 未落定）→ 有目录的编辑器对缺数据的字段渲染
+  // 「目录加载中…」，而不是退自由文本让用户在半就绪目录上盲填。
+  const catalogLoading = catalogUsable && catalog.loading;
+  const entry = catalogUsable ? catalog.providers.find((p) => p.id === provider) ?? null : null;
   const models = entry?.models ?? [];
   const selectedModel = models.find((m) => m.id === draft.model.trim()) ?? null;
   const thinkingOptions = selectedModel?.thinkingOptions.length
     ? selectedModel.thinkingOptions
     : models.find((m) => m.isDefault)?.thinkingOptions ?? [];
+  // R 批 ⑤a（F10 clamp 对齐）：mode 选项按 safeModeId 的 safe 语义过滤——危险/未知档位
+  // 不渲染（F10 关时 safeModeId 恒等，行为不变）。
+  const modes = entry ? entry.modes.filter((mode) => safeModeId(provider, mode.id, f10) === mode.id) : [];
   // bot 现值不在目录（未发现/未启用）时并入选项，保证当前值可选且不被级联清掉。
-  const providerOptions = catalogUsable
-    ? [
-        ...catalog.providers.map((p) => ({ value: p.id, label: p.label })),
-        ...(catalog.providers.some((p) => p.id === draft.provider.trim()) || draft.provider.trim() === "" ? [] : [{ value: draft.provider.trim(), label: fmt(t("model.provider.custom"), { provider: draft.provider.trim() }) }]),
-      ]
-    : null;
+  const providerOptions =
+    catalogUsable && catalog.providers.length > 0
+      ? [
+          ...catalog.providers.map((p) => ({ value: p.id, label: p.label })),
+          ...(catalog.providers.some((p) => p.id === provider) || provider === "" ? [] : [{ value: provider, label: fmt(t("model.provider.custom"), { provider }) }]),
+        ]
+      : null;
   const modelOptions = entry
     ? [
         ...models.map((m) => ({ value: m.id, label: m.label })),
         ...(models.some((m) => m.id === draft.model.trim()) || draft.model.trim() === "" ? [] : [{ value: draft.model.trim(), label: draft.model.trim() }]),
       ]
     : null;
+
+  // R 批 ⑤b（F10 clamp 对齐）：providerOptions 增删键限定为 policy-gate 白名单；
+  // 既有不合规键与不安全 modeId 不静默——显示警告条（服务端会剥离/拒绝）。
+  const keyAllowed = (key: string) => PROVIDER_OPTION_ALLOWLIST[provider]?.[key] === true;
+  const keyRejected = f10 && optionKey.trim().length > 0 && !keyAllowed(optionKey.trim());
+  const unsafeKeys = f10 ? Object.keys(bot.providerOptions).filter((key) => !keyAllowed(key)) : [];
+  const modeUnsafe = f10 && draft.modeId.trim().length > 0 && safeModeId(provider, draft.modeId.trim(), f10) !== draft.modeId.trim();
 
   function pickProvider(provider: string) {
     if (provider.trim() === draft.provider.trim()) return; // 同值点击不清级联（advisor-2 R7：误存丢配置）
@@ -127,6 +157,8 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
   function addOption() {
     const key = optionKey.trim();
     if (key.length === 0) return;
+    // R 批 ⑤b：F10 生效时白名单外的键拒加（提示条已就位，Add 按钮同禁）。
+    if (f10 && !keyAllowed(key)) return;
     const value = coerceOptionValue(optionValue);
     setOptionKey("");
     setOptionValue("");
@@ -149,8 +181,11 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
         {catalog?.error ? <Text style={{ fontSize: 12, color: colors.statusWarning, paddingHorizontal: 16 }}>{fmt(t("model.catalog.error"), { message: catalog.error })}</Text> : null}
         {providerOptions ? (
           <StackedRow colors={colors} label={t("model.provider")}>
-            <ChipSelect colors={colors} value={draft.provider} options={providerOptions} disabled={disabled || catalog?.loading === true} onChange={pickProvider} />
+            {/* provider 列表在懒发现期间已完整（status 后缀标注），保持可选。 */}
+            <ChipSelect colors={colors} value={draft.provider} options={providerOptions} disabled={disabled} onChange={pickProvider} />
           </StackedRow>
+        ) : catalogLoading ? (
+          <CatalogLoadingRow colors={colors} />
         ) : (
           <InputField
             colors={colors}
@@ -174,6 +209,8 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
               onChange={pickModel}
             />
           </StackedRow>
+        ) : catalogLoading ? (
+          <CatalogLoadingRow colors={colors} />
         ) : (
           <InputField
             colors={colors}
@@ -186,16 +223,18 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
             autoCorrect={false}
           />
         )}
-        {entry && entry.modes.length > 0 ? (
+        {modes.length > 0 ? (
           <StackedRow colors={colors} label={t("model.modeId")} hint={t("model.modeId.hint")}>
             <ChipSelect
               colors={colors}
               value={draft.modeId}
-              options={[{ value: "", label: t("common.value.default") }, ...entry.modes.map((mode) => ({ value: mode.id, label: mode.label }))]}
+              options={[{ value: "", label: t("common.value.default") }, ...modes.map((mode) => ({ value: mode.id, label: mode.label }))]}
               disabled={disabled}
               onChange={(modeId) => setDraft((d) => ({ ...d, modeId }))}
             />
           </StackedRow>
+        ) : catalogLoading ? (
+          <CatalogLoadingRow colors={colors} />
         ) : (
           <InputField
             colors={colors}
@@ -208,6 +247,11 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
             autoCorrect={false}
           />
         )}
+        {modeUnsafe ? (
+          <Text accessibilityRole="alert" style={{ fontSize: 12, color: colors.statusWarning, paddingHorizontal: 16 }}>
+            {fmt(t("model.modeId.unsafe"), { mode: draft.modeId.trim(), provider })}
+          </Text>
+        ) : null}
         {thinkingOptions.length > 0 ? (
           <StackedRow colors={colors} label={t("model.thinkingOptionId")} hint={t("model.thinkingOptionId.hint")}>
             <ChipSelect
@@ -218,6 +262,8 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
               onChange={(thinkingOptionId) => setDraft((d) => ({ ...d, thinkingOptionId }))}
             />
           </StackedRow>
+        ) : catalogLoading ? (
+          <CatalogLoadingRow colors={colors} />
         ) : (
           <InputField
             colors={colors}
@@ -232,6 +278,11 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
         )}
       </View>
       <StackedRow colors={colors} label={t("model.providerOptions")} hint={t("model.providerOptions.hint")}>
+        {unsafeKeys.length > 0 ? (
+          <Text accessibilityRole="alert" style={{ fontSize: 12, color: colors.statusWarning }}>
+            {fmt(t("model.providerOptions.unsafeKeys"), { keys: unsafeKeys.join("、") })}
+          </Text>
+        ) : null}
         {optionEntries.length === 0 ? <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>{t("model.providerOptions.empty")}</Text> : null}
         <View style={{ gap: 4 }}>
           {optionEntries.map(([key, value]) => (
@@ -254,6 +305,11 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
           ))}
         </View>
         {optionEntries.length > 0 ? <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{t("model.providerOptions.editHint")}</Text> : null}
+        {keyRejected ? (
+          <Text accessibilityRole="alert" style={{ fontSize: 12, color: colors.statusWarning }}>
+            {fmt(t("model.providerOptions.keyNotAllowed"), { key: optionKey.trim(), provider })}
+          </Text>
+        ) : null}
         <View style={{ gap: 8 }}>
           <TextInput
             accessibilityLabel={t("model.providerOptions.keyPlaceholder")}
@@ -279,7 +335,7 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
             style={{ height: 32, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: "transparent", backgroundColor: colors.surface2, color: colors.foreground, fontSize: 13 }}
           />
           <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-            <Button colors={colors} label={t("editors.add")} onPress={addOption} variant="outline" disabled={disabled || optionKey.trim().length === 0} />
+            <Button colors={colors} label={t("editors.add")} onPress={addOption} variant="outline" disabled={disabled || optionKey.trim().length === 0 || keyRejected} />
           </View>
         </View>
       </StackedRow>

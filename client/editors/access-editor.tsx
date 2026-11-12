@@ -72,6 +72,7 @@ export function AccessEditor({ bot, onCommit, colors, onError, disabled: externa
     <SettingsCard>
       <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
         <InputField
+          key={bot.id}
           colors={colors}
           label={t("access.cwd")}
           hint={t("access.cwd.hint")}

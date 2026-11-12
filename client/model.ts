@@ -1,4 +1,6 @@
 import type { PaseoAgent } from "@getpaseo/client";
+import { t } from "../shared/locales.ts";
+import { fmt } from "./editors/form-logic.ts";
 
 /**
  * The crew model, ported from agent-lobby@0.1.6 `client/model.ts` (MIT), plus
@@ -32,12 +34,12 @@ export const STATE_ORDER: readonly CrewState[] = [
 ];
 
 export const STATE_LABEL: Record<CrewState, string> = {
-  "needs-input": "待你处理",
-  failed: "失败",
-  working: "工作中",
-  ready: "已完成",
-  idle: "空闲",
-  closed: "已关闭",
+  "needs-input": t("crew.state.needs-input"),
+  failed: t("crew.state.failed"),
+  working: t("crew.state.working"),
+  ready: t("crew.state.ready"),
+  idle: t("crew.state.idle"),
+  closed: t("crew.state.closed"),
 };
 
 export const PARENT_LABEL = "paseo.parent-agent-id";
@@ -89,12 +91,12 @@ export function activityAt(agent: PaseoAgent): string {
 
 export function formatAge(iso: string, now: number): string {
   const ms = now - Date.parse(iso);
-  if (!Number.isFinite(ms) || ms < 45_000) return "刚刚";
+  if (!Number.isFinite(ms) || ms < 45_000) return t("crew.age.justNow");
   const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${minutes} 分钟`;
+  if (minutes < 60) return fmt(t("crew.age.minutes"), { count: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} 小时`;
-  return `${Math.round(hours / 24)} 天`;
+  if (hours < 24) return fmt(t("crew.age.hours"), { count: hours });
+  return fmt(t("crew.age.days"), { count: Math.round(hours / 24) });
 }
 
 /**
@@ -297,7 +299,7 @@ export function groupByWorkspace(
         ? `${workspace.projectDisplayName} · ${workspace.name}`
         : workspaceId
           ? workspaceId.slice(0, 8)
-          : "无工作区",
+          : t("crew.noWorkspace"),
       roots: nodes,
       counts: countStates(nodes),
     });
@@ -311,9 +313,9 @@ export function groupByWorkspace(
 
 export function summary(counts: Record<CrewState, number>): string {
   const total = STATE_ORDER.reduce((sum, state) => sum + counts[state], 0);
-  const parts = [`${total} 个代理`];
-  if (counts["needs-input"] > 0) parts.push(`${counts["needs-input"]} 个待你处理`);
-  else if (counts.working > 0) parts.push(`${counts.working} 个工作中`);
+  const parts = [fmt(t("crew.summary.total"), { count: total })];
+  if (counts["needs-input"] > 0) parts.push(fmt(t("crew.summary.needsInput"), { count: counts["needs-input"] }));
+  else if (counts.working > 0) parts.push(fmt(t("crew.summary.working"), { count: counts.working }));
   return parts.join(" · ");
 }
 

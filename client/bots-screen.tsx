@@ -4,6 +4,7 @@ import { usePaseo } from "@getpaseo/plugin/client";
 import { Icon, Loading, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
+import type { PaseoProviderSnapshotResult } from "@getpaseo/client";
 import {
   approvalsPendingRpc,
   auditTailRpc,
@@ -33,9 +34,13 @@ import {
 } from "./editors/index.ts";
 import { Avatar } from "./avatar.tsx";
 import { Button, InputField, MenuProvider, SearchField, StatusBadge } from "./controls/index.ts";
+import { nativeTokens } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 const pollMs = 5_000;
+
+/** R 批 ③：等 daemon 懒发现完成的上限；超时按已得数据落定（字段退自由文本）。 */
+const CATALOG_WAIT_TIMEOUT_MS = 15_000;
 
 function scheduleText(s: RoutineSchedule): string {
   if ("daily" in s) {
@@ -118,36 +123,49 @@ function Chip({ theme, label, selected, onPress }: { theme: PluginScreenProps["t
 /**
  * providers.snapshot() 级联目录（U 批 ⑤，沿 vendor data.ts useProviders/AgentSections）：
  * 一次调用取全量——enabled provider 列表 + 每 provider 的 models（含 thinkingOptions/isDefault）
- * 与 modes、defaultModeId；daemon 懒发现未完成的 provider models/modes 缺省 → 编辑器对应
- * 下拉退回自由文本。不轮询（目录非高频）：挂载拉一次；失败经 error 提示，不阻塞编辑器。
- * 取数在本 hook（集成点），ModelEditor 保持纯 props。
+ * 与 modes、defaultModeId。R 批 ③：daemon 懒发现未完成（entry.status="loading"）时不再立刻
+ * 落定——置 loading 并 waitForReady 等一次（有界超时），到位后整表刷新；超时/失败按已得数据
+ * 落定（编辑器对加载中字段渲染「目录加载中…」，超时后退自由文本），不轮询、不阻塞编辑器。
  */
 function useModelCatalog(): ModelCatalog {
   const paseo = usePaseo();
   const [catalog, setCatalog] = useState<ModelCatalog>({ loading: true, error: null, providers: [] });
   useEffect(() => {
     let alive = true;
+    const toProviders = (snapshot: PaseoProviderSnapshotResult): ModelCatalog["providers"] =>
+      snapshot.entries
+        .filter((entry) => entry.enabled)
+        .map((entry) => ({
+          id: entry.provider,
+          label: (entry.label ?? entry.provider) + (entry.status === "ready" ? "" : ` (${entry.status})`),
+          models: (entry.models ?? [])
+            .filter((model) => model.isSelectable !== false)
+            .map((model) => ({
+              id: model.id,
+              label: model.label,
+              isDefault: model.isDefault === true,
+              thinkingOptions: (model.thinkingOptions ?? []).map((option) => ({ id: option.id, label: option.label })),
+            })),
+          modes: (entry.modes ?? []).map((mode) => ({ id: mode.id, label: mode.label })),
+          defaultModeId: entry.defaultModeId ?? null,
+        }));
     paseo.providers
       .snapshot()
       .then((snapshot) => {
         if (!alive) return;
-        const providers = snapshot.entries
-          .filter((entry) => entry.enabled)
-          .map((entry) => ({
-            id: entry.provider,
-            label: (entry.label ?? entry.provider) + (entry.status === "ready" ? "" : ` (${entry.status})`),
-            models: (entry.models ?? [])
-              .filter((model) => model.isSelectable !== false)
-              .map((model) => ({
-                id: model.id,
-                label: model.label,
-                isDefault: model.isDefault === true,
-                thinkingOptions: (model.thinkingOptions ?? []).map((option) => ({ id: option.id, label: option.label })),
-              })),
-            modes: (entry.modes ?? []).map((mode) => ({ id: mode.id, label: mode.label })),
-            defaultModeId: entry.defaultModeId ?? null,
-          }));
-        setCatalog({ loading: false, error: null, providers });
+        setCatalog({ loading: false, error: null, providers: toProviders(snapshot) });
+        // R 批 ③：懒发现进行中（enabled provider 仍在 loading）→ 等一次再刷新目录。
+        if (!snapshot.entries.some((entry) => entry.enabled && entry.status === "loading")) return;
+        setCatalog({ loading: true, error: null, providers: toProviders(snapshot) });
+        paseo.providers
+          .waitForReady({ timeoutMs: CATALOG_WAIT_TIMEOUT_MS })
+          .then((ready) => {
+            if (alive) setCatalog({ loading: false, error: null, providers: toProviders(ready) });
+          })
+          .catch(() => {
+            // 超时（懒发现迟迟不完成）或 client 已释放：按已得数据落定，编辑器字段退自由文本。
+            if (alive) setCatalog({ loading: false, error: null, providers: toProviders(snapshot) });
+          });
       })
       .catch((error) => {
         if (alive) setCatalog({ loading: false, error: error instanceof Error ? error.message : String(error), providers: [] });
@@ -200,8 +218,9 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
             style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 4 }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              {/* U 批 ⑦：bot 卡片头像渲染器（确定性 seed→sprite；imageUrl 优先）。 */}
-              <Avatar avatar={bot.avatar} size={40} />
+              {/* U 批 ⑦：bot 卡片头像渲染器（确定性 seed→sprite；imageUrl 优先）。
+                  R 批 ④a：dark 由主题明暗判定（nativeTokens 的 surface0 亮度，缓存）。 */}
+              <Avatar avatar={bot.avatar} size={40} dark={nativeTokens(theme.colors).dark} />
               <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600", flexShrink: 1 }}>{bot.title || bot.name}</Text>
               {bot.archived ? (
                 <Text style={{ color: theme.colors.statusDanger, fontSize: 11, borderWidth: 1, borderColor: theme.colors.statusDanger, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>{t("bots.archivedBadge")}</Text>
@@ -547,7 +566,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
           content: (
             <>
               {!flagOn("F03") ? <FlagOffNote theme={theme} flagId="F03" /> : null}
-              <ModelEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F03")} catalog={catalog} />
+              <ModelEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F03")} catalog={catalog} f10={flagOn("F10")} />
             </>
           ),
         },
@@ -632,7 +651,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
           <>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               {/* U 批 ⑦：详情头部同渲染器（bot 全量在 bots.get，imageUrl 优先）。 */}
-              <Avatar avatar={bot.avatar} size={44} />
+              <Avatar avatar={bot.avatar} size={44} dark={nativeTokens(theme.colors).dark} />
               <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700", flexShrink: 1 }}>{bot.title || bot.name}</Text>
             </View>
           {/* 顶部 problems 行：doctor.run 检查项在本 bot 的映射（无轮询，进入详情页取一次）。 */}

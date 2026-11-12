@@ -12,6 +12,8 @@ import {
 } from "react-native";
 import type { BotBubble } from "./use-feed.ts";
 import { STATE_LABEL, botRoleOf, displayTitle, matches, roleOf } from "./model.ts";
+import { t } from "../shared/locales.ts";
+import { fmt } from "./editors/form-logic.ts";
 import type { CrewNode, CrewState } from "./model.ts";
 import { FadeIn, Mover, Strip, afterPaint, createMotion, useFollow, useMotion, type Motion } from "./motion.tsx";
 import { glideAt, loopOf, restingAt, type Cycle } from "./motion-model.ts";
@@ -407,10 +409,10 @@ export function characterLabel(
   saying?: string | null,
   visiting = false,
 ): string {
-  const role = botRoleOf(agent) === "routine" ? "例行" : botRoleOf(agent) === "primary" ? "主聊" : roleOf(agent);
-  const parts = [visiting ? "子代理" : null, displayTitle(agent), role, STATE_LABEL[state]];
+  const role = botRoleOf(agent) === "routine" ? t("office.role.routine") : botRoleOf(agent) === "primary" ? t("office.role.primary") : roleOf(agent);
+  const parts = [visiting ? t("office.role.subagent") : null, displayTitle(agent), role, STATE_LABEL[state]];
   if (saying) parts.push(saying);
-  return parts.filter(Boolean).join("，");
+  return parts.filter(Boolean).join(t("office.a11y.join"));
 }
 
 /** The sprite catalogue's role for an agent: the bot's own chats stand out from its sub-agents. */
@@ -1363,7 +1365,7 @@ const Character = memo(
             }}
           >
             <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 7, lineHeight: 9 }}>
-              子代理
+              {t("office.role.subagent")}
             </Text>
           </View>
         ) : null}
@@ -1465,7 +1467,11 @@ const DeskCell = memo(function DeskCell({
       accessible={speaks}
       accessibilityRole="button"
       accessibilityLabel={
-        speaks ? `空桌，${characterLabel(agent, state)}${unread ? "，有未读产出" : ""}` : undefined
+        speaks
+          ? unread
+            ? fmt(t("office.desk.vacant.unread.a11y"), { label: characterLabel(agent, state) })
+            : fmt(t("office.desk.vacant.a11y"), { label: characterLabel(agent, state) })
+          : undefined
       }
       accessibilityState={{ selected }}
       onPress={() => onPress(agent.id)}
@@ -1603,7 +1609,11 @@ const RoomSign = memo(function RoomSign({
       accessible
       accessibilityRole="header"
       // What the plate and the cabinet show: who is in, and who has closed and left.
-      accessibilityLabel={`${room.name}，${room.agentCount} 人在${room.closed ? `，${room.closed.ids.length} 人已关闭` : ""}${mail > 0 ? `，${mail} 项待审批` : ""}`}
+      accessibilityLabel={
+        fmt(t("office.room.a11y"), { name: room.name, count: room.agentCount }) +
+        (room.closed ? fmt(t("office.room.closedSuffix"), { count: room.closed.ids.length }) : "") +
+        (mail > 0 ? fmt(t("office.room.mailSuffix"), { count: mail }) : "")
+      }
       style={{
         position: "absolute",
         left: room.header.x * tilePx + 2,
@@ -1628,7 +1638,7 @@ const RoomSign = memo(function RoomSign({
       <Text numberOfLines={1} style={{ flexShrink: 0, color: colors.foregroundMuted, fontSize: 10 }}>
         {room.agentCount}
       </Text>
-      {mail > 0 ? <Text style={{ color: colors.accent, fontSize: 10 }}>审{mail}</Text> : null}
+      {mail > 0 ? <Text style={{ color: colors.accent, fontSize: 10 }}>{fmt(t("office.room.mailBadge"), { count: mail })}</Text> : null}
     </View>
   );
 });
@@ -1664,7 +1674,11 @@ const ClosedFixture = memo(function ClosedFixture({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${room.name} 有 ${count} 个已关闭的聊天${found ? `，${matching} 个符合筛选` : ""}。打开列表。`}
+      accessibilityLabel={
+        found
+          ? fmt(t("office.closed.matching.a11y"), { name: room.name, count, matching })
+          : fmt(t("office.closed.a11y"), { name: room.name, count })
+      }
       onPress={() => onPress(room.workspaceId)}
       style={{
         position: "absolute",
