@@ -115,7 +115,7 @@ export interface RelayTool<Schema extends ZodType = ZodType> {
   run(args: z.output<Schema>, caller: ToolCaller): Promise<string>;
 }
 
-function defineTool<Schema extends ZodType>(tool: RelayTool<Schema>): RelayTool {
+export function defineTool<Schema extends ZodType>(tool: RelayTool<Schema>): RelayTool {
   return tool as unknown as RelayTool;
 }
 
@@ -186,7 +186,7 @@ function issues(error: z.ZodError): string {
  *  id 语义（P2.5，按 MCP streamable HTTP / JSON-RPC 2.0）：无 id 或 id:null → 无可应答目标，一律不回包
  *  （JSON-RPC 通知不回包；MCP 2025-06-18 禁止 null id——不假装可应答，静默 202）；带 id 的 notifications/*
  *  是协议违例 → -32600 显式回绝。 */
-export async function answerMcp(message: JsonRpcRequest, tools: readonly RelayTool[], caller: ToolCaller): Promise<JsonRpcResponse | null> {
+export async function answerMcp(message: JsonRpcRequest, tools: readonly RelayTool[], caller: ToolCaller, visible: ReadonlySet<string> | null = null): Promise<JsonRpcResponse | null> {
   const id = message.id ?? null;
   if (message.id === undefined || message.id === null) return null;
   if (message.method?.startsWith("notifications/")) return { jsonrpc: "2.0", id, error: { code: -32600, message: "Notifications must not carry an id." } };
@@ -202,10 +202,11 @@ export async function answerMcp(message: JsonRpcRequest, tools: readonly RelayTo
     case "ping":
       return ok({});
     case "tools/list":
-      return ok({ tools: tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: inputSchema(tool.input) })) });
+      return ok({ tools: tools.filter((tool) => visible === null || visible.has(tool.name)).map((tool) => ({ name: tool.name, description: tool.description, inputSchema: inputSchema(tool.input) })) });
     case "tools/call": {
       const tool = tools.find((entry) => entry.name === message.params?.name);
-      if (!tool) return fail(-32602, `Unknown tool ${String(message.params?.name)}`);
+      // 三态门隐藏的工具与未知工具同词拒绝（不泄露存在性）。
+      if (!tool || (visible !== null && !visible.has(tool.name))) return fail(-32602, `Unknown tool ${String(message.params?.name)}`);
       const parsed = tool.input.safeParse(message.params?.arguments ?? {});
       if (!parsed.success) return ok({ content: [{ type: "text", text: `Invalid arguments. ${issues(parsed.error)}` }], isError: true });
       try {
@@ -226,6 +227,9 @@ export interface RelayDeps {
   statePath: string;
   /** registry 清单供给（server 接线处传 registry.listBots 投影；测试注入假 registry）。 */
   listBots: () => Promise<RelayBotEntry[]>;
+  /** 三态门（02 §3.10）per-bot 工具可见性：返回可见工具名集合；null=全可见（缺省/测试）。
+   * F33 off→空集；F25 off→["list_bots"]；contactBots=off→再隐藏 ask_bot。 */
+  visibleTools?: (botId: string) => Promise<ReadonlySet<string> | null>;
 }
 
 /** F25 executor 投影用的 MCP server 配置形状（§3.10 mcpServers 投影）。 */
@@ -445,7 +449,9 @@ export class Relay {
     if (!callerBot || callerBot.archived) {
       return json(response, 403, { jsonrpc: "2.0", id, error: { code: -32001, message: "This bot no longer exists." } });
     }
-    const answer = await answerMcp(message, this.tools, { botId, agentId, listBots: this.deps.listBots });
+    // 三态门：per-bot 工具可见性（缺省 null=全可见——spike 测试面）
+    const visible = this.deps.visibleTools ? await this.deps.visibleTools(botId) : null;
+    const answer = await answerMcp(message, this.tools, { botId, agentId, listBots: this.deps.listBots }, visible);
     if (!answer) return response.writeHead(202).end();
     json(response, 200, answer);
   }

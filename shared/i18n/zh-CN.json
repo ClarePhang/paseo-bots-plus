@@ -236,6 +236,7 @@
   "office.panel.title": "Bots+ 办公室",
   "office.role.primary": "主聊",
   "office.role.routine": "例行",
+  "office.role.delegated": "委派",
   "office.role.subagent": "子代理",
   "office.room.a11y": "{name}，{count} 人在",
   "office.room.closedSuffix": "，{count} 人已关闭",

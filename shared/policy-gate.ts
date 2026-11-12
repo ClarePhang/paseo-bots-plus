@@ -38,6 +38,17 @@ export const PROVIDER_OPTION_ALLOWLIST: Record<string, Record<string, true>> = {
   codex: { approval_policy: true, sandbox_mode: true },
 };
 
+/** F25 显式工具分类表的 client 投影（02 §3.10 P0-3；权威实现在 server/policy-gate.ts BOT_TOOL_CLASSES）。
+ * server=`bots-plus` 的工具不走前缀启发式——`check_chat`/`ask_bot` 会被判 write，与上游 quiet 语义相反。
+ * ⚠ 与 server 侧同属单一来源缺口（见文件头注记）：两侧各持一份，语义改动只改 server。
+ * 当前 client 无消费点（预留：审批卡 cls 标注走本表）——本导出是 server 端词表的 **mirror 声明**，
+ * 供测试做两侧一致性断言；接入消费面前不删（删则失去投影同步锚）。 */
+export const BOT_TOOL_CLASSES: Record<string, "read" | "write" | "sensitive"> = {
+  "bots-plus/list_bots": "read",
+  "bots-plus/check_chat": "read",
+  "bots-plus/ask_bot": "sensitive",
+};
+
 /** clamp 规则①（provider-aware）：F10 生效时返回该 provider 的安全档位（语义与
  * server/policy-gate.ts safeModeId 一致，详见其注释）。 */
 export function safeModeId(provider: string, modeId: string | null | undefined, f10: boolean): string | undefined {

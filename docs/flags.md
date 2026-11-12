@@ -43,7 +43,7 @@
 | F22 | 晨报/proactive 分诊 | channel | OFF | 主动打扰需先验证信噪比 | 无晨报 | OpenDuet+dsh 宪法 | F05+F17 | 晨报打开率；信噪比评分 |
 | F23 | 出站敏感信息检查（**paseo-im 发送侧承载**） | channel | OFF | 先观察误报率；开启 F20 时 doctor 标红建议开启 | 不做出站检查 | paseo-im（v1.2 移交） | F20 | 拦截率；误报率 |
 | F24 | 团队/Chief-of-Staff | smart | OFF | 多 bot 语义复杂，后置 | 单 bot 模式 | paseo-bots | F33 | 分派任务完成率 |
-| F25 | ask_bot bot 间多轮委派 | smart | OFF | 同上；上游 #3/#4 的完整解 | 不可委派 | paseo-bots issues | F24 | 委派响应率 |
+| F25 | ask_bot bot 间多轮委派 | smart | OFF | 同上；上游 #3/#4 的完整解 | 不可委派 | paseo-bots issues | F24 | 委派响应率（askbot_requested/answered/timeout/perm-wait 事件，v1.6）。**变更仅对新 chat 生效（既有 chat config 已固化）** |
 | F26 | dream 记忆固化（4 阶段+90 天） | smart | OFF *（D-1：P2 手动→P3 晋级 ON）* | 域内固化 +4pp 零回归（opendreams）；diff 预览+dreamModel 兜底 | 手动整理记忆 | dream-skill/opendreams | F04 | MEMORY.md 行数下降比；重复询问次数 |
 | F27 | 主动触发器（变化/阈值/上线） | smart | OFF | 触发器风暴风险 | 仅定时触发 | nanoMuse | F05 | 命中率；误触发数 |
 | F28 | 小模型路由器 | smart | OFF | 增加模型依赖 | 手选 bot | OpenMausBot | F01 | 路由准确率；手动重@率 |
@@ -51,7 +51,7 @@
 | F30 | Composio 互联应用 | smart | OFF | 外部 SaaS+relay | apps 字段忽略 | paseo-bots | —（Composio key 由 doctor 检查） | app 调用成功率 |
 | F31 | 团队包单文件导入 | smart | OFF | 导入面（默认全关+剥密钥） | 不提供包导入 | OpenMausBot | F12 | 包导入次数 |
 | F32 | 跨 host 分派 | smart | OFF | 需多 host 注册 | 单 host | paseo-bots | —（多 host 由 doctor 检查） | 跨 host 任务成功率 |
-| F33 | Paseo 工具注入（编排权；注入名 `bots-plus`） | smart | OFF | **安全敏感**：bot 获得 host 编排权 | bot 无 Paseo 工具（上游默认同） | paseo-bots | — | Paseo 工具调用成功率 |
+| F33 | Paseo 工具注入（编排权；注入名 `bots-plus`） | smart | OFF | **安全敏感**：bot 获得 host 编排权 | bot 无 Paseo 工具（上游默认同） | paseo-bots | — | Paseo 工具调用成功率。**变更仅对新 chat 生效（既有 chat config 已固化）** |
 | F34 | Nightmare 失败复盘（手动 /nightmare） | smart | OFF | 补 /learn 只沉淀成功的缺口；手动触发避免噪音 | 不产出雷区记忆 | DeepSeek v1.1 提案（附录 B） | F04+F17 | Pitfall 被引用次数；触发频率 |
 
 ## requires 依赖边（与 04-execution §4.2 一致）

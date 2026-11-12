@@ -1,7 +1,9 @@
 /** F10 v1.3 三级分类 + (tool, 参数模式, botId) 策略文件 + auto-deny（可选默认关）。保留 v1.3 decision 兼容导出。 */
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { z } from "zod";
 import { botSchema, type Bot } from "../shared/bot-schema.ts";
+import { RELAY_MCP_NAME } from "./relay.ts";
 
 export type RiskClass = "read" | "write" | "sensitive";
 export type Decision = "allow" | "ask" | "deny-annotate";
@@ -32,6 +34,16 @@ export function classifyTool(toolName: string): RiskClass {
   return /^(read|get|list|search|grep|fetch|query)/i.test(toolName) ? "read" : "write";
 }
 
+/** F25 显式工具分类表（02 §3.10 P0-3）：server=`bots-plus` 的工具**不走前缀启发式**——
+ * `check_chat`/`ask_bot` 会被启发式判 write（"check" 不在词表），与上游 quiet 语义相反。
+ * 优先级：policy 文件显式规则（首条匹配）> 本表 > 前缀启发式。
+ * client 投影在 shared/policy-gate.ts（R 批单一来源缺口惯例：两侧各持一份，语义只改这里）。 */
+export const BOT_TOOL_CLASSES: Record<string, RiskClass> = {
+  "bots-plus/list_bots": "read",
+  "bots-plus/check_chat": "read",
+  "bots-plus/ask_bot": "sensitive",
+};
+
 function whitelistHit(bot: { alwaysAllow: string[] }, server: string | undefined, tool: string | undefined): boolean {
   if (!tool) return false;
   const t = server ? `${server}/${tool}` : tool;
@@ -59,17 +71,19 @@ function ruleMatches(rule: PolicyRule, tool: string, botId: string | undefined):
   return rule.botId === undefined || rule.botId === botId;
 }
 
-/** 策略判定：首条匹配规则生效；无匹配 → read=allow、write=ask（启发式 classifyTool）、sensitive 判定=ask。
- * sensitive 规则命中 → 强制询问（02 §3.4 v1.1），cls=sensitive 供审批卡标注评级；
+/** 策略判定：首条匹配规则生效；无匹配 → server=`bots-plus` 走显式分类表（P0-3），否则启发式 classifyTool。
+ * read=allow、write/sensitive=ask；sensitive 规则命中 → 强制询问（02 §3.4 v1.1），cls=sensitive 供审批卡标注评级；
  * autoDenySensitive=true（默认关）时改自动拒绝并标注（deny-annotate）。 */
 export function classifyWithSensitive(
   tool: string,
   policy: PolicyFile,
   botId?: string,
+  server?: string,
 ): { cls: RiskClass; respond: Decision } {
   const rule = policy.rules.find((r) => ruleMatches(r, tool, botId));
   if (!rule) {
-    const cls = classifyTool(tool);
+    const tableCls = server !== undefined ? BOT_TOOL_CLASSES[`${server}/${tool}`] : undefined;
+    const cls = tableCls ?? classifyTool(tool);
     return { cls, respond: cls === "read" ? "allow" : "ask" };
   }
   if (rule.cls === "sensitive") {
@@ -88,7 +102,7 @@ export function decision(
   f10: boolean,
 ): { cls: RiskClass; respond: Decision } {
   const bot = botSchema.parse(botJson);
-  const { cls } = classifyWithSensitive(tool ?? "", { rules: [] }, bot.id);
+  const { cls } = classifyWithSensitive(tool ?? "", { rules: [] }, bot.id, server);
   const respond = f10 && cls === "read" && whitelistHit(bot, server, tool) ? "allow" : "ask";
   return { cls, respond };
 }
@@ -248,14 +262,21 @@ export interface PermissionRequestLike {
   id: string;
   kind: string;
   name?: string;
+  title?: string;
+  /** 协议 AgentPermissionRequest.input（OMP question 的 questions 载荷），反解时参与匹配。 */
+  input?: unknown;
   metadata?: unknown;
 }
 
 export interface PermissionResolution {
   requestId: string;
   isToolCall: boolean;
+  /** 工具身份可判定的请求（kind=tool，或 OMP question 经 title 反解出 bots-plus 工具）。 */
+  toolResolved: boolean;
   tool: string | undefined;
   serverName: string | undefined;
+  /** OMP question 反解命中时的请求 kind（应答需 answers 载荷），非 question 为 undefined。 */
+  questionKind: string | undefined;
   cls: string;
   respond: string;
   autoAllow: boolean;
@@ -269,16 +290,109 @@ function serverFromMetadata(metadata: unknown): string | undefined {
   return undefined;
 }
 
+const NA: Pick<PermissionResolution, "toolResolved" | "questionKind"> = { toolResolved: false, questionKind: undefined };
+
 export function resolvePermission(request: PermissionRequestLike, bot: Bot, f10: boolean): PermissionResolution {
   const isToolCall = request.kind === "tool";
   const serverName = serverFromMetadata(request.metadata);
+  // OMP ask 档 MCP 工具审批 = kind:"question"（F33 spike 钉死）：工具身份经 title 反解
+  // mcp_bridge 确定性公式恢复（daemon mcp-bridge.js bridgeName）。仅对 bots-plus 已知工具反解
+  // （候选集有界，12-hex 哈希命中=零误报）；反解不出 → 保持 n/a 落宿主 UI（fail-closed）。
   if (!isToolCall) {
-    return { requestId: request.id, isToolCall, tool: undefined, serverName, cls: "n/a", respond: "n/a", autoAllow: false };
+    if (request.kind !== "question") {
+      return { requestId: request.id, isToolCall, ...NA, tool: undefined, serverName, cls: "n/a", respond: "n/a", autoAllow: false };
+    }
+    const resolved = resolveOmpQuestionTool(request);
+    if (!resolved) {
+      return { requestId: request.id, isToolCall, ...NA, tool: undefined, serverName, cls: "n/a", respond: "n/a", autoAllow: false };
+    }
+    const d = decision(bot, resolved.server, resolved.tool, f10);
+    const serverQualified = bot.alwaysAllow.includes(`${resolved.server}/${resolved.tool}`);
+    const autoAllow = d.respond === "allow" && serverQualified;
+    return {
+      requestId: request.id,
+      isToolCall,
+      toolResolved: true,
+      questionKind: request.kind,
+      tool: resolved.tool,
+      serverName: resolved.server,
+      cls: d.cls,
+      respond: autoAllow ? "allow" : "ask",
+      autoAllow,
+    };
   }
   const tool = typeof request.name === "string" ? request.name : undefined;
   const d = decision(bot, serverName, tool, f10);
   // 自动放行仅认可 server 限定白名单命中（显式意图）；裸名命中与启发式 read 均落宿主 ask（fail-closed）。
   const serverQualified = serverName !== undefined && tool !== undefined && bot.alwaysAllow.includes(`${serverName}/${tool}`);
   const autoAllow = isToolCall && d.respond === "allow" && serverQualified;
-  return { requestId: request.id, isToolCall, tool, serverName, cls: d.cls, respond: autoAllow ? "allow" : "ask", autoAllow };
+  return { requestId: request.id, isToolCall, toolResolved: isToolCall, questionKind: undefined, tool, serverName, cls: d.cls, respond: autoAllow ? "allow" : "ask", autoAllow };
+}
+
+// ── F25 OMP question 反解（F33 spike 硬约束；daemon 源码锚点：providers/omp/mcp-bridge.js bridgeName） ──
+
+/** daemon bridgeName：`mcp_<slug(server,20)>__<slug(tool,25)>_<sha256("server\0tool") 前 12 hex>`。
+ * slug = 非 [A-Za-z0-9_-] 字符替换为 "_"（连字符保留："bots-plus" 原样；逐字对齐 daemon clean）。 */
+export function ompBridgeName(server: string, tool: string): string {
+  const clean = (name: string, length: number) => name.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, length);
+  const hash = createHash("sha256").update(`${server}\0${tool}`).digest("hex").slice(0, 12);
+  return `mcp_${clean(server, 20)}__${clean(tool, 25)}_${hash}`;
+}
+
+/** OMP 工具审批 question 的插件可见 name（daemon question-ui.js genericQuestion：`OMP ${method}`；
+ * 顾问稿写作 "omp.select"——两种拼写都收，防 daemon 改名点分隔）。 */
+const OMP_SELECT_NAMES = new Set(["omp select", "omp.select"]);
+
+/** OMP question 请求反解 bots-plus 工具身份（P1-2 复核收紧）：
+ * ① name 门=OMP select（排除一切非工具审批 question）；
+ * ② **title 首行**（首个换行前、trim）与 `Allow tool: <bridgeName>` **精确等值**（daemon rpc-ui-permission-mapper
+ *    TOOL_TITLE_PREFIX 形态）——禁扫 input/metadata 全文：正文/参数里内嵌桥名会误判（把其他 server 的
+ *    question 判成 read 工具+F09 autoAllow=跨 server 放行，安全边界）。
+ * 候选集=分类表 keys（有界）。 */
+export function resolveOmpQuestionTool(request: Pick<PermissionRequestLike, "name" | "title">): { server: string; tool: string } | null {
+  const name = (request.name ?? "").trim().toLowerCase();
+  if (!OMP_SELECT_NAMES.has(name)) return null;
+  const title = request.title ?? "";
+  const firstLine = title.slice(0, title.search(/\r?\n/) < 0 ? title.length : title.search(/\r?\n/)).trim();
+  if (!firstLine.startsWith("Allow tool: ")) return null;
+  for (const qualified of Object.keys(BOT_TOOL_CLASSES)) {
+    const [server, tool] = qualified.split("/");
+    if (server && tool && firstLine === `Allow tool: ${ompBridgeName(server, tool)}`) return { server, tool };
+  }
+  return null;
+}
+
+/** clamp ②（02 §3.4 v1.6 修订）：toolPolicy.preapproved 的两类合法来源——
+ * ① F09 alwaysAllow 派生集（仅保留注入 server 上的 grant）；② f25-quiet=bots-plus 只读工具 +
+ * contactBots="allow" 时的 ask_bot（调用方按返回的 f25Quiet 落审计 `source:"f25-quiet"`）。
+ * 其余任意预批来源不存在（executor 是唯一投影点）。
+ * alwaysAllow 形态沿上游 toolGrants 严格 regex `^server/tool$`（"a/b/c" 等畸形条目直接丢弃，
+ * 不经 split 弱解析）；注入 server 集为空 → 无 grants 也无 f25-quiet（未注入即无从预批）。 */
+export function derivePreapproved(
+  input: { alwaysAllow: readonly string[]; contactBots: "ask" | "allow" | "off"; f33: boolean; f25: boolean },
+  injectedServers: readonly string[],
+): { grants: Array<{ kind: "mcp"; server: string; tool: string }>; f25Quiet: boolean } {
+  if (!input.f33 || injectedServers.length === 0) return { grants: [], f25Quiet: false };
+  const grants: Array<{ kind: "mcp"; server: string; tool: string }> = [];
+  const push = (qualified: string): void => {
+    const match = /^([^/\s]+)\/([^/\s]+)$/.exec(qualified.trim());
+    const server = match?.[1];
+    const tool = match?.[2];
+    if (server && tool && injectedServers.includes(server) && !grants.some((g) => g.server === server && g.tool === tool)) {
+      grants.push({ kind: "mcp", server, tool });
+    }
+  };
+  // F09 派生（来源①）：沿用 "server/tool" 字面形态，仅收注入 server 的。
+  for (const entry of input.alwaysAllow) push(entry);
+  // f25-quiet（来源②）：list_bots 恒在；check_chat/ask_bot 随三态门（F25 off → 隐藏 ask_bot+check_chat）。
+  push(`${RELAY_MCP_NAME}/list_bots`);
+  let f25Quiet = false;
+  if (input.f25) {
+    push(`${RELAY_MCP_NAME}/check_chat`);
+    if (input.contactBots === "allow") {
+      push(`${RELAY_MCP_NAME}/ask_bot`);
+      f25Quiet = true;
+    }
+  }
+  return { grants, f25Quiet };
 }

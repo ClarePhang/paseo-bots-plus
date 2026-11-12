@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { provisionPrimaryChat } from "../server/executor.ts";
+import { agentIdFromKey } from "../server/executor.ts";
 import { botSchema, type Bot } from "../shared/bot-schema.ts";
 
 function tmpRoot() {
@@ -103,4 +104,15 @@ test("provision：三字段齐备 → 幂等直接返回零 persist", async () =
   assert.equal(result.primaryChatId, "chat-a");
   assert.equal(persistCalls.length, 0, "幂等路径零 persist");
   assert.equal(agents.size, 0, "幂等路径零 agent 创建");
+});
+
+test("agentIdFromKey:确定性+RFC 4122 v4 严校（P2-4 复审——daemon z.uuid() 拒非规范位）", () => {
+  const RFC4122_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  for (let i = 0; i < 20; i++) {
+    const id = agentIdFromKey(`bots-plus-primary-bot${i}-3`);
+    assert.match(id, RFC4122_V4, `样本 ${i} 非规范 UUID: ${id}`);
+  }
+  // 确定性：同 key 同 id（重试不换 UUID）
+  assert.equal(agentIdFromKey("k"), agentIdFromKey("k"));
+  assert.notEqual(agentIdFromKey("k1"), agentIdFromKey("k2"));
 });

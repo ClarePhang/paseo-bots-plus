@@ -22,7 +22,7 @@ import {
   flagsSetRpc,
 } from "./shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
-import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir } from "./server/paths.ts";
+import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir, relayStateFile } from "./server/paths.ts";
 import { memoryPaths } from "./server/memory.ts";
 import { runDream, applyDream, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "./server/dream.ts";
 import { ObservatoryBridge } from "./server/bridges/observatory.ts";
@@ -39,6 +39,8 @@ import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
 import { sharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
+import { Relay, type RelayBotEntry } from "./server/relay.ts";
+import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
 import { Scheduler, isWebhookSchedule, type RoutineRef } from "./server/scheduler.ts";
 import { ApprovalService } from "./server/approvals.ts";
@@ -65,6 +67,45 @@ export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(botsPlusSettings);
 
   const hostFlags = () => loadHostFlags(hostFlagsFile);
+
+  // ── F25/F33：bots-plus relay 工具面 + delegated chat 归属表（02 §3.10）──
+  // Relay 惰性启动（首次 mountTools 才 listen）：F33 off 的部署零端口零 token（kill-switch 语义）。
+  const delegatedChats = new DelegatedChats();
+  const auditAskbot = async (action: string, payload: Record<string, unknown>): Promise<void> => {
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "askbot", action, payload });
+  };
+  const relayListBots = async (): Promise<RelayBotEntry[]> => {
+    const rows = await listBots(registryDir, await hostFlags());
+    return rows.map(({ bot }) => ({ id: bot.id, name: bot.name, title: bot.title, description: bot.description, provider: bot.provider, model: bot.model, archived: bot.archived }));
+  };
+  /** 三态门 per-bot 工具可见性：F33 off→∅；F25 off→list_bots；contactBots=off→再隐 ask_bot。未知 bot→∅（fail-closed）。 */
+  const relayVisibleTools = async (botId: string): Promise<ReadonlySet<string> | null> => {
+    const row = await getBot(registryDir, botId, await hostFlags());
+    if (!row) return new Set<string>();
+    const eff = (id: string) => row.flags.find((f) => f.id === id)?.effective ?? false;
+    if (!eff("F33")) return new Set<string>();
+    const visible = new Set<string>(["list_bots"]);
+    if (eff("F25")) {
+      visible.add("check_chat");
+      if (row.bot.contactBots !== "off") visible.add("ask_bot");
+    }
+    return visible;
+  };
+  const relay: Relay = new Relay(
+    { statePath: relayStateFile, listBots: relayListBots, visibleTools: relayVisibleTools },
+    botTools(
+      createDelegationPort({
+        api: async () => (await sharedConnection()).api,
+        getRow: async (botId) => getBot(registryDir, botId, await hostFlags()),
+        listRows: async () => listBots(registryDir, await hostFlags()),
+        audit: auditAskbot,
+        usage: (entry) => recordUsage(usageDir, entry).catch(() => {}),
+        delegated: delegatedChats,
+        mountTools: (botId, agentId) => relay.mountTools(botId, agentId),
+      }),
+    ),
+  );
+
   /** §3.4 审计口径：intent + result 两行（结果回写审计）。fn 抛错时 result.ok=false 并原样上抛。 */
   const auditMutation = async <T>(action: string, payload: Record<string, unknown>, fn: () => Promise<T>): Promise<T> => {
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "intent", payload });
@@ -148,12 +189,21 @@ export default function contribute(server: PluginServerContext) {
     await recordUsage(usageDir, { flag: "F01", botId: bot.bot.id, event: "metric", value: "create" });
     // walking skeleton：create 即幂等建主聊天（失败不回滚创建，doctor 可见）；provision 成败都有审计。
     try {
+      const botFlags = computeFlags(bot.bot.flags, host);
+      const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
+      const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
       const provisioned = await provisionPrimaryChat(
         context.paseo,
         bot.bot,
         (botId, patch) => updateBot(registryDir, { id: botId, ...patch }, bot.bot.revision),
-        { f10 },
+        { f10, f33, f25 },
+        // F33 生效才注入（relay 惰性启动；F33 off 不建端口）
+        f33 ? { mcp: (agentId) => relay.mountTools(bot.bot.id, agentId) } : undefined,
       );
+      // clamp ② 来源②：preapproved 含 contactBots="allow" 派生的 ask_bot → 审计 f25-quiet
+      if (provisioned.f25Quiet) {
+        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId: bot.bot.id } });
+      }
       syncImTargetsSafe("bots.create");
       return { bot: provisioned.bot, routineChatId: provisioned.routineChatId };
     } catch (error) {
@@ -217,13 +267,20 @@ export default function contribute(server: PluginServerContext) {
     const host = await hostFlags();
     const row = await getBot(registryDir, botId, host);
     if (!row) throw new Error(`bot 不存在：${botId}`);
-    const f10 = computeFlags(row.bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
+    const botFlags = computeFlags(row.bot.flags, host);
+    const f10 = botFlags.find((f) => f.id === "F10")?.effective ?? true;
+    const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
+    const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
     const provisioned = await provisionPrimaryChat(
       context.paseo,
       row.bot,
       (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
-      { f10 },
+      { f10, f33, f25 },
+      f33 ? { mcp: (agentId) => relay.mountTools(botId, agentId) } : undefined,
     );
+    if (provisioned.f25Quiet) {
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId } });
+    }
     if (provisioned.primaryChatId !== row.bot.primaryChatId) {
       await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "provision.ok", payload: { botId, workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId } });
     }
@@ -244,37 +301,51 @@ export default function contribute(server: PluginServerContext) {
     const rows = await listBots(registryDir, host);
     // D 批③：例行聊天事件同样归属到 bot（专用 chat 与主聊天都映射）
     const row = rows.find((r) => r.bot.primaryChatId === agent.id || r.bot.routineChatId === agent.id);
-    if (!row) return;
-    const f10 = computeFlags(row.bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
-    const d = resolvePermission(request, row.bot, f10);
+    // P0-1（F25）：delegated chat 归属——hook payload 无 labels、registry 只存 primary/routine。
+    // 运行期 Map 未命中 → refresh 回填（每 permission 事件 ≤1 RPC，负结果缓存防重放风暴）。
+    const delegatedOwner = row
+      ? null
+      : await resolveDelegatedOwner(agent.id, delegatedChats, async (id) => {
+          const conn = await sharedConnection();
+          const snap = await conn.api.agents.ref(id).refresh().catch(() => null);
+          return snap?.agent ? { id, labels: snap.agent.labels ?? {} } : null;
+        }, (botId) => getBot(registryDir, botId, host));
+    const bot = row?.bot ?? delegatedOwner;
+    if (!bot) return;
+    const f10 = computeFlags(bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
+    const d = resolvePermission(request, bot, f10);
     await appendAudit(auditDir, {
       ts: new Date().toISOString(),
       actor: "policyGate",
       action: "permission.before",
-      payload: { botId: row.bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName, kind: request.kind, cls: d.cls, respond: d.respond },
+      payload: { botId: bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName, kind: request.kind, cls: d.cls, respond: d.respond },
     });
+    // OMP question-kind 反解命中不计 F10 usage（isToolCall=false）=已知口径：question 面只有反解出的
+    // bots-plus read 工具可能 autoAllow（F09 白名单），其放行经 answers 载荷、审计行已足额（cls/respond/tool 全在）。
     if (d.isToolCall) {
-      await recordUsage(usageDir, { flag: "F10", botId: row.bot.id, event: "triggered", value: { cls: d.cls, respond: d.respond } });
+      await recordUsage(usageDir, { flag: "F10", botId: bot.id, event: "triggered", value: { cls: d.cls, respond: d.respond } });
       if (d.autoAllow) {
-        await recordUsage(usageDir, { flag: "F09", botId: row.bot.id, event: "triggered", outcome: "ok", value: "whitelist-auto-allow" });
+        await recordUsage(usageDir, { flag: "F09", botId: bot.id, event: "triggered", outcome: "ok", value: "whitelist-auto-allow" });
       }
     }
     // 铁律 3 置位：OMP ask 写审批 = kind:"question"（A 批烟测钉死）→ 例行期间等人工，立即 interrupted 转人工；
     // tool 型 write/sensitive → notePermission 登记，permission.after allow 才置位（deny 不置位，核销语义）。
+    // interruptPendingByQuestion 对 delegated chat 无 pending（pending 仅例行 dispatch 登记）→ no-op 无害（P0-1 注记，防后人当缺陷修）。
     if (request.kind === "question") {
       const interrupted = await scheduler.interruptPendingByQuestion(agent.id, d.requestId);
       if (interrupted) {
-        console.warn(`[policyGate] bot ${row.bot.id} 例行等待人工审批，已转 interrupted`);
+        console.warn(`[policyGate] bot ${bot.id} 例行等待人工审批，已转 interrupted`);
       }
     } else if (d.isToolCall && (d.cls === "write" || d.cls === "sensitive")) {
-      scheduler.notePermission(agent.id, d.requestId, d.cls, Date.now(), row.bot.id);
+      scheduler.notePermission(agent.id, d.requestId, d.cls, Date.now(), bot.id);
     }
     if (d.autoAllow) {
       const conn = await sharedConnection();
-      await conn.api.agents.ref(agent.id).respondToPermission({
-        requestId: d.requestId,
-        response: { behavior: "allow" },
-      });
+      // OMP question-kind（MCP 工具审批经 title 反解）：裸 {behavior:"allow"} 被判 cancelled——必须带 answers 载荷；
+      // permissionAllowResponse=null（options 不含 Approve）→ 不自动应答，请求留给宿主 UI 人工（P2.6 保守门）。
+      const response = permissionAllowResponse(request);
+      if (response === null) return;
+      await conn.api.agents.ref(agent.id).respondToPermission({ requestId: d.requestId, response });
     }
   });
 
@@ -408,6 +479,18 @@ export default function contribute(server: PluginServerContext) {
   };
   // kill-switch 启动一致性：F20 停机期间被关 → load 时写空表清掉 stale targets（P2 复核发现③同族）。
   syncImTargetsSafe("plugin.load");
+  // P0-1：plugin.load 重建 delegated chat 归属（agents.list 按 asked-by+bot label 过滤回填；
+  // 失败不阻断启动——未命中走 permission hook 的 refresh 按需回填兜底）。
+  void (async () => {
+    try {
+      const conn = await sharedConnection();
+      const page = await conn.api.agents.list({});
+      const rebuilt = delegatedChats.rebuild(page.entries.map((entry) => ({ id: entry.agent.id, labels: entry.agent.labels })));
+      await auditAskbot("askbot.delegated-rebuild", { rebuilt });
+    } catch (error) {
+      console.warn("[askbot] delegated 归属重建失败（refresh 回填兜底）：", String(error).slice(0, 120));
+    }
+  })();
   // R18 分母基线：启动时对每个生效 flag 发 enabled 基线（host + 每 bot），weeklyStats 留存分母不再恒 0。
   void (async () => {
     try {
@@ -629,6 +712,7 @@ export default function contribute(server: PluginServerContext) {
   return async () => {
     await webhook.close();
     await scheduler.stop();
+    await relay.close();
   };
 }
 

@@ -236,6 +236,7 @@
   "office.panel.title": "Bots+ Office",
   "office.role.primary": "primary chat",
   "office.role.routine": "routine",
+  "office.role.delegated": "delegated chat",
   "office.role.subagent": "sub-agent",
   "office.room.a11y": "{name}, {count} present",
   "office.room.closedSuffix": ", {count} closed",

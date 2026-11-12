@@ -409,13 +409,15 @@ export function characterLabel(
   saying?: string | null,
   visiting = false,
 ): string {
-  const role = botRoleOf(agent) === "routine" ? t("office.role.routine") : botRoleOf(agent) === "primary" ? t("office.role.primary") : roleOf(agent);
+  const botRole = botRoleOf(agent);
+  const role = botRole === "routine" ? t("office.role.routine") : botRole === "delegated" ? t("office.role.delegated") : botRole === "primary" ? t("office.role.primary") : roleOf(agent);
   const parts = [visiting ? t("office.role.subagent") : null, displayTitle(agent), role, STATE_LABEL[state]];
   if (saying) parts.push(saying);
   return parts.filter(Boolean).join(t("office.a11y.join"));
 }
 
-/** The sprite catalogue's role for an agent: the bot's own chats stand out from its sub-agents. */
+/** The sprite catalogue's role for an agent: the bot's own chats stand out from its sub-agents.
+ * Delegated chats（ask_bot 委派）不是 overseer/nexus——复用 visitor/子代理位（02 §3.10 office role）。 */
 export function spriteRole(agent: PaseoAgent): CharacterRole {
   const botRole = botRoleOf(agent);
   if (botRole === "primary") return "overseer";

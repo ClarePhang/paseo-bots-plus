@@ -47,8 +47,10 @@ export const ROLE_LABEL = "ghostline/role";
 
 /** The label key the server stamps on a bot's chats (server/executor.ts BOT_LABEL). */
 export const BOT_LABEL = "bots-plus.bot";
-/** The label key marking what a bot's chat is for; `routine` is the dedicated routine chat. */
+/** The label key marking what a bot's chat is for; `routine` is the dedicated routine chat, `delegated` a chat another bot's ask_bot opened (server/askbot.ts). */
 export const BOT_ROLE_LABEL = "bots-plus.role";
+/** The label key carrying the asking bot's id on a delegated chat (server/askbot.ts ASKED_BY_LABEL). */
+export const BOT_ASKED_BY_LABEL = "bots-plus.asked-by";
 
 export function crewState(agent: PaseoAgent): CrewState {
   if (agent.pendingPermissions.length > 0 || agent.attentionReason === "permission") {
@@ -72,10 +74,13 @@ export function roleOf(agent: PaseoAgent): string | null {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-/** What a bot's chat is for, from its `bots-plus.role` label. The executor stamps the label on routine chats only: a labelled chat without it is the bot's primary chat. */
-export function botRoleOf(agent: PaseoAgent): "primary" | "routine" | null {
+/** What a bot's chat is for, from its labels: `routine`=例行，`delegated`=ask_bot 委派 chat（02 §3.10
+ * office role——必须识别，否则 delegated chat 会按"有 bot label 无 role label"落 primary、渲染成第二 overseer），
+ * 其余带 bot label 的是主聊天。 */
+export function botRoleOf(agent: PaseoAgent): "primary" | "routine" | "delegated" | null {
   const value = agent.labels[BOT_ROLE_LABEL];
   if (value === "routine") return "routine";
+  if (value === "delegated" || agent.labels[BOT_ASKED_BY_LABEL]) return "delegated";
   if (value) return "primary";
   return botOf(agent) !== null ? "primary" : null;
 }
