@@ -11,17 +11,24 @@ import {
   PANTRY_MAX_WIDTH,
   WANDER_MS,
   assignBreaks,
+  boardEntries,
+  botRoutineStatus,
   breakStretch,
+  circuitOpenBots,
   fitZones,
+  gradeFailure,
   layoutOffice,
   nextPresenceChange,
+  parseRoutineRunRecord,
   presenceOf,
   presences,
+  routinePropState,
   shareOffice,
   sharePresences,
   type Office,
   type Rect,
   type Room,
+  type RoutineRunRecord,
 } from "../client/office-model.ts";
 import {
   botRoleOf,
@@ -974,5 +981,109 @@ describe("bot=room mapping", () => {
     const p = agent({ id: "chat-p", labels: { "bots-plus.bot": "bot-1", "paseo.parent-agent-id": "chat-q" } });
     const q = agent({ id: "chat-q", labels: { "bots-plus.bot": "bot-1", "paseo.parent-agent-id": "chat-p" } });
     assert.deepStrictEqual(buildBotForest([p, q], "bot-1").map((node) => node.agent.id), ["chat-p", "chat-q"]);
+  });
+});
+
+describe("P3b routine prop states and board", () => {
+  const record = (overrides: Partial<RoutineRunRecord> & { botId: string; routineId: string }): RoutineRunRecord => ({
+    state: "done",
+    startedAt: "2026-11-13T01:00:00.000Z",
+    endedAt: "2026-11-13T01:05:00.000Z",
+    stopReason: null,
+    bridgeStopReason: null,
+    consecutiveFailures: 0,
+    lastFailureSig: null,
+    writeOccurred: false,
+    ...overrides,
+  });
+
+  it("grades failures in three tiers: 1–3 light, 4–9 heavy, ≥10 circuit-grade", () => {
+    assert.strictEqual(gradeFailure(1), "soft-failed");
+    assert.strictEqual(gradeFailure(3), "soft-failed");
+    assert.strictEqual(gradeFailure(4), "hard-failed");
+    assert.strictEqual(gradeFailure(9), "hard-failed");
+    assert.strictEqual(gradeFailure(10), "circuit");
+    assert.strictEqual(gradeFailure(25), "circuit");
+    // A failed run carries its grading; a circuit-open row is the circuit tier outright.
+    assert.strictEqual(routinePropState(record({ botId: "b", routineId: "r", state: "failed", consecutiveFailures: 5 })), "hard-failed");
+    assert.strictEqual(routinePropState(record({ botId: "b", routineId: "r", state: "circuit-open", consecutiveFailures: 10 })), "circuit");
+  });
+
+  it("drives sprites from done/failed/circuit-open/disabled only: queued, running, skipped and interrupted are noise", () => {
+    assert.deepStrictEqual(
+      (["queued", "running", "skipped", "interrupted"] as const).map((state) =>
+        routinePropState(record({ botId: "b", routineId: "r", state })),
+      ),
+      [null, null, null, null],
+    );
+    assert.strictEqual(routinePropState(record({ botId: "b", routineId: "r", state: "done" })), "ok");
+    assert.strictEqual(routinePropState(record({ botId: "b", routineId: "r", state: "disabled" })), "off");
+  });
+
+  it("puts circuit-open bots in the top group tier, through team rooms too", () => {
+    const calm = agent({ id: "calm", labels: { "bots-plus.bot": "bot-calm" } });
+    const burning = agent({ id: "burning", labels: { "bots-plus.bot": "bot-hot" } });
+    const roots = buildBotForest([calm, burning], null);
+    const boosted = groupByBot(roots, new Map([
+      ["bot-calm", { id: "bot-calm", name: "calm", title: " calm", archived: false, team: null }],
+      ["bot-hot", { id: "bot-hot", name: "hot", title: "hot", archived: false, team: null }],
+    ]), null, new Set(["bot-hot"]));
+    assert.strictEqual(boosted[0]?.botId, "bot-hot");
+    // Nothing boosted: the order stays the pre-P3b one.
+    const plain = groupByBot(roots, null, null, null);
+    assert.strictEqual(plain.length, 2);
+    // The circuits themselves come off the routine rows.
+    const routines = [
+      record({ botId: "bot-hot", routineId: "r1", state: "circuit-open", consecutiveFailures: 10 }),
+      record({ botId: "bot-calm", routineId: "r2", state: "failed", consecutiveFailures: 2 }),
+    ];
+    assert.deepStrictEqual([...circuitOpenBots(routines)], ["bot-hot"]);
+    assert.deepStrictEqual(botRoutineStatus("bot-calm", routines), { botId: "bot-calm", prop: "soft-failed", routineId: "r2", failures: 2 });
+  });
+
+  it("maps board entries: terminal events only, circuit pinned first, capped at the feed budget", () => {
+    const routines = [
+      record({ botId: "b1", routineId: "r-noise", state: "skipped", endedAt: "2026-11-13T02:00:00.000Z" }),
+      record({ botId: "b1", routineId: "r-old-fail", state: "failed", consecutiveFailures: 5, endedAt: "2026-11-13T01:00:00.000Z" }),
+      record({ botId: "b2", routineId: "r-done", state: "done", endedAt: "2026-11-13T03:00:00.000Z" }),
+      record({ botId: "b3", routineId: "r-circuit", state: "circuit-open", consecutiveFailures: 12, endedAt: "2026-11-13T00:30:00.000Z" }),
+    ];
+    const entries = boardEntries(routines);
+    assert.deepStrictEqual(
+      entries.map((entry) => [entry.botId, entry.routineId, entry.prop, entry.circuit]),
+      [
+        ["b3", "r-circuit", "circuit", true],
+        ["b1", "r-old-fail", "hard-failed", false],
+        ["b2", "r-done", "ok", false],
+      ],
+    );
+    // The budget is the feed's own cap: of four terminal events the lowest tier (done) falls off.
+    const four = boardEntries([
+      ...routines,
+      record({ botId: "b4", routineId: "r-off", state: "disabled", endedAt: "2026-11-13T02:30:00.000Z" }),
+    ], 3);
+    assert.strictEqual(four.length, 3);
+    assert.strictEqual(four.some((entry) => entry.routineId === "r-done"), false);
+    assert.strictEqual(four.some((entry) => entry.routineId === "r-off"), true);
+  });
+
+  it("drops bad rows instead of crashing: parse tolerates junk, the board maps what survives", () => {
+    const rows: unknown[] = [
+      null,
+      42,
+      "circuit-open",
+      {},
+      { botId: "", routineId: "r", state: "done" },
+      { botId: "b", routineId: "", state: "done" },
+      { botId: "b", routineId: "r", state: "exploded" },
+      { botId: "b", routineId: "r", state: "done", consecutiveFailures: "many" },
+      record({ botId: "b", routineId: "r", state: "failed", consecutiveFailures: 7 }),
+    ];
+    const parsed = rows.map(parseRoutineRunRecord).filter((row): row is RoutineRunRecord => row !== null);
+    assert.deepStrictEqual(parsed.length, 1);
+    assert.deepStrictEqual(parsed[0], record({ botId: "b", routineId: "r", state: "failed", consecutiveFailures: 7 }));
+    assert.deepStrictEqual(boardEntries(parsed).map((entry) => entry.prop), ["hard-failed"]);
+    // A bot with only noise keeps no prop at all.
+    assert.strictEqual(botRoutineStatus("b", [record({ botId: "b", routineId: "r2", state: "running" })]), null);
   });
 });

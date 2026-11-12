@@ -1,5 +1,6 @@
 import { defineSettings } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { botSchema, type Bot } from "./shared/bot-schema.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -20,6 +21,8 @@ import {
   dreamRunRpc,
   flagsListRpc,
   flagsSetRpc,
+  routinesStatusRpc,
+  runsTailRpc,
   teamsArchiveRpc,
   teamsCreateRpc,
   teamsGetRpc,
@@ -48,7 +51,7 @@ import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
 import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
-import { Scheduler, isWebhookSchedule, type RoutineRef } from "./server/scheduler.ts";
+import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
 import { ApprovalService } from "./server/approvals.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
@@ -297,6 +300,38 @@ export default function contribute(server: PluginServerContext) {
   server.handle(teamsArchiveRpc, async ({ id }) => {
     const ok = await auditMutation("teams.archive", { teamId: id }, async () => archiveTeam(dataRoot, id));
     return { ok };
+  });
+
+  // ── routines.status / runs.tail（P3b 前置件：稿二 A/C 数据源；只读零审计面）──
+  // R2 复验补：全字段归一化——runId/state 合法即可保证整包可解析（client output.parseAsync 不再因缺字段 reject）。
+  const projectRun = (s: RunRecord) => ({
+    botId: s.botId,
+    routineId: s.routineId,
+    state: s.state,
+    startedAt: s.startedAt ?? null,
+    endedAt: s.endedAt ?? null,
+    stopReason: s.stopReason ?? null,
+    bridgeStopReason: s.bridgeStopReason ?? null,
+    consecutiveFailures: typeof s.consecutiveFailures === "number" && Number.isFinite(s.consecutiveFailures) ? Math.max(0, Math.floor(s.consecutiveFailures)) : 0,
+    lastFailureSig: s.lastFailureSig ?? null,
+    writeOccurred: s.writeOccurred === true,
+  });
+
+  server.handle(routinesStatusRpc, async ({ botId }) => {
+    // R3：与 manifest 交集——routine 从 registry 删除后 state 文件仍在，投影面不给已删 routine 永久置顶/盖布。
+    const inventory = await routineInventoryOf();
+    const live = new Set(
+      inventory.flatMap((e) => ("routineId" in e ? [`${e.botId}/${e.routineId}`] : [])),
+    );
+    const rows = (await scheduler.states()).filter(
+      (s) => (botId === null || s.botId === botId) && live.has(`${s.botId}/${s.routineId}`),
+    );
+    return { routines: rows.map(projectRun) };
+  });
+
+  server.handle(runsTailRpc, async ({ botId, routineId, limit }) => {
+    const runs = await tailRuns(runsDir, botId, routineId, limit);
+    return { runs: runs.map((r) => ({ ...projectRun(r), runId: r.runId })) };
   });
 
   // walking skeleton：幂等建主聊天 → 发 prompt（执行=平台，插件只投递）。
@@ -604,6 +639,33 @@ export default function contribute(server: PluginServerContext) {
       });
   };
 
+  // R3：routine 清单闭包提取——scheduler 清闩与 routines.status 的 stale 过滤共用。
+  // registry 文件=受控边界 → botSchema.parse 一次拿全类型（不内联 cast 掏字段）。
+  const routineInventoryOf = async (): Promise<Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }>> => {
+    let files: string[] = [];
+    try {
+      files = (await fs.readdir(registryDir)).filter((f) => f.endsWith(".json"));
+    } catch {
+      return [];
+    }
+    const out: Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }> = [];
+    for (const file of files) {
+      const botId = path.basename(file, ".json");
+      let bot: Bot;
+      try {
+        bot = botSchema.parse(JSON.parse(await fs.readFile(path.join(registryDir, file), "utf8")));
+      } catch {
+        out.push({ botId, corrupt: true });
+        continue;
+      }
+      // R3 复验补：archived bot 的 stale run 状态不进状态板/置顶。
+      if (bot.archived) continue;
+      for (const rt of bot.routines) {
+        out.push({ botId, routineId: rt.id, enabled: rt.enabled });
+      }
+    }
+    return out;
+  };
   const scheduler = new Scheduler({
     runsDir,
     auditDir,
@@ -612,36 +674,7 @@ export default function contribute(server: PluginServerContext) {
     proposals: { createProposal: (input) => approvals.propose(input) },
     enabledRoutines,
     stopReasons: async (agentId) => (await observatoryBridge.stopReasons()).filter((r) => r.agentId === agentId),
-    routineInventory: async () => {
-      let files: string[] = [];
-      try {
-        files = (await fs.readdir(registryDir)).filter((f) => f.endsWith(".json"));
-      } catch {
-        return [];
-      }
-      const out: Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }> = [];
-      for (const file of files) {
-        const botId = path.basename(file, ".json");
-        let raw: unknown;
-        try {
-          raw = JSON.parse(await fs.readFile(path.join(registryDir, file), "utf8"));
-        } catch {
-          out.push({ botId, corrupt: true });
-          continue;
-        }
-        const routines = (raw as { routines?: unknown })?.routines;
-        if (!Array.isArray(routines)) {
-          out.push({ botId, corrupt: true });
-          continue;
-        }
-        for (const rt of routines) {
-          if (rt && typeof rt === "object" && typeof (rt as { id?: unknown }).id === "string") {
-            out.push({ botId, routineId: (rt as { id: string }).id, enabled: (rt as { enabled?: unknown }).enabled !== false });
-          }
-        }
-      }
-      return out;
-    },
+    routineInventory: routineInventoryOf,
     usageCollector: (e) => {
       void recordUsage(usageDir, { flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});
     },

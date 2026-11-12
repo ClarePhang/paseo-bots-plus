@@ -1,11 +1,14 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { RpcOutput } from "@getpaseo/plugin";
 import { usePaseo, type PluginClientContext, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { FlatList, PixelRatio, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { Modal } from "@getpaseo/plugin/client/ui";
+import { FlatList, PixelRatio, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { botsListRpc, flagsListRpc, teamsListRpc } from "../shared/contracts.ts";
+import { botsListRpc, flagsListRpc, routinesStatusRpc, runsTailRpc, teamsListRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { fmt } from "./editors/form-logic.ts";
+import { withAlpha } from "./controls/native.ts";
 import { useCrew, useShown, useWake, type Crew } from "./crew-state.ts";
 import {
   STATE_LABEL,
@@ -29,19 +32,27 @@ import {
 } from "./model.ts";
 import { MotionPaused, useReducedMotion } from "./motion.tsx";
 import {
+  boardEntries,
+  botRoutineStatus,
+  circuitOpenBots,
   isDormant,
   layoutOffice,
   nextPresenceChange,
+  parseRoutineRunRecord,
   presences as presencesOf,
   shareOffice,
   sharePresences,
+  type BoardEntry,
   type Office,
   type Presence,
+  type RoutinePropState,
+  type RoutineRunRecord,
+  type RoutineRunState,
   type Visitor,
 } from "./office-model.ts";
 import { candidatesOf, isWanted, type FeedCandidate } from "./feed-plan.ts";
 import { useFeed } from "./use-feed.ts";
-import { OfficeScene, indexNodes, officeScale, stateColor, zoomStep, type SceneScale } from "./office-view.tsx";
+import { OfficeScene, indexNodes, officeScale, routinePropColor, stateColor, zoomStep, type SceneScale } from "./office-view.tsx";
 import { nextWake, paneShown } from "./wake.ts";
 import { recall, remember } from "./web.ts";
 
@@ -137,6 +148,8 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   const bots = useRpcPoll(client, botsListRpc, {}, active ? botsPollMs : null);
   // F24 team 房间分组所需：teams.list（无 teams 时不分组，房间=bot 现状）。
   const teams = useRpcPoll(client, teamsListRpc, {}, active ? botsPollMs : null);
+  // P3b 例行数据源：全量轮询（方案 C 公告板 + 方案 A 道具状态共此一份）。
+  const routineStatus = useRpcPoll(client, routinesStatusRpc, { botId: null }, active ? botsPollMs : null);
   const reducedMotion = useReducedMotion();
 
   // 窄屏没有办公室：列表就是全部，也没有切换按钮可回到办公室。
@@ -177,7 +190,31 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
     () => (teams.data?.teams ?? []).filter((team) => !team.archivedAt),
     [teams.data],
   );
-  const groups = useMemo(() => groupByBot(roots, botsMap, liveTeams), [roots, botsMap, liveTeams]);
+
+  // P3b 方案 A/C：坏行整行丢弃后的投影；熔断集合并入 groupByBot 的最高档（置顶）。
+  const routines = useMemo(
+    () => (routineStatus.data?.routines ?? []).map(parseRoutineRunRecord).filter((row): row is RoutineRunRecord => row !== null),
+    [routineStatus.data],
+  );
+  const circuit = useMemo(() => circuitOpenBots(routines), [routines]);
+  const groups = useMemo(() => groupByBot(roots, botsMap, liveTeams, circuit), [roots, botsMap, liveTeams, circuit]);
+  const routineProps = useMemo(() => {
+    const byBot = new Map<string, RoutineRunRecord[]>();
+    for (const record of routines) {
+      const bucket = byBot.get(record.botId);
+      if (bucket) bucket.push(record);
+      else byBot.set(record.botId, [record]);
+    }
+    const out = new Map<string, RoutinePropState>();
+    for (const [botId, rows] of byBot) {
+      const status = botRoutineStatus(botId, rows);
+      if (status !== null) out.set(botId, status.prop);
+    }
+    return out;
+  }, [routines]);
+  const board = useMemo(() => boardEntries(routines), [routines]);
+  // 点击贴条打开的运行明细卡（非 FeedHub）：按需 runs.tail 拉明细。
+  const [detailTarget, setDetailTarget] = useState<{ botId: string; routineId: string; name: string } | null>(null);
 
   const office = mode === "office";
   // Small in a side pane, larger in a wide one, or the size picked by hand.
@@ -395,6 +432,13 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
         <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{feed.error ?? t("office.feedStale")}</Text>
       ) : null}
       {bots.error ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.botsError"), { message: bots.error })}</Text> : null}
+      {routineStatus.error ? (
+        <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.board.error"), { message: routineStatus.error })}</Text>
+      ) : null}
+      {/* 方案 A problems 行联动：熔断中的 bot 数，与桌上盖布、公告板红条同一份投影。 */}
+      {circuit.size > 0 ? (
+        <Text style={{ color: colors.statusDanger, fontSize: 11 }}>{fmt(t("office.routine.problem"), { count: circuit.size })}</Text>
+      ) : null}
       {chips.length > 0 ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {chips.map((state) => (
@@ -429,6 +473,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
     <MotionPaused.Provider value={!shown}>
       <View style={{ flex: 1, backgroundColor: colors.surface0 }} onLayout={onViewLayout}>
         {header}
+        <Board theme={theme} entries={board} bots={botsMap} now={now} onOpen={setDetailTarget} />
         {office ? (
           <View style={{ flex: 1, minHeight: 0, paddingTop: 8 }} onLayout={onSceneLayout}>
             {roots.length === 0 ? (
@@ -445,6 +490,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
                 presences={presences}
                 bubbles={feed.bubbles}
                 unread={feed.unread}
+                routineProps={routineProps}
                 selected={null}
                 highlighted={null}
                 still={reducedMotion}
@@ -472,6 +518,9 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
             onOpen={openAgent}
           />
         )}
+        {detailTarget ? (
+          <RunDetailCard theme={theme} client={client} target={detailTarget} onClose={() => setDetailTarget(null)} />
+        ) : null}
       </View>
     </MotionPaused.Provider>
   );
@@ -621,5 +670,181 @@ function Empty({ theme, label }: { theme: PluginTheme; label: string }) {
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{label}</Text>
     </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P3b 方案 C：房间公告板 + 运行明细卡（02 §3.9.2）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** run 状态的读面文案（与 crew STATE_LABEL 同法：模块级取词）。 */
+const RUN_STATE_LABEL: Record<RoutineRunState, string> = {
+  queued: t("office.run.state.queued"),
+  running: t("office.run.state.running"),
+  done: t("office.run.state.done"),
+  failed: t("office.run.state.failed"),
+  skipped: t("office.run.state.skipped"),
+  interrupted: t("office.run.state.interrupted"),
+  "circuit-open": t("office.run.state.circuit-open"),
+  disabled: t("office.run.state.disabled"),
+};
+
+/** 点击贴条打开明细卡所需的目标：bot/routine 与读面名。 */
+interface DetailTarget {
+  botId: string;
+  routineId: string;
+  name: string;
+}
+
+/**
+ * 房间公告板：run 终态贴条（与桌上道具同一份投影），熔断红底置顶，FEED_CAP 预算；
+ * 点击贴条=运行明细卡，不是 FeedHub。无事件不占版面。
+ */
+function Board({
+  theme,
+  entries,
+  bots,
+  now,
+  onOpen,
+}: {
+  theme: PluginTheme;
+  entries: readonly BoardEntry[];
+  bots: ReadonlyMap<string, BotSummary>;
+  now: number;
+  onOpen: (target: DetailTarget) => void;
+}) {
+  const { colors } = theme;
+  if (entries.length === 0) return null;
+  const nameOf = (botId: string): string => {
+    const bot = bots.get(botId);
+    return bot ? bot.title || bot.name : botId.slice(0, 8);
+  };
+  return (
+    <View style={{ paddingHorizontal: 16, paddingTop: 4, gap: 4 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600" }}>{t("office.board.title")}</Text>
+      <ScrollView style={{ maxHeight: 180 }} nestedScrollEnabled>
+        {entries.map((entry) => {
+          const label = [
+            nameOf(entry.botId),
+            RUN_STATE_LABEL[entry.state],
+            entry.failures > 0 ? fmt(t("office.board.failures"), { count: entry.failures }) : null,
+            entry.endedAt === null ? null : formatAge(entry.endedAt, now),
+          ]
+            .filter(Boolean)
+            .join(t("office.a11y.join"));
+          return (
+            <Pressable
+              key={entry.key}
+              accessibilityRole="button"
+              accessibilityLabel={
+                fmt(t("office.board.strip.a11y"), { name: nameOf(entry.botId), state: RUN_STATE_LABEL[entry.state] }) +
+                (entry.circuit ? t("office.a11y.join") + fmt(t("office.board.circuit"), { count: entry.failures }) : "")
+              }
+              onPress={() => onOpen({ botId: entry.botId, routineId: entry.routineId, name: nameOf(entry.botId) })}
+              style={{ minHeight: 36, justifyContent: "center" }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
+                  borderRadius: 8,
+                  borderWidth: entry.circuit ? 1 : 0,
+                  borderColor: colors.statusDanger,
+                  backgroundColor: entry.circuit ? withAlpha(colors.statusDanger, 0.14) : colors.surface1,
+                }}
+              >
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: routinePropColor(theme, entry.prop) }} />
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, color: entry.circuit ? colors.statusDanger : colors.foreground }}>
+                  {label}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+type RunRow = RpcOutput<typeof runsTailRpc>["runs"][number];
+
+/**
+ * 运行明细卡：贴条点开的按需 runs.tail（limit 1）明细——runId/state/起止/停因/
+ * 是否写入产出/连续失败次数（02 §3.9.2 方案 C）。
+ */
+function RunDetailCard({
+  theme,
+  client,
+  target,
+  onClose,
+}: {
+  theme: PluginTheme;
+  client: PluginClientContext;
+  target: DetailTarget;
+  onClose: () => void;
+}) {
+  const { colors } = theme;
+  const [run, setRun] = useState<RunRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    setRun(null);
+    client
+      .rpc(runsTailRpc, { botId: target.botId, routineId: target.routineId, limit: 1 })
+      .then((result) => {
+        if (alive) setRun(result.runs[0] ?? null);
+      })
+      .catch((e: unknown) => {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, target.botId, target.routineId]);
+  const row = (label: string, value: string) => (
+    <View style={{ flexDirection: "row", gap: 8 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12, width: 92 }}>{label}</Text>
+      <Text numberOfLines={2} style={{ flexShrink: 1, color: colors.foreground, fontSize: 12 }}>
+        {value}
+      </Text>
+    </View>
+  );
+  return (
+    <Modal title={t("office.board.detail.title")} open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <Modal.Content>
+        <View style={{ gap: 6, minWidth: 260 }}>
+          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
+            {target.name}
+          </Text>
+          {loading ? (
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("office.board.detail.loading")}</Text>
+          ) : error !== null ? (
+            <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{fmt(t("office.board.detail.error"), { message: error })}</Text>
+          ) : run === null ? (
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("office.board.detail.empty")}</Text>
+          ) : (
+            <>
+              {row(t("office.board.detail.runId"), run.runId)}
+              {row(t("office.board.detail.state"), RUN_STATE_LABEL[run.state])}
+              {row(t("office.board.detail.started"), run.startedAt ?? t("office.board.detail.none"))}
+              {row(t("office.board.detail.ended"), run.endedAt ?? t("office.board.detail.none"))}
+              {row(t("office.board.detail.stopReason"), run.stopReason ?? t("office.board.detail.none"))}
+              {row(t("office.board.detail.bridgeStopReason"), run.bridgeStopReason ?? t("office.board.detail.none"))}
+              {row(t("office.board.detail.failures"), String(run.consecutiveFailures))}
+              {row(t("office.board.detail.wrote"), run.writeOccurred ? t("office.board.detail.wroteYes") : t("office.board.detail.wroteNo"))}
+            </>
+          )}
+        </View>
+      </Modal.Content>
+    </Modal>
   );
 }

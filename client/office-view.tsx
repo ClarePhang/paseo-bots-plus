@@ -11,7 +11,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import type { BotBubble } from "./use-feed.ts";
-import { STATE_LABEL, botRoleOf, displayTitle, matches, roleOf } from "./model.ts";
+import { STATE_LABEL, botOf, botRoleOf, displayTitle, matches, roleOf } from "./model.ts";
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/form-logic.ts";
 import type { CrewNode, CrewState } from "./model.ts";
@@ -27,6 +27,7 @@ import {
   type Presence,
   type Rect,
   type Room,
+  type RoutinePropState,
 } from "./office-model.ts";
 import { CHARACTER_FRAMES, type CharacterPose, type CharacterRole, type Facing } from "./pixel/characters.ts";
 import type { EmoteId } from "./pixel/emotes.ts";
@@ -1429,8 +1430,34 @@ interface DeskProps {
   unseen: boolean;
   /** The agent's tail ends in unread output: the desk keeps an envelope. */
   unread: boolean;
+  /** 该桌 agent 所属 bot 的例行道具状态（方案 A）；null=无信号，保持既有呼吸点。 */
+  routineProp: RoutinePropState | null;
   onPress: (agentId: string) => void;
 }
+
+/** 例行道具档位的颜色：done 绿 / failed 警示-危险两档 / circuit 灰 / disabled 灰。 */
+export function routinePropColor(theme: PluginTheme, prop: RoutinePropState): string {
+  switch (prop) {
+    case "ok":
+      return theme.colors.statusSuccess;
+    case "soft-failed":
+      return theme.colors.statusWarning;
+    case "hard-failed":
+      return theme.colors.statusDanger;
+    case "circuit":
+    case "off":
+      return theme.colors.foregroundMuted;
+  }
+}
+
+/** 例行道具档位的读屏文案；与 office.a11y.join 拼在桌位标签后。 */
+const ROUTINE_PROP_A11Y: Readonly<Record<RoutinePropState, string>> = {
+  ok: t("office.routine.prop.ok.a11y"),
+  "soft-failed": t("office.routine.prop.soft.a11y"),
+  "hard-failed": t("office.routine.prop.hard.a11y"),
+  circuit: t("office.routine.prop.circuit.a11y"),
+  off: t("office.routine.prop.off.a11y"),
+};
 
 /**
  * The desk cell is the large target: two tiles by three, 64 by 96 px at 2×.
@@ -1453,6 +1480,7 @@ const DeskCell = memo(function DeskCell({
   still,
   unseen,
   unread,
+  routineProp,
   onPress,
 }: DeskProps) {
   const { agent, state } = node;
@@ -1470,9 +1498,10 @@ const DeskCell = memo(function DeskCell({
       accessibilityRole="button"
       accessibilityLabel={
         speaks
-          ? unread
-            ? fmt(t("office.desk.vacant.unread.a11y"), { label: characterLabel(agent, state) })
-            : fmt(t("office.desk.vacant.a11y"), { label: characterLabel(agent, state) })
+          ? (unread
+              ? fmt(t("office.desk.vacant.unread.a11y"), { label: characterLabel(agent, state) })
+              : fmt(t("office.desk.vacant.a11y"), { label: characterLabel(agent, state) })) +
+            (routineProp === null ? "" : t("office.a11y.join") + ROUTINE_PROP_A11Y[routineProp])
           : undefined
       }
       accessibilityState={{ selected }}
@@ -1529,6 +1558,61 @@ const DeskCell = memo(function DeskCell({
             <Sprite sprite={envelope} palette={palette} scale={scale} style={anchored(envelope, scale, envelope.width * scale / 2, envelope.height * scale)} />
           </View>
         ) : null}
+        {routineProp !== null && routineProp !== "off" ? (
+          // 例行档位点（方案 A）：桌位右上角，与既有状态点同尺寸；off 用 OFF 牌代替。
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              right: tilePx / 4,
+              top: tilePx / 4,
+              width: Math.max(4, tilePx / 4),
+              height: Math.max(4, tilePx / 4),
+              borderRadius: tilePx / 8,
+              backgroundColor: routinePropColor(theme, routineProp),
+              borderWidth: routineProp === "circuit" ? 1 : 0,
+              borderColor: routinePropColor(theme, routineProp),
+            }}
+          />
+        ) : null}
+        {routineProp === "off" ? (
+          // disabled OFF 牌：既有 tag 底座（零新 sprite 族），盖在桌位右上角。
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              right: tilePx / 4,
+              top: tilePx / 4,
+              borderRadius: 3,
+              borderWidth: 1,
+              borderColor: theme.colors.foregroundMuted,
+              backgroundColor: theme.colors.surface0,
+              paddingHorizontal: 3,
+            }}
+          >
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: Math.min(10, tilePx * 0.28), fontWeight: "700" }}>
+              {t("office.routine.offTag")}
+            </Text>
+          </View>
+        ) : null}
+        {routineProp === "circuit" ? (
+          // 熔断盖布：灰纱盖过桌面与显示器，桌仍在、活已停（零新 sprite 族，底座 View）。
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              borderRadius: tilePx / 4,
+              backgroundColor: theme.colors.surface0,
+              opacity: 0.65,
+              borderWidth: 1,
+              borderColor: theme.colors.foregroundMuted,
+            }}
+          />
+        ) : null}
         {vacant ? (
           // On the chair row, clear of the monitors of the desks in the next row.
           <View
@@ -1568,6 +1652,7 @@ const DeskCell = memo(function DeskCell({
   before.still === after.still &&
   before.unseen === after.unseen &&
   before.unread === after.unread &&
+  before.routineProp === after.routineProp &&
   before.onPress === after.onPress,
 );
 
@@ -1735,6 +1820,8 @@ export interface OfficeSceneProps {
   bubbles: ReadonlyMap<string, BotBubble>;
   /** Agents whose tail ends in unread output: their desk keeps an envelope. */
   unread: ReadonlySet<string>;
+  /** 各 bot 的例行道具状态（方案 A）：botId → 档位；只有例行桌消费，缺省不画。 */
+  routineProps?: ReadonlyMap<string, RoutinePropState> | null;
   selected: string | null;
   /** When set, everyone outside it is dimmed in place. */
   highlighted: ReadonlySet<string> | null;
@@ -1762,6 +1849,7 @@ export function OfficeScene({
   presences,
   bubbles,
   unread,
+  routineProps = null,
   selected,
   highlighted,
   still: reduced,
@@ -1947,6 +2035,8 @@ export function OfficeScene({
                 still={reduced}
                 unseen={seen !== null && !seen.has(office.roomOf.get(desk.agentId) ?? "")}
                 unread={unread.has(desk.agentId)}
+                // D1（advisor-2）：bot 维度聚合成立，但贴图只画例行桌（botRoleOf=routine）——primary/delegated 桌位不重复。
+                routineProp={botRoleOf(node.agent) === "routine" ? routineProps?.get(botOf(node.agent) ?? "") ?? null : null}
                 onPress={onSelect}
               />
             );

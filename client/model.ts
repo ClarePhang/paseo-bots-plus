@@ -434,12 +434,14 @@ const teamRoomPrefix = "team:";
  * Groups roots by the bot each chat agent belongs to — or, when that bot
  * carries a `team` that is on the list, by that team: every bot of one team
  * shares a single `team:<id>` room named after it. Groups needing attention
- * come first.
+ * come first. `boost` 是例行熔断中的 bot 集合（office-model 的 circuitOpenBots，
+ * 02 §3.9.2 方案 A）：熔断并入最高档，team 房间里任一成员熔断即整房置顶。
  */
 export function groupByBot(
   roots: CrewNode[],
   bots: ReadonlyMap<string, BotSummary> | null,
   teams: ReadonlyArray<TeamRef> | null = null,
+  boost: ReadonlySet<string> | null = null,
 ): BotGroup[] {
   const teamById = teams ? new Map(teams.map((team) => [team.id, team])) : null;
   const buckets = new Map<string, CrewNode[]>();
@@ -470,7 +472,11 @@ export function groupByBot(
     });
   }
   const urgency = (group: BotGroup) =>
-    group.counts["needs-input"] > 0 ? 0 : group.counts.failed > 0 ? 1 : 2;
+    group.counts["needs-input"] > 0 || (boost !== null && group.roots.some((root) => boost.has(botOf(root.agent) ?? "")))
+      ? 0
+      : group.counts.failed > 0
+        ? 1
+        : 2;
   const latest = (group: BotGroup) =>
     Math.max(...group.roots.map((node) => Date.parse(activityAt(node.agent))));
   return groups.sort((a, b) => urgency(a) - urgency(b) || latest(b) - latest(a));

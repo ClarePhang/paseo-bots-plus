@@ -121,4 +121,20 @@ describe("office team room", () => {
       assert.ok(desk.cell.x >= (layout.rooms[0]?.x ?? 0) && desk.cell.y >= (layout.rooms[0]?.y ?? 0));
     }
   });
+
+  it("R5: circuit-open member (boost by botId) boosts the whole team room to top urgency", () => {
+    const bots = new Map([bot("b1", "t1"), bot("b2", "t1"), bot("b3", null)]);
+    // boost 语义（office 线实现）=熔断 botId 集合；team 房任一成员命中→整房 urgency 0（roots.some(boost.has)）。
+    const boost = new Set(["b1"]);
+    const groups = groupByBot(
+      rootsOf([chat("b1-chat", "b1"), chat("b2-chat", "b2"), chat("b3-chat", "b3")]),
+      bots,
+      [team("t1", "b1", "b2")],
+      boost,
+    );
+    const teamRoomIndex = groups.findIndex((g) => g.workspaceId === "team:t1");
+    const soloIndex = groups.findIndex((g) => g.workspaceId === "b3");
+    assert.ok(teamRoomIndex >= 0 && soloIndex >= 0);
+    assert.ok(teamRoomIndex < soloIndex, "boost 后 team 房（任一成员熔断）应排在普通 solo 房（urgency 2）之前");
+  });
 });

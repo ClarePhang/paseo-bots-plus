@@ -113,6 +113,32 @@ export const teamsArchiveRpc = defineRpc({
   output: z.object({ ok: z.boolean() }),
 });
 
+/** ── routines.status / runs.tail（P3b 前置：稿二方案 A 数据源+方案 C 公告板数据源；02 §3.6 登记）── */
+const routineStatusSchema = z.object({
+  botId: z.string(),
+  routineId: z.string(),
+  state: z.enum(["queued", "running", "done", "failed", "skipped", "interrupted", "circuit-open", "disabled"]),
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  stopReason: z.string().nullable(),
+  bridgeStopReason: z.string().nullable(),
+  consecutiveFailures: z.number().int(),
+  lastFailureSig: z.string().nullable(),
+  writeOccurred: z.boolean(),
+});
+
+export const routinesStatusRpc = defineRpc({
+  name: "routines.status",
+  input: z.object({ botId: z.string().nullable().default(null) }),
+  output: z.object({ routines: z.array(routineStatusSchema) }),
+});
+
+export const runsTailRpc = defineRpc({
+  name: "runs.tail",
+  input: z.object({ botId: z.string(), routineId: z.string(), limit: z.number().int().min(1).max(100).default(20) }),
+  output: z.object({ runs: z.array(routineStatusSchema.extend({ runId: z.string() })) }),
+});
+
 /** ── flags.list/set ── */
 export const flagsListRpc = defineRpc({
   name: "flags.list",

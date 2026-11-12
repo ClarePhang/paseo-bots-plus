@@ -1,5 +1,6 @@
 import type { PaseoAgent } from "@getpaseo/client";
 import { PROPS, PROP_USES } from "./pixel/props.ts";
+import { FEED_CAP } from "./feed-plan.ts";
 // The crew model's formal home is `client/model.ts` (agent-lobby@0.1.6
 // `client/model.ts` ported, plus the v1.5.1 bot=room mapping); the inline copy
 // that stood here is gone.
@@ -1202,4 +1203,205 @@ export function sharePresences(
   after: ReadonlyMap<string, Presence>,
 ): ReadonlyMap<string, Presence> {
   return before ? shareEntries(before, after) : after;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 例行运行面（P3b：稿二方案 A 道具状态 + 方案 C 公告板；02 §3.9.2）
+// 数据源是 routinesStatusRpc / runsTailRpc 的行投影（shared/contracts.ts）；
+// 这里只做纯函数投影——不 import server，坏行整行丢弃，绝不让展示面崩溃。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 一行 run 记录：routinesStatus 的行没有 runId，runs.tail 的行多一个。 */
+export interface RoutineRunRecord {
+  readonly botId: string;
+  readonly routineId: string;
+  readonly state: RoutineRunState;
+  readonly startedAt: string | null;
+  readonly endedAt: string | null;
+  readonly stopReason: string | null;
+  readonly bridgeStopReason: string | null;
+  readonly consecutiveFailures: number;
+  readonly lastFailureSig: string | null;
+  readonly writeOccurred: boolean;
+  readonly runId?: string;
+}
+
+export type RoutineRunState =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "skipped"
+  | "interrupted"
+  | "circuit-open"
+  | "disabled";
+
+const RUN_STATES: readonly string[] = [
+  "queued",
+  "running",
+  "done",
+  "failed",
+  "skipped",
+  "interrupted",
+  "circuit-open",
+  "disabled",
+];
+
+/**
+ * 桌上状态道具的五档：done 绿 / failed 红（连续失败分轻重两档）/ circuit-open 灰 + 盖布 /
+ * disabled OFF 牌（02 §3.9.2）。`null` 是「无信号」：queued/running 保持既有呼吸点，
+ * skipped/interrupted 是噪声，不驱动贴图。
+ */
+export type RoutinePropState = "ok" | "soft-failed" | "hard-failed" | "circuit" | "off";
+
+/** 只有终态结果驱动贴图（贴图过滤锚：queued/running/skipped/interrupted 全部落 null）。 */
+const PROP_DRIVERS: readonly RoutineRunState[] = ["done", "failed", "circuit-open", "disabled"];
+
+/** 档位轻重：公告板与聚合都按它取最重一档。 */
+const PROP_SEVERITY: Readonly<Record<RoutinePropState, number>> = {
+  circuit: 4,
+  "hard-failed": 3,
+  "soft-failed": 2,
+  off: 1,
+  ok: 0,
+};
+
+/** 坏行容错：缺字段、类型不对、未知 state 的行整行丢弃。 */
+export function parseRoutineRunRecord(row: unknown): RoutineRunRecord | null {
+  if (typeof row !== "object" || row === null) return null;
+  const record = row as Record<string, unknown>;
+  if (typeof record.botId !== "string" || record.botId === "") return null;
+  if (typeof record.routineId !== "string" || record.routineId === "") return null;
+  if (typeof record.state !== "string" || !RUN_STATES.includes(record.state)) return null;
+  if (record.consecutiveFailures !== undefined && (typeof record.consecutiveFailures !== "number" || !Number.isFinite(record.consecutiveFailures))) return null;
+  const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
+  const failures = typeof record.consecutiveFailures === "number"
+    ? Math.max(0, Math.floor(record.consecutiveFailures))
+    : 0;
+  return {
+    botId: record.botId,
+    routineId: record.routineId,
+    state: record.state as RoutineRunState,
+    startedAt: text(record.startedAt),
+    endedAt: text(record.endedAt),
+    stopReason: text(record.stopReason),
+    bridgeStopReason: text(record.bridgeStopReason),
+    consecutiveFailures: failures,
+    lastFailureSig: text(record.lastFailureSig),
+    writeOccurred: record.writeOccurred === true,
+  };
+}
+
+/** failed 的连续失败分级：1–3 轻、4–9 重、≥10 熔断档（02 §3.9.2）。 */
+export function gradeFailure(consecutiveFailures: number): "soft-failed" | "hard-failed" | "circuit" {
+  const failures = Math.max(0, Math.floor(consecutiveFailures));
+  if (failures >= 10) return "circuit";
+  return failures >= 4 ? "hard-failed" : "soft-failed";
+}
+
+/** 最近一次 run 的道具档位；null=噪声或无记录，保持既有呼吸点。 */
+export function routinePropState(record: RoutineRunRecord): RoutinePropState | null {
+  if (!PROP_DRIVERS.includes(record.state)) return null;
+  switch (record.state) {
+    case "done":
+      return "ok";
+    case "disabled":
+      return "off";
+    case "circuit-open":
+      return "circuit";
+    default:
+      return gradeFailure(record.consecutiveFailures);
+  }
+}
+
+/** 一个 bot 的例行聚合：最重一档驱动该 bot 桌上贴图与公告；无信号=null。 */
+export interface BotRoutineStatus {
+  readonly botId: string;
+  readonly prop: RoutinePropState;
+  /** 携带最重一档的 routine（同档取结束更晚的）；明细卡按它拉 runs.tail。 */
+  readonly routineId: string;
+  readonly failures: number;
+}
+
+const endedMs = (record: RoutineRunRecord): number => {
+  const parsed = record.endedAt === null ? Number.NaN : Date.parse(record.endedAt);
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+/** bot 维度投影：该 bot 全部 routine 里最重的一档（同档取最近结束的一次）。 */
+export function botRoutineStatus(botId: string, routines: readonly RoutineRunRecord[]): BotRoutineStatus | null {
+  let worst: RoutinePropState | null = null;
+  let worstRecord: RoutineRunRecord | null = null;
+  for (const record of routines) {
+    if (record.botId !== botId) continue;
+    const prop = routinePropState(record);
+    if (prop === null) continue;
+    if (worst === null || PROP_SEVERITY[prop] > PROP_SEVERITY[worst]) {
+      worst = prop;
+      worstRecord = record;
+    } else if (PROP_SEVERITY[prop] === PROP_SEVERITY[worst] && endedMs(record) > endedMs(worstRecord as RoutineRunRecord)) {
+      worstRecord = record;
+    }
+  }
+  if (worst === null || worstRecord === null) return null;
+  return { botId, prop: worst, routineId: worstRecord.routineId, failures: worstRecord.consecutiveFailures };
+}
+
+/** 熔断中的 bot 集合（circuit-open，或 failed 连续失败≥10）：groupByBot 置顶档与红色置顶公告共用。 */
+export function circuitOpenBots(routines: readonly RoutineRunRecord[]): ReadonlySet<string> {
+  const open = new Set<string>();
+  for (const record of routines) {
+    if (routinePropState(record) === "circuit") open.add(record.botId);
+  }
+  return open;
+}
+
+/** 公告板上的一条 run 事件。 */
+export interface BoardEntry {
+  readonly key: string;
+  readonly botId: string;
+  readonly routineId: string;
+  /** 原始 run 状态（贴条读面用它；prop 是档位投影）。 */
+  readonly state: RoutineRunState;
+  readonly prop: RoutinePropState;
+  readonly endedAt: string | null;
+  readonly failures: number;
+  /** 熔断条：红底置顶（方案 C）。 */
+  readonly circuit: boolean;
+}
+
+/**
+ * 公告板数据映射：只留驱动贴图的终态事件（与贴图同一过滤），熔断条置顶，再按档位、
+ * 结束时间排；预算沿用 feed-plan 的 FEED_CAP=8。
+ */
+export function boardEntries(routines: readonly RoutineRunRecord[], cap: number = FEED_CAP): BoardEntry[] {
+  const entries: BoardEntry[] = [];
+  for (const record of routines) {
+    const prop = routinePropState(record);
+    if (prop === null) continue;
+    entries.push({
+      key: `${record.botId}/${record.routineId}`,
+      botId: record.botId,
+      routineId: record.routineId,
+      state: record.state,
+      prop,
+      endedAt: record.endedAt,
+      failures: record.consecutiveFailures,
+      circuit: prop === "circuit",
+    });
+  }
+  const byRecency = (a: BoardEntry, b: BoardEntry): number => {
+    const aMs = a.endedAt === null ? 0 : Date.parse(a.endedAt) || 0;
+    const bMs = b.endedAt === null ? 0 : Date.parse(b.endedAt) || 0;
+    return bMs - aMs;
+  };
+  return entries
+    .sort(
+      (a, b) =>
+        Number(b.circuit) - Number(a.circuit) ||
+        PROP_SEVERITY[b.prop] - PROP_SEVERITY[a.prop] ||
+        b.failures - a.failures ||
+        byRecency(a, b),
+    )
+    .slice(0, Math.max(0, cap));
 }

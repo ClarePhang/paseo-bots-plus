@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Scheduler, dueSlot, parseCron, type RoutineRef, type RunRecord, type SchedulerDeps } from "../server/scheduler.ts";
+import { Scheduler, dueSlot, parseCron, tailRuns, type RoutineRef, type RunRecord, type SchedulerDeps } from "../server/scheduler.ts";
 import { tailLines } from "../server/audit.ts";
 import { readJson, writeJsonAtomic } from "../server/storage.ts";
 
@@ -783,4 +783,28 @@ test("routineInventory：corrupt/no-chat bot 不清闩（L7 闭合回归）", as
   await scheduler.tick();
   st = await readJson<{ latchCleared: boolean }>(stateFile);
   assert.equal(st?.latchCleared, true, "显式 enabled=false 清闩");
+});
+
+test("tailRuns：跨日倒序聚合+limit 截断+坏行跳过+目录缺失空数组（第 17 RPC 数据源）", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bp-tail-"));
+  // rows 元素=对象走 stringify；字符串元素原样落盘（坏行必须原样，stringify 会把它变成合法 JSON 字符串行）。
+  const mk = (day: string, rows: unknown[]) =>
+    fs.writeFile(path.join(dir, "b1", "r1", `${day}.jsonl`), rows.map((r) => (typeof r === "string" ? r : JSON.stringify(r))).join("\n"), "utf8");
+  const rec = (runId: string, state = "done") =>
+    ({ botId: "b1", routineId: "r1", runId, state, startedAt: null, endedAt: null, writeOccurred: false, stopReason: null, consecutiveFailures: 0 });
+  await fs.mkdir(path.join(dir, "b1", "r1"), { recursive: true });
+  await mk("2026-11-12", [rec("d2-run1"), rec("d2-run2", "failed"), "{broken json", rec("d2-run3")]);
+  await mk("2026-11-13", [rec("d3-run1"), rec("d3-run2", "circuit-open")]);
+  // 更早的文件名（倒序应最后读）
+  await mk("2026-11-11", [rec("d1-run1")]);
+  // state.json 不算 run 历史
+  await fs.writeFile(path.join(dir, "b1", "r1", "state.json"), "{}", "utf8");
+
+  const all = await tailRuns(dir, "b1", "r1", 100);
+  assert.deepEqual(all.map((r) => r.runId), ["d3-run2", "d3-run1", "d2-run3", "d2-run2", "d2-run1", "d1-run1"], "新日在前、同日新行在前、坏行跳过");
+  assert.equal(all[0]!.state, "circuit-open");
+  const capped = await tailRuns(dir, "b1", "r1", 2);
+  assert.deepEqual(capped.map((r) => r.runId), ["d3-run2", "d3-run1"]);
+  assert.deepEqual(await tailRuns(dir, "b1", "r-none", 10), []);
+  assert.deepEqual(await tailRuns(dir, "b-none", "r1", 10), []);
 });

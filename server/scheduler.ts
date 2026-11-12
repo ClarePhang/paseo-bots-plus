@@ -790,3 +790,43 @@ export class Scheduler {
     return path.join(this.deps.runsDir, botId, routineId, `${now.toISOString().slice(0, 10)}.jsonl`);
   }
 }
+
+/** runs.tail 读层（第 17 RPC 数据源；稿二方案 C 公告板）：跨日文件按日名倒序聚合尾部 run 记录。
+ *  只读、无状态假设；坏行跳过（与 usage 同口径）；state.json 不算 run 历史。
+ *  R1：botId/routineId 即路径段——入口显式拒穿越（沿 teams.ts assertSafeId 惯例；跨插件裸 invoke 不经 client parse）。
+ *  R2：逐行白名单校验（合法 JSON 但 shape 不对/未知 state 的行丢弃——否则 client output.parseAsync 整包 reject）。 */
+const RUN_STATES: ReadonlySet<string> = new Set(["queued", "running", "done", "failed", "skipped", "interrupted", "circuit-open", "disabled"]);
+const SAFE_PATH_SEG = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export async function tailRuns(runsDir: string, botId: string, routineId: string, limit: number): Promise<RunRecord[]> {
+  if (!SAFE_PATH_SEG.test(botId) || !SAFE_PATH_SEG.test(routineId)) return [];
+  const dir = path.join(runsDir, botId, routineId);
+  let dayFiles: string[];
+  try {
+    dayFiles = (await fs.readdir(dir)).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort().reverse();
+  } catch {
+    return [];
+  }
+  const out: RunRecord[] = [];
+  for (const file of dayFiles) {
+    if (out.length >= limit) break;
+    let lines: string[] = [];
+    try {
+      const raw = await fs.readFile(path.join(dir, file), "utf8");
+      lines = raw.split("\n").filter((l) => l.trim().length > 0);
+    } catch {
+      continue;
+    }
+    for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
+      try {
+        const rec = JSON.parse(lines[i]!) as Partial<RunRecord>;
+        // R2：shape 白名单——合法 JSON 但不像 run 记录（或未知 state）→ 丢弃（防 client 整包 reject）。
+        if (typeof rec.runId !== "string" || typeof rec.state !== "string" || !RUN_STATES.has(rec.state)) continue;
+        out.push(rec as RunRecord);
+      } catch {
+        // 坏行跳过：run 历史是展示面，不让一行坏 JSON 拖垮公告板
+      }
+    }
+  }
+  return out;
+}
