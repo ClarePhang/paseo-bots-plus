@@ -1,4 +1,5 @@
 import type { PaseoAgent } from "@getpaseo/client";
+import { RUN_STATE_VALUES } from "../shared/contracts.ts";
 import { PROPS, PROP_USES } from "./pixel/props.ts";
 import { FEED_CAP } from "./feed-plan.ts";
 // The crew model's formal home is `client/model.ts` (agent-lobby@0.1.6
@@ -1236,16 +1237,7 @@ export type RoutineRunState =
   | "circuit-open"
   | "disabled";
 
-const RUN_STATES: readonly string[] = [
-  "queued",
-  "running",
-  "done",
-  "failed",
-  "skipped",
-  "interrupted",
-  "circuit-open",
-  "disabled",
-];
+const RUN_STATES: readonly string[] = RUN_STATE_VALUES;
 
 /**
  * 桌上状态道具的五档：done 绿 / failed 红（连续失败分轻重两档）/ circuit-open 灰 + 盖布 /

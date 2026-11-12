@@ -33,6 +33,7 @@ import {
   type ModelCatalog,
 } from "./editors/index.ts";
 import { Avatar } from "./avatar.tsx";
+import { TeamsSection } from "./teams-editor.tsx";
 import { Button, InputField, MenuProvider, SearchField, StatusBadge } from "./controls/index.ts";
 import { nativeTokens } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
@@ -183,11 +184,17 @@ function useModelCatalog(): ModelCatalog {
 export function BotsScreen({ theme, layout, client }: PluginScreenProps & { client: PluginClientContext }) {
   const bots = useRpcPoll(client, botsListRpc, {}, pollMs);
   const approvals = useRpcPoll(client, approvalsPendingRpc, {}, pollMs);
+  // Teams 区门控（F24，register-then-verify 口径沿 office-panel）：host 级 effective 30s 轮询，
+  // off=整体不渲染；teams.* RPC 只在 TeamsSection 挂载（即 F24 on）时发生。
+  const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
+  const f24On = flags.data?.flags.find((f) => f.id === "F24")?.effective ?? false;
   const list = bots.data?.bots ?? [];
   const sorted = [...list].sort((a, b) => Number(a.archived) - Number(b.archived) || a.id.localeCompare(b.id));
   const pendingCount = approvals.data?.cards.length ?? 0;
+  // T1（advisor-2）：MenuProvider 根挂载——TeamRow 的 kebab（useMenu）此前落默认空实现，编辑/归档全死路（同型 U 批 P0-1）。
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
+    <MenuProvider colors={theme.colors} compact={layout.compact}>
+      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
       <Pressable
         accessibilityRole="button"
         onPress={() => client.openScreen({ screenId: "approvals" })}
@@ -206,6 +213,7 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
         <Icon name="Stethoscope" size={16} color={theme.colors.foregroundMuted} />
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{t("bots.doctorEntry")}</Text>
       </Pressable>
+      {f24On ? <TeamsSection theme={theme} client={client} bots={sorted} /> : null}
       {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
       {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
       {bots.loading ? <Loading /> : null}
@@ -243,7 +251,8 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
       {!bots.loading && sorted.length === 0 && !bots.error ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.empty")}</Text>
       ) : null}
-    </ScrollView>
+      </ScrollView>
+    </MenuProvider>
   );
 }
 

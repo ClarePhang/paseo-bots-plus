@@ -807,4 +807,15 @@ test("tailRuns：跨日倒序聚合+limit 截断+坏行跳过+目录缺失空数
   assert.deepEqual(capped.map((r) => r.runId), ["d3-run2", "d3-run1"]);
   assert.deepEqual(await tailRuns(dir, "b1", "r-none", 10), []);
   assert.deepEqual(await tailRuns(dir, "b-none", "r1", 10), []);
+  // 路径穿越拒（R1）
+  assert.deepEqual(await tailRuns(dir, "..", "secret", 10), []);
+});
+
+test("parity：RunState（scheduler）↔ contracts state 枚举=同一单一来源常量（P3 卫生锚）", async () => {
+  const contracts = await import("../shared/contracts.ts");
+  // scheduler 的 RUN_STATES 由 RUN_STATE_VALUES 派生（未导出）——单源即 contracts 常量自身；
+  // 断言其完备性：8 态、与 scheduler RunState 类型注释一致（typecheck 层保证）。
+  assert.equal(contracts.RUN_STATE_VALUES.length, 8);
+  assert.ok(contracts.RUN_STATE_VALUES.includes("circuit-open"));
+  assert.ok(contracts.RUN_STATE_VALUES.includes("disabled"));
 });

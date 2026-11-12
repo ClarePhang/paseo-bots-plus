@@ -726,6 +726,7 @@ function Board({
         {entries.map((entry) => {
           const label = [
             nameOf(entry.botId),
+            entry.routineId,
             RUN_STATE_LABEL[entry.state],
             entry.failures > 0 ? fmt(t("office.board.failures"), { count: entry.failures }) : null,
             entry.endedAt === null ? null : formatAge(entry.endedAt, now),
@@ -740,7 +741,7 @@ function Board({
                 fmt(t("office.board.strip.a11y"), { name: nameOf(entry.botId), state: RUN_STATE_LABEL[entry.state] }) +
                 (entry.circuit ? t("office.a11y.join") + fmt(t("office.board.circuit"), { count: entry.failures }) : "")
               }
-              onPress={() => onOpen({ botId: entry.botId, routineId: entry.routineId, name: nameOf(entry.botId) })}
+              onPress={() => onOpen({ botId: entry.botId, routineId: entry.routineId, name: `${nameOf(entry.botId)} · ${entry.routineId}` })}
               style={{ minHeight: 36, justifyContent: "center" }}
             >
               <View

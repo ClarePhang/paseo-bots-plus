@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { botSchema, type Bot } from "../shared/bot-schema.ts";
 import { botsGetRpc, botsUpdateRpc } from "../shared/contracts.ts";
-import { createWriteQueue } from "../client/editors/write-queue.ts";
+import { createWriteQueue, isRevisionConflict } from "../client/editors/write-queue.ts";
 
 /**
  * R 批 LV-4 锚：no-op 提交（patch 应用后与 current 深等）不发 bots.update、不占一次
@@ -113,3 +113,9 @@ describe("write queue no-op commit", () => {
     assert.strictEqual(calls.get, 3);
   });
 });
+
+ it("isRevisionConflict：teams.update 报错文案命中（F24-UI 指纹锚）", () => {
+    assert.equal(isRevisionConflict(new Error("Request failed: teams.update 乐观锁冲突：team=alpha expected=1 actual=2")), true);
+    assert.equal(isRevisionConflict(new Error("teams roster 校验失败（team=alpha）：memberIds 不存在或已归档：bot-9")), false);
+    assert.equal(isRevisionConflict(new Error("team 已归档，拒绝修改：alpha")), false);
+  });

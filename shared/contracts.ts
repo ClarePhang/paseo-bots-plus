@@ -114,10 +114,13 @@ export const teamsArchiveRpc = defineRpc({
 });
 
 /** ── routines.status / runs.tail（P3b 前置：稿二方案 A 数据源+方案 C 公告板数据源；02 §3.6 登记）── */
+/** run 状态单一来源（scheduler RunState 与本 schema 共用——parity 锚即同一常量）。 */
+export const RUN_STATE_VALUES = ["queued", "running", "done", "failed", "skipped", "interrupted", "circuit-open", "disabled"] as const;
+
 const routineStatusSchema = z.object({
   botId: z.string(),
   routineId: z.string(),
-  state: z.enum(["queued", "running", "done", "failed", "skipped", "interrupted", "circuit-open", "disabled"]),
+  state: z.enum(RUN_STATE_VALUES),
   startedAt: z.string().nullable(),
   endedAt: z.string().nullable(),
   stopReason: z.string().nullable(),

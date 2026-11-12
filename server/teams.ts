@@ -143,13 +143,17 @@ function assertMemberUniqueness(file: TeamsFile, selfId: string, memberIds: read
   if (overlap.length) throw new Error(`bots 已属其它未归档 team：${overlap.map((m) => `${m}→${taken.get(m)}`).join(", ")}`);
 }
 
-/** T7：只读投影路径的容错读（teams 是附加数据、registry 才是权威）——损坏/非法 → EMPTY+breadcrumb，
- * bots.list/relay 不因 teams 拖垮；写路径保持严格（readTeams）。 */
+/** T7：只读投影路径的容错读（teams 是附加数据、registry 才是权威）——损坏/非法 → EMPTY+warn（节流：同文件 5min 一次，防 5s 轮询刷屏）；写路径保持严格（readTeams）。 */
+let lastTeamsWarnAt = 0;
 export async function readTeamsSafe(dataRoot: string): Promise<TeamsFile> {
   try {
     return await readTeams(dataRoot);
   } catch (error) {
-    console.warn(`[teams] teams.json unreadable, projecting empty: ${error instanceof Error ? error.name : "unknown"}`);
+    const now = Date.now();
+    if (now - lastTeamsWarnAt > 5 * 60_000) {
+      lastTeamsWarnAt = now;
+      console.warn(`[teams] teams.json unreadable, projecting empty: ${error instanceof Error ? error.name : "unknown"}`);
+    }
     return EMPTY_TEAMS_FILE;
   }
 }

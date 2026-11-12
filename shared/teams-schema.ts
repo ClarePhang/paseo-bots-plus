@@ -2,9 +2,12 @@
  *  铁律：roster 校验失败即拒（memberIds 必须指向存在且未归档的 bot；leadId ∈ memberIds）；id 即路径/展示键。 */
 import { z } from "zod";
 
+/** team id 即路径/展示键：SAFE regex 单源（client 编辑预检与 server 运行时共用）。 */
+export const TEAM_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
 export const teamSchema = z
   .object({
-    id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/, "team id 只允许安全字符（路径段）"),
+    id: z.string().regex(TEAM_ID_PATTERN, "team id 只允许安全字符（路径段）"),
     name: z.string().min(1).max(80),
     /** 图标：UI 可渲染的短标识（emoji/图标名），≤64；不存远程 URL（红线⑥数据面）。 */
     logo: z.string().max(64).nullable().default(null),

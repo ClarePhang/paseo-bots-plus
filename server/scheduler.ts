@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { ProposalsPort } from "../shared/ports.ts";
 import { cronMatches, parseCron } from "../shared/cron.ts";
+import { RUN_STATE_VALUES } from "../shared/contracts.ts";
 import { appendAudit } from "./audit.ts";
 import { appendLine, readJson, writeJsonAtomic } from "./storage.ts";
 
@@ -795,7 +796,7 @@ export class Scheduler {
  *  只读、无状态假设；坏行跳过（与 usage 同口径）；state.json 不算 run 历史。
  *  R1：botId/routineId 即路径段——入口显式拒穿越（沿 teams.ts assertSafeId 惯例；跨插件裸 invoke 不经 client parse）。
  *  R2：逐行白名单校验（合法 JSON 但 shape 不对/未知 state 的行丢弃——否则 client output.parseAsync 整包 reject）。 */
-const RUN_STATES: ReadonlySet<string> = new Set(["queued", "running", "done", "failed", "skipped", "interrupted", "circuit-open", "disabled"]);
+const RUN_STATES: ReadonlySet<string> = new Set(RUN_STATE_VALUES);
 const SAFE_PATH_SEG = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
 export async function tailRuns(runsDir: string, botId: string, routineId: string, limit: number): Promise<RunRecord[]> {
