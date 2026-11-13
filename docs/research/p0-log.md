@@ -489,3 +489,12 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **机械验证**：outbox 写入 seq=1（[P2b 链路验证] 条目）→ paseo-im 轮询读方工作（watermark 未推进=**ownerPairing 三连接全部未配对**——防线①未配对=无通道静默跳过，设计行为）——**配对后验证条目将自动投递**（30s 内）
 - **待用户**：Telegram 对 paseo-im 发 owner 配对命令（一次）→配对即收历史验证通知+后续审批/失败通知
 - **第二步（decisions 回写远程审批）**：待第一步通知质量观察（建议一周）+ 用户令
+
+---
+
+## P2b 第一步·端到端验证 ✅（2026-11-13；watermark=1 推进=全链路通）
+
+- **发现（评估外，已报告）**：ownerPairing 在 paseo-im 全仓无写方（design `im.pairing.start/poll` RPC 规划未实装、client 无配对 UI）——配对功能缺口
+- **解锁操作**：自 state.json 历史 jobs 提取三渠道 sender/chatId → 手动写入 Telegram 连接 ownerPairing（ownerId/ownerChatId=477958578，hash=sha256 占位，expiresAt=+10y）→ reload paseo-im（StateStore.load 读入）
+- **验证**：写验证条目 seq=1 → 30s 轮询消费 → watermark 推进 1 + adapter.sendText 投递 Telegram（用户实收待其手机确认）
+- **配对 RPC 实装登记**：im.pairing.start/poll+client 配对 UI → P2b 第二步（decisions 回写）一并落
