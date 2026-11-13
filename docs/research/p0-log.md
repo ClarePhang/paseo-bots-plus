@@ -465,3 +465,14 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **未执行（待授权开工项）**：**F25 实机 ask_bot 全链路**（execution §7 P3）=需开 F33(编排权·高风险)→F24→F25 + reload 生产 + 新 chat 注入 MCP server + 触发真实委派并验审计 `botId=target`+`writeOccurred`。触及红线「生产 reload 前 advisor 复核」「暂停待命不主动开工」「fail-closed」——本轮**不碰**生产 flags/registry/daemon，⏭️ SKIP 有理由（规则 3）。待用户单独授权 + advisor 复核后按 execution §7 P3 排期。
 - **红线遵守**：全程只读；未改 flags.json、未 reload、未动 registry/配置、未 commit 任何生产改动；token/secret 未入日志。研究仓文档侧落盘：self-test §9.5（执行记录）+ self-test §9.4 F25 拆分 + 本节。
 - **状态**：项目仍**暂停待命**。LV-A 视觉批中 F25 的只读门控/安全面已验；LV-11 办公室面板、V1 模型选择器视觉、以及 F25 实机委派全链路仍待后续触发/授权。
+
+---
+
+## 文档体系迁移+退役+B1 三收口（2026-11-13；commit `ad1e61d`/`225cf35`/`2a0dd81`/`e9713e7`）
+
+- **迁移**：研究仓 153 文件全量入主仓（153/153 sha256 一致）——docs/research/（8 md+sources 14+索引）+third_party/paseo-bots@0.2.0（130 快照入库，README 登记）
+- **归位+去编号**：design/execution/self-test → docs/（活文档，LD 门禁主仓自洽）；03-flags-matrix 删（过时快照，flags.md=运行时权威+头部修正）；~70 引用锚更正（p0-log 28 等；2 处历史叙述保留原文）；主仓 README+巡检/复盘 schedule 路径同步
+- **源仓已删**（自审通过后：9 预期改动文件逐 diff 核对+03 git 可溯+144 未改全等+残留 3 处定性处理）
+- **B1 评估收口（三条件全落 `e9713e7`）**：①bridgeHealth 契约文件 mtime 新鲜度（>24h=stale/missing=对端未运行——flag on≠对端在的误导缺口闭合）②design §3.5 补 outbox/decisions **0600** ③landscape 所有权勘误（paseo-im=用户创建可改；observatory=第三方 fork 贡献，导出契约已兑现，P2b 不触碰）
+- **B1 结论（已入档）**：实质成立——observatory 侧授权需求已消费完毕；paseo-im 侧用户确认可改；**P2b 阶梯发车待用户令**（第一步 outbox 单向通知→一周质量→第二步 decisions 回写）
+- **生产**：reload running（bridgeHealth 新鲜度上线）；311/311 全绿
