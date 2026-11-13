@@ -1,0 +1,41 @@
+# [source] ScoutTrio1 — OpenMausBot / nanoMuse / dsh-superagent-prototype
+
+- 采集：2026-11-10，只读 scout
+- 证据方式：GitHub API（api.github.com）全程 403（站点级限流，重试 3 次不变），存在性与元数据改由 web_search + 直接读取 github.com 仓库页 + raw.githubusercontent.com 原始文件取证。三仓库**全部存在**。
+
+## milind-soni/OpenMausBot
+
+- **存在性**: CONFIRMED；证据：仓库页 HTTP 200 直读，web_search 命中 releases（最新 v0.1.144，发布于 2026-11-06）与 GHCR 容器包（`openmausbot`，访问时 39 分钟前刚发布）
+- **元数据**: stars **19.9k** / forks 2.7k / watchers 49 / commits 9,397 / language TypeScript(strict) / license Apache-2.0（`enterprise/` 目录除外，source-available 单独许可，删掉该目录即纯 OSS 版）/ default_branch main / 未 archived。最新 release 2026-11-06，容器镜像持续发布，活跃度极高（issue 350 open、PR 172 open，PR 编号已到 #4173+）。曾用名 OpenGrokBot
+- **定位**: "开源版 Grok Bot"——Telegram 风格聊天 App，侧栏每个 bot 是一个真 agent（底层跑本机的 claude/codex/grok CLI），各有性格/模型/云电脑/连接应用。对标 Meta Muse、OpenAI dots、Manus Cue
+- **架构**: 双进程。① React 19 + Vite + Tailwind App（127.0.0.1:5199），无自有 transport，只发 typed HTTP 命令 + 消费一条 SSE 事件流；② harness server（127.0.0.1:8799），拥有全部 agent 进程，把各家 CLI 原生协议归一化为 canonical runtime event stream（按线程落 NDJSON）。核心模块：`server/index.ts`（bots/turns/审批/模型目录/computer 生命周期）、`server/drivers/`（驱动 SPI，`contracts.ts` 故意很小）、`server/tts/`（语音）、`src/`（聊天壳，单 reducer）、`electron/`（三平台壳）、`relay/`、`companion/`、`connector/`、`skills/`、`evals/`、`third_party/cua-driver/`。云电脑用 Boat(boat.dev)，应用连接用 Composio（500+ app），本机控制用 Cua Driver
+- **特性清单**: 每 bot 独立模型/性格，会话中可换模型；每 bot 一台计算机（云桌面实时预览/浏览器接管/指向本机）；审批卡（shell/文件编辑/提问 → Allow/Deny/聊天内作答）；channels（每通道独立 transcript/共享指令/工作目录/成员表）；小模型快速路由（Cloudflare Workers AI/Jev/OpenRouter，几百毫秒选 bot，不确定回退 room lead）；Markdown+YAML frontmatter 单文件安装整个团队（BotMRR 市场 + 本地导入 + GitHub URL）；部门整体分享文件（导入默认 Ask、skills 关、routines paused，自动剥离疑似 secret）；语音（ElevenLabs/Fish Audio/Grok/Mac 内建/本地 Chatterbox，TTS 前先把 markdown 重写成适合念的文本）；触发器（聊天一句话建 schedule/webhook，`trigger` 工具 + live 卡片 Edit/Pause/Undo）；MCP stdio server 供外部客户端编排；headless CLI `openmausbot`（`team apply`、`run --json`、退出码可分支）；手机配对（QR/Tailscale/反代）；npm 全局安装 `npx openmausbot` 即起
+- **开关与默认值**: analytics 默认开、设置里一键关（docs/analytics.md 列出全部事件）；凭证全部可选（不填也能本地聊）；本机控制需显式 opt-in，Ubuntu Wayland 上 fail-closed 直接禁用（safety gate issue #345）；webhook receiver 默认 127.0.0.1:8800，只暴露 `/health` + secret `/hooks/*`；secret 一次性展示+可 rotate；API key 明文存 `config.json`(0600)
+- **优点/缺点/风险**: 优点——driver SPI 极小（加 provider = 一个文件+一行注册；ACP CLI 或 OpenAI 兼容端点零代码接入）、隐私边界清晰（`~/.openmausbot`）、文档纪律好。缺点——单维护者主导、版本迭代极快（0.1.107→144 数日间）；Windows 安装器未签名；深度依赖 Boat（付费）/Composio 两个第三方 SaaS。风险——API key 明文落盘；本机 host control 的安全边界仍有关闭中的 issue
+- **可借鉴**: ① 驱动 SPI 模式：`contracts.ts` 小接口 + `drivers/` 一文件一 provider + 一行注册。② UI 零 transport：全部 typed HTTP 命令 + 单条 SSE 流折入 state，server 端把各家 agent 协议归一成统一事件流（NDJSON 落盘）。③ secrets write-only——UI 永远只见 "configured" 布尔。④ 聊天内一句话创建 trigger/schedule + live 卡片（Edit/Pause/Undo/Run now），interval 对齐起始时间且上轮未完自动跳过防队列堆积。⑤ webhook receiver 独立端口、只暴露 `/health`+`/hooks/*`、secret 一次性展示——安全样板。⑥ 团队包：Markdown+YAML frontmatter 单文件，导入默认全部关闭+凭证剥离，天然适合 workspace/plugin 模板分发。⑦ 有界 MCP 控制面：给外部 agent 编排 bot 的工具集故意不暴露审批授权/删除/凭证/computer 生命周期。⑧ headless CLI + `--json` + 退出码，供 CI 调度。
+
+## nano-muse/nanoMuse
+
+- **存在性**: CONFIRMED；证据：org 页 `github.com/nano-muse` HTTP 200（Location: China，官网 nanomuse.cn）；仓库页直读 200；README/news 显示 2026-09-25 首发、2026-10-13 破 1k star、2026-10-21 破 2k star
+- **元数据**: stars **3.4k** / forks 404 / watchers 11 / commits 2,634 / 多语言（Python + Swift + Kotlin + TS）/ license **GPL-3.0-or-later** / main / 未 archived。首 release 2026-09-25，最新版 1.0.9 Tiller 隔数日一发。团队：浙江大学（Guangyi Liu 等），arXiv 论文 2610.08699
+- **定位**: 开源个人 agent，跑在自己的每台设备上：一个有名字有形象（默认小龙）的 agent，做事而非答问，App 关了也继续干活，不可逆动作先请示。手机/桌面/网页/自建 relay 全在一个仓库
+- **架构**: 每台设备各自跑 agent：手机 = 改造的 OpenMinis 1.13（git subtree，Alpine + proot 内含 shell/browser/MCP）；桌面 = DeepSeek Harness 插件（`harness/dsh-nanomuse`，TS+React 客户端）+ Electron 壳（`harness/desktop`）+ Python 手脚运行时（`nanomuse/`：`computer/operator.py` 移植自 UI-TARS-desktop，`phone/operator.py`，`memory/`，`triggers/`，`goals/`，`skills/`，`avatar/`）；web 控制台 `web/`（Vite+React，构建产物提交进 `nanomuse/server/static/`）；relay `cloud/`（FastAPI+SQLite，登录/模型额度/hub/会话同步/管理台）。三协议文档化：Hub frames（`/v1/hub`）、会话同步与账号、operator（手脚操作）
+- **特性清单**: 跨设备（手机上说、PC 上跑，`@Mac …` 前缀路由任务，审批回到手持设备）；关 App 照跑（goals 定时检查、routines、每晨 feed）；记忆 = 可读可编辑 Markdown（SOUL/USER/MEMORY/HEARTBEAT.md）+ `remember` 工具 + embedding 召回 + consolidation；不可逆动作先问（单次/本会话/永久三种授权粒度；登录/CAPTCHA 交给人点 Done 恢复）；手脚 = 手机屏幕 + 电脑屏幕（截图驱动，API 优先）；住进聊天 App（飞书/钉钉/企业微信/Telegram）；形象可自绘（图像模型 + 视频模型动起来）；25 个 provider 目录 + 自带 ChatGPT/Claude/Kimi 订阅登录 + nanoMuse Cloud 社区 relay 免费额度（Qwen3.6-27B）；自托管三条路（无服务器自带 key / `scripts/self-host.sh` 自建 relay / 自建 runtime）
+- **开关与默认值**: nanoMuse Cloud 可整体关掉作为模型来源；auto 模式下 taint rule（Sentinel）约束 shell/send_email；routines/triggers/goals 建立前先请示（1.0.4）；provider 缺图像/视频模型时对应功能自动关闭并明确告知；`{{vault:NAME}}` 占位符——secret 以占位符到达模型，永不原文
+- **优点/缺点/风险**: 优点——工程纪律罕见地严格（AGENTS.md 150 行上限、DCO、Conventional Commits、十语 README 同步、生成物一律脚本再生成+CI `--check`、上游 subtree 禁改包名）；隐私叙事完整（文本过 relay、文件截图留本地）。缺点——多端工程面巨大维护成本高；自认短板是手脚的 grounding 成功率与异常弹窗恢复。风险——**GPL-3.0 传染（借鉴机制思路无碍，直接拷代码有约束）**；社区 relay 免费额度靠开发者自费
+- **可借鉴**: ① Hub frames 协议：同账号多设备互为手脚、任务跨设备路由、审批回到发起设备（文档化+版本化+旧客户端保一版兼容）。② 四类触发器（邮件到达/日历临近/webhook/设备上线）+ goals 定时检查 + 晨报 feed。③ 记忆即 Markdown 文件（用户可读可编辑）+ 召回 + 整理流水线。④ 一切会动作的路径过单一 Sentinel 组件并带诚实 risk 标注，auto 模式叠加 taint 规则。⑤ provider 目录单一来源（providers.json）+ 脚本生成各端副本 + CI 字节一致性检查。⑥ 上游 subtree 纪律（新代码新文件/改动加标记注释/幂等 rebrand 脚本）。⑦ 自托管一条脚本（`self-host.sh --local` 带 TLS）三档部署。
+
+## deepseek-ai/dsh-superagent-prototype
+
+- **存在性**: CONFIRMED；证据：仓库页直读 200（21.8k stars）；`github.com/deepseek-ai/dsh-superagent` 直读返回 canonical 页 `dsh-superagent-prototype` → 证明两者是同一仓库的改名重定向，原名 dsh-superagent 创建于 2026-10-31；org 共 46 个公开仓库（含 deepseek-harness）
+- **元数据**: stars **21.8k** / forks 2.6k / watchers 165 / commits **1**（整库 squash 单 commit 推送）/ TypeScript / MIT / main / 未 archived。created 2026-10-31，发布极新
+- **定位**: 面向单个 GitHub 仓库的 proactive coding agent，打包为 DeepSeek Harness（DSH）bundle：监听 GitHub（可选飞书），被授权的人开口 → 开工单 → 独立 agent session+目录干活 → 回原会话交付（如 PR），web 面板显示需要人的事项。官方声明：研究原型、非官方产品、与论文实现不完全一致
+- **架构**: TS ESM 单包（tsdown 构建，vitest，仅 2 个运行时依赖 zod+proper-lockfile），peer 依赖 ~25 个 `@deepseek-ai/dsh-*` alpha 包。分层：`Runtime`（组合根，持目录锁）→ `Engine`（`src/core/engine.ts`，Triggers/Threads/Decisions/Tickets/Assignments 的唯一写者，全同步、每命令一事务）分五个单向依赖的 part（Intake/Evals/Tickets/Assignments/Replies）；端口化（Repositories/Policy/SourceScope/Assessor/Executor/Outbox）；`Store` = SQLite+目录锁；`Effects` = 持久副作用队列（assessment/launch/delivery/relay/notice/reply 六类，指数退避，事务内入队 commit 后执行）；`DshExecutor`（每 Ticket 一个 Session+目录+WorkerSlots 容量控制）；`MasterAssessor`（主会话评估主动候选）；`Policy`（gate 准入/revalidate Mandate 复验/admitsInferred 仅 auto+规则才主动接活；版本化+变更精确通知受影响 Ticket）；Source 插件协议（SourceKind/SourceContext，内置 GitHub+飞书，cookbook 教加新 Source）；web Panel+管理路由；Prompts 版本化。
+- **特性清单**: 核心哲学——"占人注意力尽量少，给人价值尽量多"：只在被要求或团队写下的规则允许时行动，只在必须有人行动或结果可用时说话；Eval→Decision（accept/stop/ignore/unavailable）→Ticket（Mandate 授权边界）→Assignment 全链路；Thread 跟随（PR 关闭自动结束 Ticket）、followup 归属与 handback、暂停/恢复时 deadline 平移；中断 Assignment 重启恢复；fixed refusal 一律 `UserError(code)` 面板按语言措辞；SETUP.md 由你的 coding agent 陪装（一次一问）；编号文档 000-008 按序递进
+- **开关与默认值**: Policy 有 `paused` 全局暂停（暂停期间 Eval 不超时、恢复后 deadline 顺延）；auto 模式 vs 非 auto（非 auto 下推断的接受只记 "would accept" 不执行）；每条授权规则可单独启用；settings 保存带 origin（panel/tool/sync），仅 panel 可改执行环境字段
+- **优点/缺点/风险**: 优点——领域建模和架构文档质量极高（单写者原则、事务+副作用队列、角色化 Pick 视图、固定错误码），是最干净的 "orchestrator for coding agents" 参考实现。缺点——单 commit 无法看演进史；深度绑定 DeepSeek Harness 私有生态（~25 个 alpha peer 包，脱离 DSH 不可运行）；自述代码风格不一致、含 bug。风险——部分论文设计未实现；alpha 依赖随时破坏兼容
+- **可借鉴**: ① **注意力经济学作为产品宪法**：agent 默认沉默，只在"必须有人行动/结果可用"时出声。② Engine 单写者+事务内入队副作用、commit 后执行 + Outbox 回执（waiting/behind/withdraw，3 次失败降级）——可靠投递样板。③ Mandate 授权边界对象：接受任务时把"谁授权、依据哪条规则、权限范围"固化为可复验的结构（policyChanged 时精确通知受影响工单而非全量刷新）。④ 每 Ticket 独立 Session+目录+WorkerSlots（人的消息可超 1 slot、唤醒优先于新启动）——多 bot 并发的资源治理。⑤ Thread 跟随语义：Ticket 订阅 PR/issue，宿主事件自动收敛工单，避免轮询。⑥ Eval 批处理+deadline+三次过期标记 `unavailable`，防触发器风暴。⑦ "agent 陪装"模式（SETUP.md 一次一问、先展示完整计划）。⑧ 固定错误码 `UserError(code)` + UI 层按语言措辞。
+
+## 横向一句话对比
+
+OpenMausBot 是**多 bot 聊天壳 + 本机 CLI 编排**（与 paseo 形态最接近，UX 机制最值得抄）；nanoMuse 是**多端个人 agent + 跨设备 hub**（跨端协议与工程纪律值得抄，GPL 注意传染）；dsh-superagent-prototype 是**单仓库 coding agent 的 orchestrator 参考实现**（领域建模/授权/副作用队列最值得抄，但绑死 DeepSeek Harness 生态，机制可借鉴、代码不可直接复用）。

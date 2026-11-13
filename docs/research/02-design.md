@@ -1,0 +1,456 @@
+# 02 · 架构与设计细节（design）
+
+> 引用约定：本文保留方案 v1.0 的 §2–§3 原节号；文内 "01/03/04" 指本目录其他编号文档；"sources/" 指原始证据存档。配套：03-flags-matrix（34 项矩阵，v1.2）、04-execution（依赖/工作量/执行）。
+
+## 2. 分层架构
+
+```mermaid
+graph TB
+  subgraph CLIENT["client/ — App 界面（RN 原语，桌面+移动+主题色）"]
+    UI1["Bots 面板 / 详情 / 聊天"]
+    UI2["Flag 设置（全局 + bot 级）"]
+    UI3["提案卡 / 审批卡 / 结果卡"]
+    UI4["Doctor 页（flag 状态/依赖/审计尾/熔断）"]
+  end
+  subgraph SERVER["server/ — daemon 子进程（唯一写者，D5/D8）"]
+    S1["registry：bot CRUD / 导入导出（上游兼容）"]
+    S2["flagEngine：解析 / 用量计数（F15）"]
+    S3["scheduler：routines（F05–F07）"]
+    S4["executor：label 会话（F02/F03）"]
+    S5["memory：MEMORY.md + 日志 + undo（F04）"]
+    S6["policyGate + approvals：分类→审计→动作（F08–F11）"]
+    S7["bridges：paseo-im / observatory / webhook（F17/F20/F21）"]
+    S8["library：技能/MCP + SHA 评审门（F12/F13）"]
+    S9["doctor：自检（F16）"]
+  end
+  subgraph SHARED["shared/ — zod 契约（client+server 共用）"]
+    Z1["BotSchema v1 / FlagDef / RPC 契约 / 事件"]
+  end
+  subgraph PLAT["Paseo 平台（实测 daemon 0.15.3）"]
+    P1["agents + labels"]
+    P2["daemon client 直连<br/>(paseo.pid + local-credential)"]
+    P3["workspaces / terminals"]
+    P4["MCP 注入（Paseo 工具）"]
+    P5["插件 SDK：defineSettings / RPC / 生命周期钩子"]
+  end
+  subgraph OWN["自有资产（桥层隔离 + 契约测试，D6）"]
+    O1["paseo-im：12 渠道"]
+    O2["agent-observatory：停因 / 需要处理"]
+    O3["ai-memory：显式读写"]
+  end
+  CLIENT -->|"RPC（zod 双端校验）"| SERVER
+  SHARED -.-> CLIENT
+  SHARED -.-> SERVER
+  S3 --> P2
+  S4 --> P1
+  S4 --> P3
+  S6 --> P4
+  SERVER --> P5
+  S7 --> O1
+  S7 --> O2
+  S5 --> O3
+```
+
+**层职责与边界**：
+
+| 层 | 职责 | 禁止事项 |
+|---|---|---|
+| client/ | 界面渲染、flag 设置 UI、审批交互 | 不直接碰文件/凭据；不跑调度逻辑 |
+| server/ | 全部状态写路径（唯一写者）、调度、审计、桥接 | 不绕过 policyGate 执行任何动作 |
+| shared/ | zod 契约与纯值 | 不 import Node/React 运行时 API（平台 SDK 边界规则） |
+| bridges/ | 对自有资产与外部面的适配 | 桥层故障不得拖垮核心环（异常吞掉+doctor 上报） |
+
+---
+
+## 3. 设计细节
+
+### 3.1 数据模型与存储布局
+
+**bot 数据模型 v1（YAML 示例；`=` 标注与上游 0.2.0 字段对齐，`←` 标注新增）**：
+
+```yaml
+id: bot_trend
+name: Trend Scout
+title: 每日情报采集              # = 上游 title
+description: 长简介，进 agent prompt   # = 上游
+avatar: { seed: trend, palette: 3, shape: rounded, imageUrl: null }  # = 上游
+hostId: null                    # = 上游（多 host 时 bot 跑在哪台 daemon）
+provider: custom-gateway            # = 上游 provider（与 model 分离，D10 一一对应）
+model: glm-5.3-flash              # = 上游 model
+schemaVersion: 1                  # ← v1.2：bot.json 结构版本（迁移依据）
+revision: 0                       # ← v1.3：乐观锁写版本（bots.update 校验用；与结构版本 schemaVersion 分离）
+workspaceId: null                 # ← v1.2（D3）：bot 专属 workspace（每 bot 一个）
+primaryChatId: null               # ← v1.2（D3）：主聊天 id（chat=带 label 的 agent；多聊天见下）
+modeId: null                    # = 上游（审批档位）
+thinkingOptionId: null          # = 上游
+soul: |                         # = 上游 soul；bots+ 追加工作区纪律条款：
+  …                             #   报告先落盘 / 数值程序化读取禁凭记忆 /
+                                #   同因失败第二次即固化脚本 / 承重声明同轮验证
+mcpServerIds: [fetch]           # = 上游（从共享库授权）
+alwaysAllow: ["fetch/get"]      # = 上游（精确到 "server/tool" 的免批表）
+skillIds: [poster-audit]        # = 上游（SHA 评审门）
+apps: []                        # = 上游 Composio toolkit slugs（F30 开时生效）
+appRules: {}                    # = 上游（tools: "all"|"read"|[]，account）
+voice: { name: null, readReplies: false }  # = 上游（F29 开时生效）
+providerOptions: {}             # ← v1.1（F03）：透传 provider 原生档位（Codex sandbox_mode / approval_policy 等）
+contactBots: ask                # = 上游（"ask"|"allow"|"off"，F25 用）
+dreamModel: null                # ← v1.1（F26）：记忆固化专用廉价模型（与主模型成本隔离）
+routines:                       # = 上游 discriminated union，新增两字段
+  - id: daily-digest
+    name: 日报采集
+    prompt: …
+    enabled: true
+    schedule: { daily: { time: "08:30", weekdays: [1,2,3,4,5] } }
+    # schedule 五态：daily{time,weekdays} | interval{minutes:15-1440} | once{at} | cron{五字段} | webhook{}
+    resultsChatId: chat_x       # = 上游（结果卡投递目标）
+    circuitBreaker: { maxConsecutiveFailures: 10 }   # ← OpenBot（F07）
+    lease: { interruptPolicy: manualRetry }          # ← openmuse/OpenDots（F19）
+playbooks: []                   # = 上游（triggers + instructions）
+cwd: null                       # = 上游
+pinned: false                   # = 上游
+archived: false                 # = 上游
+createdAt: …                    # = 上游
+updatedAt: …                    # = 上游
+flags: { F22: true }            # ← bot 级覆盖（键=FlagDef.id，F01…F34；仅允许覆盖，不允许新造 flag）
+channels: { telegram: { target: "@clare" } }  # ← F20 开时生效
+```
+
+**身份模型（v1.2，修正 D3 表述；v1.4 路径随存储边界更新）**：**bot = 配置记录**（`registry/<botId>.json`），不是 agent；每 bot 一个**专属 workspace**；每个 **chat = 一个带 `bots-plus.bot=<id>` label 的 agent**；`primaryChatId` 指向主聊天，多聊天（如 routine 结果线程）并存。~~README/01 中"bot=agent"为简写~~（**v1.3 起已废弃**：README D3 行与 01 证据表均已同步修正为"bot=配置记录"）。此模型支撑 F02（工作区）、F25（委派找 chat）、F26/F34（history 归属）。
+
+**存储布局（D5：每 bot 一目录；`$PASEO_HOME` = `/home/clare/.paseo`）**：
+
+```text
+$PASEO_HOME/plugin-data/bots-plus/
+  # —— 控制面（服务端专属；**不在 bot cwd 内**——同 UID 下非 OS 级隔离，见 §3.4/下方声明；v1.4 边界修正）——
+  settings.json            # defineSettings({id:"bots-plus", scope:"host", version:1}) 托管（botDefaults 等；**SDK 只暴露 read/subscribe，host flag 覆盖不在此**）
+  flags.json               # v1.4：host 级 flag 覆盖（控制面自有文件；SDK settings 无写方法）
+  registry/<botId>.json    # v1.4：bot 配置记录移入控制面（原 bots/<id>/bot.json；乐观锁 revision + schemaVersion）
+  journal/<botId>.ndjson   # v1.4：undo before 快照移入控制面（KEEP=200，沿上游 server/journal.ts——上游特意放 bot 目录外）
+  runs/<botId>/<routineId>/YYYY-MM-DD.jsonl  # v1.4：运行记录移入控制面（停因 + writeOccurred；对接 F17/F18/F19）
+  library.json             # 技能/MCP 共享库（含 reviewedSha 评审门，沿上游）
+  teams.json               # F24 团队（logo/leadId/memberIds/instructions，沿上游 TeamFile）
+  secrets/<id>.json        # 0600；write-only（UI 只见 configured 布尔）
+  audit/YYYY-MM/DD.jsonl   # F11 审计：append-only + 哈希链（prev-hash，防意外/局部篡改；不对抗同 UID 恶意 agent），审计行先于动作
+  refs/<botId>.json        # F26 lastReferencedAt（终审决策：控制面，防 bot 改写归档信号；memory 注入/读取时更新）
+  usage/YYYY-Www.jsonl     # F15 用量事件（v1.2 扩展 schema，见 03 固化管线）
+  # —— 数据面 = bot workspace cwd（P1-1 选项 a；仅 bot 可编辑内容）——
+  bots/<botId>/workspace/
+    memory/MEMORY.md       # F04/F26：索引 ≤200 行（dream-skill 策略；bot 可编辑=设计意图）
+    memory/topics/*.md     # 主题文件（5 类：纠错/偏好/决策/模式/事实）
+    memory/pitfalls/*.md   # F34：雷区地图
+    logs/chats/YYYY-MM-DD.md                     # F04 每日聊天日志（bot 侧，可重建）
+```
+
+**隔离声明（v1.4，存储边界修正后）**：bot 的 cwd = `bots/<botId>/workspace/`——**只有 memory（F04/F26 设计意图：bot 可编辑）与聊天日志在此**；**registry（`registry/<botId>.json`）、undo journal、run records 为服务端专属，bot 文件工具不可达**（v1.4 修复 advisor P0 阻断：否则 bot 可改 flags/alwaysAllow/providerOptions/soul 绕过 F08/F10/clamp，可重写 writeOccurred/undo）。同 UID 下仍是**逻辑隔离，非 OS 级安全隔离**（带 shell 的 agent 理论上可读 daemon 用户任意文件）——防误读靠边界+护栏，防恶意需后续容器/独立 UID；audit 哈希链不对抗同 UID 恶意 agent（链头可选锚独立 sink/签名，增强项）。
+
+**与上游 0.2.0 的导入导出映射（D10，v1.2 修正）**：字段一一对应（provider/model 拆分后与上游 schema 对齐）；上游 `routines[].schedule` 五态 union 原样兼容；导入时新增字段取默认值（circuitBreaker=10、lease=manualRetry、flags={}、channels={}）；导出时丢弃 bots+ 专有字段。兼容层放 `server/compat.ts`，**以上游真实导出样例做 golden fixture**（vendor 后从其源码/设置结构提取，不只自造往返）等值测试。
+
+### 3.2 特性开关框架（D4，F15，F16）
+
+```ts
+// shared/flags.ts
+const FlagDef = z.object({
+  id: z.string(),            // "F01" … "F34"
+  title: z.string(),
+  ring: z.enum(["core", "guard", "channel", "smart"]),  // 核心/守护/渠道/智能
+  default: z.enum(["on", "off"]),
+  requires: z.array(z.string()).default([]),  // 依赖的其他 flag（仅 flag id）
+  riskLevel: z.enum(["low", "medium", "high"]),
+  metrics: z.array(z.string()).default([]),   // v1.1：30 天核心行为指标（取数：usage/audit 事件；清单=03 矩阵末列）
+});
+```
+
+- **解析序与生效闭包（v1.3）**：`effective = requested && all(requires 的 effective)`——requires 未满足时，即使被显式置 on 该 flag **也不生效**，doctor 报 requiresUnmet（杜绝"关 F11 仍跑 F08/F09"）。
+- **requires 语义**：启用带未满足依赖的 flag 时**不自动级联开启**（fail-closed），doctor 报告缺口 + UI 提案卡提示，由用户显式开启依赖。
+- **kill-switch 语义**：OFF = 代码路径完全不启动（不建定时器/订阅/端口，不注册桥），数据保留。
+- **用量事件（F15，v1.3 对齐 03 schema）**：按 03「固化管线」的事件 schema 写 `usage/`（`event: enabled|triggered|disabled|metric` 等）；**判定规则以 03 固化管线为单一事实源**（30 天首评/60 天复评；四档量化；F26 预排晋级含 15 任务对照）。
+- **doctor（F16）**：`doctor.run` RPC 返回 `{ flags: [{id, effective, source, requiresUnmet}], auditTail, circuitStates, bridgeHealth }`；UI 呈现 + JSON 导出。
+
+### 3.3 调度与生命周期（F05–F07，F19）
+
+```mermaid
+stateDiagram-v2
+  state "Idle 空闲" as s0
+  state "Queued 排队" as s1
+  state "Running 执行" as s2
+  state "Skipped 跳过" as s3
+  state "Done 完成" as s4
+  state "Failed 失败" as s5
+  state "CircuitOpen 熔断" as s6
+  state "Disabled 停用" as s7
+  state "Interrupted 中断" as s8
+  s0 --> s1: 到达触发时刻
+  s1 --> s2: 上一轮已结束
+  s1 --> s3: skipIfRunning 且上轮未完（F06）
+  s3 --> s0: 记 skipped 计数
+  s2 --> s4: 正常结束
+  s2 --> s5: 出错（停因写运行记录，F17 消费）
+  s5 --> s1: 副作用前的失败→F18 自动重试（同因第二次→固化提案卡）
+  s5 --> s8: 副作用已发生→转人工（无隐式重试）
+  s5 --> s6: 连续失败达 10 次（F07）
+  s6 --> s7: 自动停用 + 提案卡通知
+  s2 --> s8: worker/daemon 崩溃，租约失效（F19）
+  s8 --> s1: 人工 Review 后显式 Retry（无隐式重试）
+  s4 --> s0
+```
+
+**五条铁律**（来源标注）：
+1. **skip-if-running**：scheduled/manual 例行运行在上轮未结束时跳过；webhook 例行允许多实例并发（上游语义，F06）。
+2. **熔断**：连败 10 次自动停用 + 提案卡；频率下限 15 分钟、每 bot 上限 20 个 routine（OpenBot 三参数，F07）。
+3. **无隐式重试**：不确定结果的外部写入后绝不自动补写；崩溃 → Interrupted，人工审阅副作用后显式 Retry（openmuse/OpenDots，F19）。**F18 自动重试仅适用于未产生副作用的失败**（v1.2 消解与铁律 3 的冲突）；**判定机制（v1.4 三层，修复预批盲区）**：① policyGate 在 permission.before 应答写请求时置位；② `permission.after` 对账逐条核销；③ **`turn.after` 对账时从 SDK history 扫描本回合写类工具兜底**——覆盖 F09 预批写工具（不经 permission.before）路径。F18 仅在 `writeOccurred=false` 时自动重试，否则转 Interrupted/人工。
+4. **租约**：每次运行持租约（executor 内存 + 运行记录落盘）；daemon 重启后从运行记录恢复状态判定，孤儿运行标 Interrupted。
+5. **启动模型（v1.2，B2 决策）**：scheduler **不依赖 App 连接**——插件加载即以 daemon client 直连（读 `paseo.pid` + `local-credential` 建长连，沿 paseo-im `server/daemon.ts` 先例；PaseoApi 无 schedules 命名空间，F05 为插件自建 tick）。**验收基准：daemon 重启且 App 未打开，routine 到点照触发**。
+
+### 3.4 安全与治理（D8，F08–F11，F23）
+
+```mermaid
+sequenceDiagram
+  participant B as Bot 工具调用（经平台）
+  participant P as Paseo 平台
+  participant G as policyGate（bots+ 插件）
+  participant A as 审计 JSONL
+  participant U as 用户（审批卡 / 平台审批 UI）
+  B->>P: 工具调用需审批
+  P->>G: agent.permission.before（notification）
+  G->>G: 读写分类+敏感级（未分类一律按 write）
+  G->>A: 先落审计行（应答前）
+  alt read 且在 alwaysAllow 白名单
+    G->>P: respondToPermission(allow)
+  else write / sensitive / 未知工具
+    G->>U: 审批卡（Allow once / Always allow 到 server/tool / Refuse）
+    U->>G: 决定（Always allow 写入 F09 白名单）
+    G->>P: respondToPermission(用户决定)
+  end
+  P->>P: 平台执行动作（**插件不执行工具**）
+  P->>G: agent.permission.after / turn.after（对账信号）
+  G-->>A: 结果回写审计
+  G-->>B: 结果进入回合（结果卡走 resultsChatId）
+```
+
+> v1.3 重画：插件**只应答权限、不执行工具**——唯一拦截点= `agent.permission.before` + `respondToPermission`；执行与回执都是平台行为，bots+ 经 `permission.after`/`turn.after` 对账。旧"run 级 policyGate 直接执行"图作废。
+
+- **fail-closed（策略判定层）**：缺配置/缺策略/规则报错一律拒绝（OpenBot 语义）；**执行层例外见下方 v1.2/v1.3 注记**——插件关闭/报错时请求留 UI 人工处理，预批工具照常执行。
+- **提案卡（F08）**：bot 在聊天中提出修改 bot/团队/routine/技能/MCP 时，生成提案卡，**批准前不生效**；批准/驳回本身写审计并回执到聊天（上游 issue #5 的修复）。
+- **secret write-only**：token/secret 存控制面 `plugin-data/bots-plus/secrets/<id>.json`（0600），UI 只见 configured 布尔；值**永不写入 prompt/agent 上下文**、不进审计（审计自动脱敏）。同 UID 文件系统可达性见 §3.1 隔离声明（逻辑隔离）。
+- **记忆域隔离（设计意图 + 逻辑隔离）**：记忆文件严格 per-bot + per-workspace（opendreams 跨项目污染 −20pp 实测教训）；v1.3 选项 a 后 memory 即 bot workspace 内文件（bot 可编辑，F04/F26 依赖）；跨 bot 读取靠目录分离——逻辑隔离，非 OS 级边界。
+- **F23 出站敏感信息检查**（默认关；**v1.2 移交 paseo-im 发送侧承载，v1.3 删旧扫描表述**）：bots+ 经版本化 target 下发 `sensitiveCheck` 开关与规则（密钥形态/内网地址正则+熵扫描），paseo-im 发送前执行并回执拦截事件（拦为提案卡）；观察误报率后再默认开。
+
+**v1.1 注记（吸收 DeepSeek 备选方案，评估结论见 04-execution 附录 B）**：
+
+- **风险三级**：读写二分上叠加 `sensitive` 档（发消息/删除/支付类）：强制询问 + 审批卡标注评级（safe/moderate/sensitive）与推荐决策；策略文件粒度细化到 `(tool, 参数模式, botId)`。
+- **auto-deny（可选，默认关）**：`agent.permission.before` 是 notification 不能阻塞"到达用户"，但插件可经 SDK `respondToPermission` **自动应答**（paseo-bots 自动放行同机制，sources/scout-1）。sensitive 类可配置插件自动拒绝；因与用户审批 UI 竞态，默认关、显式开启。（本条原仅"拒绝放宽 providerOptions"的 clamp 表述，**v1.3 已扩为三条规则，见 v1.3 注记**）
+- **钩子名勘误（P1 实现依据）**：以 paseo.sh/docs/plugins/hooks（0.14 起 `server.addHook` API）为准——现行名 `agent.turn.before / agent.turn.after / agent.permission.before / agent.permission.after`；上游 paseo-bots 用的 `turn_started/turn_ended/permission_requested` 是 0.9.2 旧名。**`agent.turn.after` 的 `timeline` 字段已废弃恒空**，取历史一律走 SDK——上游 issue #7（routine 卡正文恒空）即此根因。
+- **平台原生能力注记（v1.3 改写）**：`agent.create.before` 只能改**调用方提供**的全局 config（payload 拿不到 bot 身份），**不能按 bot 区分**；per-bot 的 systemPrompt（=soul）/toolPolicy/mcpServers/labels 由 bots+ 自己调 `agents.create` 写入；`agent.open.before` 的 labels 只读、只能改 env/tools/mcpServers；agent/workspace `metadata`（插件前缀键）可冗余存 `bots-plus.bot` 便于诊断。
+- **clamp 三条规则（v1.3，F10 开启时全部生效）**：① `modeId`：只允许审批类档位（ask 系），拒绝 auto-allow 类；② `toolPolicy.preapproved`：只允许由 F09 `alwaysAllow` 白名单派生的集合，拒绝任意预批；③ `providerOptions.approval_policy`：拒绝比当前更宽松的值（如 Codex `never`）。三条在创建/更新 bot 的白名单校验中强制执行，spike③ 按此矩阵测试。
+
+**v1.2 注记（advisor 审查后修正，证据见 04-execution 附录 B）**：
+
+- **唯一拦截点** = `agent.permission.before` + `respondToPermission`。已识别绕过面：`modeId` 预批档位、`toolPolicy.preapproved`、`providerOptions.approval_policy`。**clamp**：F10 开启时，创建/更新 bot 的白名单校验**拒绝放宽审批的 providerOptions**（防"配置关闭网关"）；用 mode×toolPolicy×providerOptions 矩阵测试绕过。
+- **per-bot 投影点 = bots+ 自己调 `agents.create`**（写入 systemPrompt/toolPolicy/mcpServers/labels/metadata）。**hook 不是投影点**：`agent.create.before` 拿不到 bot 身份（payload 无 labels）；`agent.open.before` 的 labels 只读、只能改 env/tools/mcpServers。此前"hook 即注入点"的表述以此为准。
+- **fail 语义诚实化**：插件关闭/报错时，权限请求留在用户 UI 人工处理（对人 fail-safe）；已被 `toolPolicy` 预批的工具照常执行——"fail-closed"仅指策略判定层。
+- **`agent.open.before` 死锁坑**：对正打开的 agent 的写操作（setMetadata/setLabels 等）必须 fire-and-forget + `.catch()`，await 会 30s 超时并使 open 失败。
+- **F33 MCP 注入名**：插件注入的 MCP server 不得与内部 `paseo` server 同名（session open 会失败）；`toolPolicy` 的 grant 必须指向已注入存在的 server——注入名定为 `bots-plus`，P0 spike 验证。
+
+**v1.6 归并增补（2026-11-12；来源：proposals-p3.md 稿一/稿三 v2，advisor 裁决）**：
+
+- **clamp ② 修订（F10）**：`toolPolicy.preapproved` 允许来源扩为两类——① F09 `alwaysAllow` 白名单派生集；② bots-plus 只读工具（`bots-plus/list_bots`、`bots-plus/check_chat`）+ `contactBots="allow"` 的 `bots-plus/ask_bot`（审计 `source:"f25-quiet"`）。其余任意预批仍拒绝；仅 supportsToolGrants provider（claude/codex/opencode）投影 grants。**不做 permission 钩子内自动应答**（OMP question kind 无法区分；写类 hook 自动应答=危险路径）。详见 §3.10。
+- **clamp ② 复核修订（v1.7，2026-11-13；advisor-2 F25 复核）**：**question-kind 自动应答=合理扩展但三重限定**——① 仅 F09 显式白名单命中（`server/tool` 形态 alwaysAllow，显式意图）；② 仅 **read** 分类（sensitive/write 永不 hook 自动应答，ask_bot 强制询问不变）；③ 应答**必须带 answers 载荷**（OMP select 裸 allow=cancelled；options 不含 Approve → 不自动应答落人工）。工具身份反解限 **title 首行 `Allow tool: <bridgeName>` 精确等值**（禁扫 input/metadata 全文——正文内嵌桥名会误判成 read+F09 放行）。
+- **远程审批通道（P2b）威胁模型**：Telegram 侧账号被盗 = **主机工具审批权**（可代批 bot 的写/敏感操作）——防线：① 决策者=paseo-im `ownerPairing.ownerId` only；② 仅私聊/决策专用会话产生决策（群聊忽略）；③ **notified-ref-only**：decisions 只对 outbox 实际发过通知的 ref 生效（bots+ 维护 notifiedRefs，TTL 同卡；未通知 ref 一律拒绝+审计）；④ decisionId/ts/watermark 去重（防重放/乱序）；⑤ 通知带 expiresAt（TTL，建议 24h [INFERENCE]），过期决策拒绝；⑥ 每条决策（含被拒）审计行带 channelUser（脱敏同 F11）；⑦ 通知 allowlist（仅元数据，禁 input/正文/命令文本/工具输出；title 脱敏，红线⑥同源）。落地=§3.5 v1.6 双文件契约 + 04 §7 P2b（B1 扩权待用户显式确认）。
+
+### 3.5 渠道与观测集成（D6，F17–F21）
+
+| 桥 | 方向 | 契约（**v1.2：B1 决策=改自有资产加版本化契约**，P0 spike 定稿） | 运维纪律（OpenTag 教训） |
+|---|---|---|---|
+| paseo-im（F20） | bots+ ↔ paseo-im 双向契约 | **paseo-im 增加版本化 target**（绑定 bots+ 暴露的 chat/agent id，或新增 target kind；**target 携带 `sensitiveCheck` 标志=F23 开关状态**）；bots+ 只注册 bot 会话路由到该 target；**F23 出站检查由 paseo-im 发送侧承载**（bots+ 不自建拦截，F23 机制来源改为 paseo-im） | 多实例同 channel 名 → **启动即报错**（不静默竞速）；生命周期 breadcrumb 日志默认级别可见；双方契约测试入库 |
+| agent-observatory（F17） | observatory → bots+（**版本化只读导出 RPC**） | 停因/需要处理事件经导出 RPC 订阅；routine 失败卡带停因（额度/空轮/未收尾/打转/卡住）；**不读其私有 plugin-data 文件** | 桥断开时 routine 照跑，失败原因标记"停因不可得"（降级不阻塞）；契约测试入库 |
+| webhook（F21） | 外部 → 127.0.0.1 随机高位端口 → routine | 只暴露 `/health` + `/hooks/<id>`；secret 一次性展示可轮换（OpenMausBot 样板）；**限流沿上游：10 次/分钟、并发未完成 ≤3、body ≤256KB、文本 ≤48k**；签名 header + 日志脱敏（v1.2 补齐） | webhook routine 并发允许但受上限约束（铁律 1 例外） |
+
+> **B1 决策依据**（advisor 审查实证）：插件 SDK 无插件间 RPC/事件 API（`contracts.d.ts`）；paseo-im `Target` 仅 `agent|workspace` 且 design.md 明写"首版不集成外部插件"；observatory 数据私有。两个资产所有权在我方，**加版本化契约是改动最小且不破坏 D6 目标的路径**；spike 失败则降级为"MVP 手动 target + 只读导出文件"。详见 04-execution 附录 B。
+
+**v1.6 归并增补（P2b 审批闭环双文件契约；来源：proposals-p3.md 稿三 v2）**：contractDir 新增两文件，**各自独立 version 字面量**（不复用 `bots-contract/v1`）：`bots-plus-outbox.json`（`bots-plus-outbox/v1`；bots+→paseo-im：`approval-notify`/`decision-receipt`/`routine-failure`，seq 单调+有界保留 200 条/7 天）与 `paseo-im-decisions.json`（`paseo-im-decisions/v1`；paseo-im→bots+：用户决策，mtime 读取+size 上限，watermark 去重）。**发布顺序**：先 schema（bots+ 读方容错，旧 paseo-im 不可见）→ paseo-im 消费发版 → bots+ 开写；paseo-im 回滚不破坏旧两文件。**通知 allowlist**：仅 bot 名/tool/server/risk/ref 短码/命令格式/expiresAt；禁 input 参数/消息正文/命令文本/工具输出；title 脱敏（红线⑥同源）。**审批会话不参与 paseo-im `targets[0]` 兜底路由**（防审批消息误投主聊）。授权面与威胁模型见 §3.4 v1.6 小节。**B1 范围扩展（第三、四契约文件）需用户显式确认，确认前设计先行不动码。**
+
+F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（错误签名相同）第二次失败 → 生成"固化脚本提案卡"（把手工修复步骤沉淀为可重跑脚本/技能），沿工作区纪律"同因失败第二次即固化脚本"。
+
+### 3.6 server RPC 契约清单（P0 只实现标 ★ 的 6 族，共 11 个方法）
+
+| RPC | 阶段 | 说明 |
+|---|---|---|
+| ★ `bots.list/get` | P0 | 列表/详情（含 effective flags） |
+| ★ `bots.create/update/archive` | P0 | CRUD（update 带乐观锁 revision） |
+| ★ `flags.list/set` | P0 | 全局/bot 级覆盖设置 |
+| ★ `doctor.run` | P0 | 自检（§3.2） |
+| ★ `compat.importUpstream/exportUpstream` | P0 | 与 0.2.0 冻结快照互通（D10） |
+| ★ `audit.tail` | P0 | 审计尾部读取（doctor 用） |
+| `routines.runNow/status/webhookUrl` | P1 | 手动运行/状态/webhook 注册 |
+| `memory.read/write/undo` | P1 | 记忆与日志 |
+| `library.skills.add/review/enable`、`library.mcp.add/test` | P1 | 共享库 + SHA 评审门 |
+| `approvals.decide` | P1 | 提案卡/审批卡处置 |
+| `learn.capture` | P1 | F14（`/learn` 入口在聊天侧） |
+| `dream.run` | P2 手动 → P3 自动 | F26（D-1 选项 1 路线） |
+| `nightmare.run` | P3 | F34（手动 `/nightmare`） |
+| `teams.*` | P3a | 团队 CRUD 与 roster（F24；**`bots.askBot` RPC 已撤销**——bot 间委派唯一入口=MCP 工具，见 §3.10） |
+| `routines.status` | **P3a 前置** | 例行状态查询（最近 run 结果/consecutiveFailures/circuit；P1 规划项转正，§3.9.2 方案 A 数据源） |
+| `runs.tail` | **P3b 前置（第 17 RPC）** | run 历史尾部只读（§3.9.2 方案 C 数据源；实现后进下方全集锚） |
+
+**RPC 全集（LD-4 校验锚，2026-11-13 实测 23 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail；`learn.capture` P1 未实现、`nightmare.run` P3 未实现——为规划项不计入全集断言）。
+
+### 3.7 工程结构与规范（D9）
+
+> **落盘位置（v1.2 补充决策）：独立 repo**，下文以 `$BOTS_PLUS_DIR` 指代：
+> `BOTS_PLUS_DIR=/home/clare/clare_oss/paseo/paseo-bots-plus`
+> 独立 repo 自带 git 历史/发布/回滚（回应 advisor"实验分支无策略"的欠设计点）；工程约定沿用 paseo-plugins 系（不是其子目录）。
+
+```text
+$BOTS_PLUS_DIR/
+  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.15.2 <0.16.0" }, "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
+                           # v1.2：>= 加上界（官方 >= 会接受未来 breaking release）；下限对齐 paseo-im 的 >=0.15.2；
+                           # build 字段沿 paseo-im 的 TS 源码发布模式（安装时 npm ci），P0 冒烟验证
+  package.json / tsconfig.json / tsconfig.client.json   # 双 tsconfig，沿 paseo-im 模式
+  index.client.tsx / index.server.ts                    # 双入口，default export contribute + cleanup
+  shared/                  # contracts.ts / flags.ts / bot-schema.ts / events.ts
+  server/                  # registry.ts / flag-engine.ts / scheduler.ts / executor.ts
+                           # memory.ts / policy-gate.ts / approvals.ts / audit.ts
+                           # bridges/paseo-im.ts / bridges/observatory.ts / bridges/webhook.ts
+                           # library.ts / teams.ts / doctor.ts / compat.ts / storage.ts(原子写+锁)
+                           # dream.ts / nightmare.ts（v1.1：F26/F34）
+  client/                  # bots-screen.tsx（Bots 面板+Bot 详情）/ approvals-screen.tsx / doctor-screen.tsx
+                           # flags-settings.tsx（Settings 面）/ use-rpc-poll.ts（E 批实落命名；原规划 bots-panel/bot-detail/doctor-page 已合并整理）
+  tests/                   # 顶层 tests/ 目录：*.test.ts（node --test，假传输注入，沿 paseo-im 门禁）
+  locales/                 # en.json / zh-CN.json（i18n 完整性检查入门禁）
+  docs/flags.md            # 34 行全矩阵（P0 产出；母本=03-flags-matrix v1.2）
+```
+
+**门禁**（沿 paseo-plugins 系约定；独立 repo 先跑**本地门禁脚本**，远端 CI 可选）：`npm run typecheck`（双 tsconfig）→ `npm test`（node --test）→ `npm run check:i18n` → `paseo plugin install $BOTS_PLUS_DIR && paseo plugin ls`（要求 running 无 error）→ 冒烟（doctor JSON + 一次聊天往返）。
+
+**v1.2 移植成本注记**：① 上游 21 个测试文件是 **vitest**，D9 要求 node:test——移植需转换（估算已含在 P1）；② 插件**运行时翻译**（defineTranslations）在官方文档标 "Unreleased API"——`npm run check:i18n` 先用自管 locales 方案（沿 paseo-im/observatory 的 `shared/locales` 模式），0.15.3 实测通过后才考虑平台翻译 API；③ 上游测试栈与自家门禁差异在 P1 排期。
+
+**环境前置**（已实测存在）：daemon 0.15.3（`paseo daemon status`）、node v24.14.1、paseo CLI、`paseo plugin ls` 可用。
+**授权边界（v1.2 更新）**：实施落在独立 repo `$BOTS_PLUS_DIR`（=`/home/clare/clare_oss/paseo/paseo-bots-plus`，本 workspace 之外；P0 步骤 1 `git init` 创建），P0 启动前需用户授权在该路径创建仓库；运行期数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单）。
+
+**上游快照 vendor（R9 教训；v1.2 改 npm pack）**：上游无 Releases/tags（01-landscape §2 / sources/scout-1），**放弃 git clone+找 commit**。程序：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希，可复现）→ 解包到 `/home/clare/workspace/clare_workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`（MIT，保留 LICENSE 与版权声明）。旁证：本机已装副本源码完整在盘（`~/.paseo/plugins/paseo-bots/…/node_modules/@oliexe/paseo-bots`，advisor 审查已核实——更正 local-baseline 此前"安装目录为空"的误判）。
+
+### 3.8 记忆固化与失败复盘（F26/F34，v1.1 新增）
+
+- **触发（F26，v1.2 修正）**：`turn.after` 后置**空闲计时**（bot 空闲 >30min）且距上次固化 >24h，由 scheduler 扫描标记"待 Dream"（**弃用 `agent.close.after`**——长驻 chat 可能永不触发）。
+- **四阶段流水线（F26，沿 dream-skill）**：Orient（读清单 + shasum 快照）→ Gather（定向 grep：用户纠正/偏好变更/重复模式四类信号，不全量读）→ Consolidate（合并重复、相对日期转绝对、矛盾标注不自动删）→ Prune/Index（重建 ≤200 行索引；**90 天无引用条目归档——`lastReferencedAt` 存 `memory/.refs.json`（v1.4 定载体），memory 注入/读取时更新**）。
+- **写回安全（硬闸门）**：产出 **diff 预览 → 用户确认才写回**；红线：不静默破坏原始证据、不编造事实；模型用 `dreamModel`（廉价专用，成本隔离）。
+- **默认值路线（D-1 选项 1，用户已拍板；v1.2 闸门修正）**：P2 仅手动 `/dream`（F15 记录触发样本）→ P3 晋级默认开（bot 级可关）：**≥8 次手动样本为必要条件，「固化前后 15 任务对照」为充分条件**（03 固化管线第 4 条；单用户样本不作统计检验声称）。
+- **Nightmare（F34，手动 `/nightmare`，requires F04+F17）**：失败/卡住会话的发现走 **F17 observatory 导出或 daemon agents 历史**（SDK 拉 history，勿用 hook timeline）→ 提取雷区地图（反复错误路径 / 误导性工具结果 / 用户纠正方式）→ 写 `memory/pitfalls/*.md`；相似模式再现时的**注入点 = bot 创建时的 systemPrompt 附加段或 MCP 工具**（`turn.before` 不能改上下文）。与 F18 分工：**F18 出"修复脚本提案"，F34 出"经验教训记忆"**。
+- **域隔离铁律不变**：固化严格限定 bot 自己的会话历史（opendreams 跨域 −20pp 教训）。
+
+### 3.9 UI 吸收评估：上游设置页 + agent-lobby 像素办公室（2026-11-11，v1.5 新增；v1.5.1 按 advisor 设计审查全量修订）
+
+> 背景：01-landscape 对 lobby 仅"远期可视化参照"占位（01:105），上游设置页 UI 无吸收规划。两路并行 scout 详评 + advisor 源码抽查后定案。证据：`sources/upstream-settings-ui-scout-2026-11-11.md`、`sources/lobby-pixel-office-scout-2026-11-11.md`（经 advisor 抽查修正 6 处，见文内标注）。**不改既有架构**——E 批的 screen/settings/RPC 门即落点。**本节升级为执行基线的条件：v1.5.1 的 P0 修正已落；排期数字在 11-17 复盘按 F15/窗口数据重估。**
+
+**事实修正（advisor 抽查，v1.5 错误不再沿用）**：
+- `useProviders` **不是 SDK hook**——是 vendor 本地 hook（`client/data.ts:58`，基于 `usePaseo()` + `providers.snapshot()`）；吸收=移植 vendor hook。
+- avatarSchema **字段同构但非完全同形**：vendor 默认 `"circle"` 且无 `.strict()`；bots-plus 默认 `"rounded"` + `.strict()`——编辑器不依赖上游默认值。
+- **bot 有 `workspaceId`**（bot-schema.ts:71，每 bot 专属 workspace）——"bot 无 workspaceId 需退化单房间"前提作废。
+- lobby client 直接 `usePaseo()` 订阅（`agents.ref(id).timeline.subscribe` + 订阅型 `agents.list`）；bots-plus client context 同有 `paseo: PaseoApi`——**办公室数据面不需要 server 事件 RPC**， FeedHub 从"建通道"降为"写客户端预算调度器"。
+- **timeline append：API 存在但受 plugin session 身份门控**——daemon handler 要求 `clientId` 前缀 `plugin:`（0.15.4 `session.js:6066`），F05 直连用 `clientId:"paseo-bots-plus"`（daemon-client.ts:37）会被拒，且 `DaemonConnection` 不暴露 raw client。README/p0-log 此前"实存→注释修正"措辞已改"**身份门控待验证**"。
+
+**上游设置页吸收结论**：
+
+| 级 | 清单 | 排期 |
+|---|---|---|
+| ② 纯 UI 直接收（RPC/schema 已支撑） | `controls.tsx` 组件族（**注意：本体 514 行 + 依赖 native/theme/typography/Menu/Tooltip 合计 ≈1286 行**）→ **面板骨架：12 区块分区导航 + settings 搜索 + problems 警告**（缺它则详情页长滚动退化）→ avatar 编辑器 + **voice 下拉/试听** → soul 编辑 sheet（**UI 警告 24KB 预算；服务端上限已落 `max(65536)`**）→ playbooks 表单 → model/permissions 级联（**已落地：useModelCatalog=providers.snapshot 四级级联**）→ routine 表单+pause/resume（**补 circuitBreaker/lease 字段；.strict() 表单须保留完整 routine 对象**；surface cron 守卫错误不静默）→ **Access 组（cwd/alwaysAllow/mcpServerIds/apps 开关；alwaysAllow 编辑器须校验 `server/tool` 形态**——F09 白名单语义）→ bot 卡片渲染器（Avatar 89+shared/avatar 567+shared/pixel 151 行） | **U 批**（见下） |
+| ③ 缺契约面 | `system-prompt` 预览（**前提：预览必须与实际组装同源**——bots-plus 当前 systemPrompt=bot.soul（executor.ts:61,78），vendor prompt.ts 依赖 library/paseoTools/Composio/playbooks；先定义组装事实源，否则展示不存在的 prompt）；routine **run-now**（**现 scheduler.runNow 仅 webhook 型（scheduler.ts:325）——先扩展手动触发语义：任何 schedule 手动一次+审计+不消费槽位，或 UI 仅 webhook 型显示**）；runs 历史；memory CRUD+journal/undo（**与 audit.tail 划界**：per-bot 可撤销 diff ≠ 全局审计线）；usage 查询；library 面；History 快照（**server 落盘**：路径=控制面 `history/`、20 条/bot、60s 合并、恢复走 `bots.update`（clamp+审计）、provision 写入不计入） | U 批后分批 |
+| ③ 未定清单（**未列项=未吸收**总注） | avatar generate 4 RPC+key 存储 · export/import team（现仅单 bot）· BotDefaults/Presets 存储（需 host 级文档）· command rules（先过 policy-gate 评审） | 待拍板 |
+| ④ 不吸收 | settings **单文档聚合存储** · 内嵌 ChatPane · Paseo tools host 开关 · Composio 全家桶 | — |
+| **② 实现要求** | **所有编辑器共用 per-bot 写队列**（commit 串行 + `expectedRevision` 冲突重试——否则 12 个编辑器各自撞 409）；modeId/providerOptions 编辑面只呈现 clamp 允许值并回显拒绝错误（F10/F03 语义） | U 批 |
+
+**Timeline 路线（v1.5.1 → **v1.5.2 实测关闭**）**：**go/no-go spike 已于 2026-11-11 实测，裁决 NO-GO**——`websocket-server.js:1216-1223`：`plugin:` 前缀 clientId 只接受于 **daemon 亲自 spawn 的插件子进程 socket**（`pluginSocketIds` 按 ws 内部映射，外部连接恒为 null → 声明 plugin: 即拒"Invalid plugin clientId"；探针实测 hello 被拒）。SDK PaseoApi 层不暴露 append → **timeline 镜像路线关闭**（重开条件：SDK 暴露 append 面或 daemon 放宽外部 plugin 身份）。P4 不再留 spike 工时；**审批卡/结果卡维持 E 批 RPC+screen 路线**。
+
+**agent-lobby 吸收结论**（渲染=纯 RN 原语+代码生成位图+自写 PNG 编码器，零 canvas/零资产；数据=座位只从不变事实分配+presence 确定性 hash；订阅=全量+单订阅+断线全量重拉+预算制）：
+
+| # | 能力 | 分级 | 排期 |
+|---|---|---|---|
+| 1 | keepKnown 恒等共享（列表深比较零渲染） | 🟢 低 | **U 批**（0.5-1d） |
+| 2 | `client/pixel/` 自包含渲染底座（状态图标 6 态+呼吸点） | 🟢 直接搬 | 随 P3 teams |
+| 3 | motion 基建（全局单时钟/MotionPaused/wake 经济） | 🟢 直接搬（需 scheduler 补 nextRunAt RPC） | 随 P3 teams |
+| 4 | `addWorkspacePanel({locations:["explorer"]})` + per-workspace `addHeaderButton` | 🟢 直接搬（SDK 0.15.2 实证） | 随 P3 teams |
+| 5 | 办公室/拓扑（office-model 1200 行纯函数+测试全可搬） | 🟠 中高 | **P3 teams 展示面，仅 bot 级**（映射见下；树状映射待拍板后另批） |
+| 6 | 审批事件进气泡/asking 姿态 | 🟡 中（**中文必走 RN `Text` 覆盖层**——foldText 仅 ASCII（pixel/text.ts:54），中文折 fallback 块） | 远期 |
+| 7 | FeedHub 订阅预算制（FEED_CAP=8（feed-plan.ts:17）/公平份额/rank 抢占/30s 冷却） | 🟡 中（**客户端 usePaseo() 订阅已可用**，只需写预算调度器） | P3 teams 前置（纯客户端） |
+
+**办公室数据映射（v1.5.1 拍板，advisor 建议）**：**room = bot（或 F24 team group）**；**character = bot 的 primary/routine chat agent**；**routine = 桌上状态道具/badge（不做 fake 节点）**；**sub-agent = visitor**（`paseo.parent-agent-id` 免费）。**废除"环=room"**（bot 横跨四环会同时出现在四个房间）。座位不变量（只由 createdAt/parent 决定）保留。**panel 门控 = host 级 F24 effective（继承 F33）**；数据域 = `labels["bots-plus.bot"]` 过滤 + 其子 agent（不画非 bots-plus agent，避免与 observatory 职责重叠）。
+
+**治理映射（v1.5.1 拆 per-section flag）**：soul/playbooks/avatar 基本字段/name/title → **F01**；avatar/voice **展示与编辑** → **F29**（默认关）；model/mode/thinking/providerOptions → **F03**（关闭回退 host 默认）；routine 表单/暂停/run-now → **F05**（含 F06/F07/F18 字段）；alwaysAllow → **F09**（requires F10+F11）；mcpServerIds → **F13**；skills → **F12/F14**；usage → **F15**；dreamModel → **F26**；apps → **F30**。flag 关闭时对应编辑区禁用并提示（flag-first：编辑面不得在 flag off 时可用）。办公室**纯客户端只读**（角色标签只改展示不改权限）；可视化不单独开新环（维持 01-landscape 远期定位）。
+
+**许可证/署名（v1.5.1 新增，R20）**：agent-lobby 快照 `package.json` 声明 **MIT 但 checkout 无 LICENSE 文件、上游仓库已删**（版权人按 git author `linmhq` 记录）。处置：① 04 §4.4 增 agent-lobby 行；② repo 建 `THIRD_PARTY_NOTICES`（vendor MIT 全文 + lobby MIT 声明+快照来源注记）；③ lobby 快照 vendor 冻结进 `third_party/agent-lobby@<ver>/`（同 P0-0 程序，不从 ~/.paseo 直接拷）；④ 若对无 LICENSE 文件有法律顾虑 → 降级"**只学机制禁拷码**"（nanoMuse 模式）直到取得明确许可。**实施 U/P3 拷码前必须先走此程序。** pixel 零独立资产（代码生成位图），无额外素材许可。
+
+**排期（v1.5.1 修正 DAG 冲突；数字 11-17 复盘重估）**：
+- **U 批（UI 吸收）——✅ 已提前完成（加速计划，窗口期内并行实施+双 advisor 审查修正；详见 p0-log「加速计划」节）**：② 级清单全落地（controls/editors/面板骨架/Avatar/History/weeklyStats 剔除/OVERVIEW/i18n 254 键）+ soul 上限实际取 64KiB（65536，防大 soul 僵尸）+ teams 展示面（bot 级办公室+订阅层）随批完成；影子实例机制（红线⑩）为本次加速的承重设施。
+- **P3 teams 部分**：**仅 bot 级办公室**（pixel 底座+office-model 搬运+映射+panel/header）——**+3-5 人日**；树状映射（routine 树）待数据映射二次拍板后另批。FeedHub 预算调度器为 teams 前置（纯客户端）。
+- **P4**：timeline spike 已实测 NO-GO 关闭（2026-11-11，红线⑦）——P4 仅剩固化本业（i18n 完整性/纯函数测试/44pt/发布候选）。
+- 风险表增 **R19-R23**（吸收范围蔓延/第三方许可署名/像素渲染移动端性能/timeline 身份门控/办公室数据映射）。
+
+**红线（v1.5.2 修订）**：①像素渲染一切尺度过 `crispScale`（k/PixelRatio）、非整 tile 偏移必须 `snap`；②**中文文本永不进位图字体路径**（走 RN Text 覆盖层）；③缓存键必须含 palette+主题明暗+PixelRatio；主题/scale 切换的同帧同步重编码 CPU 尖峰=**已知接受项**（sprite.tsx 注释声明；分批/空闲调度排 P4）；④**loop 动画必须停帧**（单时钟+MotionPaused+视口/后台；禁 per-sprite timer）——一次性位移（Mover）在 pane 隐藏时允许继续（秒级非循环）；⑤a11y：全部文本进 accessibilityLabel、气泡文本不随场景缩放、44pt 触控、`useReducedMotion`→帧 0/snap；⑥数据域只读 bots-plus label agent（含 `includeBackground:true`）；断线/过期显示 stale 标记不冒充 live；气泡只展示审批元数据（kind/title/状态）**不含消息正文/工具输出**；⑦timeline 路线已 NO-GO 关闭（保留条目供重开条件参考）；⑧吸收的 controls/表单中文硬编码文案进 P4 i18n 清单；⑨拷码前许可证程序（见上）。移动端内存沿 lobby LRU 设界（roomArt 32 张/8M px、sprite 1024 条/6M 字符）。**⑩（加速计划新增）影子实例隔离必须覆盖全部写路径**（dataRoot+contractDir+clientId——共享契约目录是数据面， lesson 见 p0-log 事故节）。
+
+### 3.9.1 模型选择器评估（2026-11-12，v1.5.3；用户实机截图驱动，只评估后拍板）
+
+> 触发：实机截图显示 model 字段用 ChipSelect 平铺 20+ 模型（含重复项与 error 项）——穷举+点选被用户判为坏设计。评估不动码，结论如下；**专项落地归 V 批（04 §7 V 批）**。
+
+**根因（四层）**：
+1. **数据层**：`useModelCatalog` 用原始 `providers.snapshot()`——跨 provider 聚合并集，无去重（截图重复项实证：Gemini 3.5 Flash Lite ×2、Claude Opus 4.6 ×2）、无 family 分组、无元数据（上下文/能力/成本档）；用户看到的是"目录 dump"。
+2. **组件层**：ChipSelect（flexWrap chip 流）适用域=可枚举小集合（≤10）；模型是开放增长集合（20-50+）——扫视 O(n)、移动端长墙、全量进 a11y 树、轮询全量重渲。
+3. **交互层**：选择心智只有三种（用默认/我要那个→搜索/浏览有什么→需分组才可扫）；平铺 chips 只服务第三种且服务最差。**区块头 SearchField 过滤的是区块、不是区块内选项——"我知道要什么"的用户最需要的能力缺席**。
+4. **语义层**：error/不可用 provider 平铺同权（"DeepSeek Harness (error)"）；重复项无正身标注。
+
+**结论：C+A 组合（收敛触发器 + 搜索式选择面板）**：
+- **触发器**：默认只露 当前值 chip + "provider 默认" + 最近用过的 2-3 个（本地记录）+「更多模型…」——Pareto 场景零搜索零滚动。
+- **搜索面板**（Modal 承载，compact 自动原生 sheet）：搜索框=第一公民；**匹配=token 化 AND 子串（"opus 4"命中 Claude Opus 4.6），label 与 id 双字段**（`claude-opus-4-6` 是第二查询入口）；分组头（family 前缀 Claude/Gemini/GPT…）=一键过滤锚点；FlatList 虚拟化；排序=默认/当前置顶→前缀→子串；**无结果兜底="使用自定义 model id"直填**（既有 InputField 降级路径保留，不堵死长尾）。
+- **自适应**：`SearchPicker` 泛型组件，≤10 选项自动回退 ChipSelect（thinking/mode 少集合不受影响）；provider 选择器保 chips（4-6 个），error 项改禁用样式（去掉文案后缀同权平铺）。
+- **配套（E，数据层前置）**：catalog 去重——**口径修订（V 批复审）**：`bot.model` 是 per-provider 级联，**同 provider 内去重**；`dedupeModels` 的跨 provider 合并/provider 次行标注=**入口预留**（服务 dreamModel 类跨 provider 选择场景，纯函数+测试已锚定）；provider error 项=**去状态后缀+disabled 样式+统一不可用提示行**（信息走提示，不同权平铺）
+
+**弃案**：D（chips 折叠）——展开后仍是不可扫平铺且无搜索，长尾成本不变。B（Command-Palette 强搜索）并入 A 的桌面形态（Modal+聚焦输入+方向键导航），不单列。
+
+**修订**：§3.9 ② 级清单"model/permissions 级联"→"级联语义保留（换 provider 清 model+defaultModeId），**选择器形态升级为级联+搜索式选择器，归 V 批**"；catalog 去重+family 分组为 V 批数据层前置。估 **0.5 人日**（model-editor 字段替换+新 model-picker.tsx+catalog 加工；controls/Modal/FlatList/降级路径全部复用）。
+
+**R 批实测修订（2026-11-12）**：office panel 门控=「**register-then-verify**」——contribute 同步期**无条件注册**（LV-11 实测：异步 .then 注册被 App 吞，SDK 面板注册面只认贡献期），F24 门控移入面板组件（30s flags 轮询：off=未启用空态/开启后 ≤30s 自动出现）。**产品偏差（advisor-2 接受）**：F24 off 时面板仍出现在 explorer（空态）——与上文「panel 门控=host F24 effective 不注册」字面不同，以此为准。
+
+### 3.9.2 办公室树状映射二次拍板（v1.6 归并采纳，2026-11-12；来源：proposals-p3.md 稿二 v2，advisor 裁定）
+
+> 拍板结论：**方案 A+C 组合采纳；方案 B 弃案**。数据前置均为实现项非数据门控；排期见 04 §7 P3a/P3b 与推荐顺序。
+
+- **方案 A · 道具状态语义扩展（≈0.5 人日）**：数据源=`routines.status` RPC（P1 规划项转正，**非 doctor**；02 §3.6 已登记）；道具呼吸点/贴图=最近 run 结果（done 绿/failed 红/circuit-open 灰+盖布+OFF 牌+problems 行联动）；**贴图过滤 skipped/queued 噪声**（仅 done/failed/circuit-open 驱动变化）；**熔断态置顶表达**；连续失败分级贴图（1-3 轻/4-9 重/10 熔断）；re-enable=摘布一次性位移（红线④允许）。
+- **方案 C · 房间公告板（≈1-2 人日）**：数据源=`runs.tail` 只读 RPC（**第 17 RPC**，§3.6 已登记）；**状态板（每 routine 最新终态，来源 routines.status）+点击贴条=run 明细卡（按需 runs.tail，非 FeedHub）**（R4 口径修订，2026-11-13：贴条 key=botId/routineId 唯一性由状态板语义保证）；熔断=红底置顶公告+连续失败计数；复用 FeedHub slot/refetch 语义与 FEED_CAP 预算制；零新 sprite 族。
+- **方案 B（桌上 run 树）弃案**：每 bot 20 routine 上限（铁律 2）下桌面不可持续；新 sprite 族+44pt 命中区+中文 Text 覆盖层成本中高（R21）；折叠后树形退化。
+- **修正记录**：早期草案"team 层树状=TeamMap 已有"失实——lobby Team 是布局树，非 F24 团队；**F24 team room=新设计项**（随 P3a teams 展示面）。
+- **R23 改"收窄"（非"消解"）**：办公室数据映射不成立风险收窄为纯展示语义；**关闭条件=office-model 映射测试（用例族扩展 circuit/delegated 分支）+ 真机验收**。
+
+### 3.10 F33 工具注入与 F24/F25 委派（v1.6 归并，2026-11-12；来源：proposals-p3.md 稿一 v2，advisor 裁定）
+
+> 机制来源：上游 0.2.0 **有** ask_bot——MCP 工具族（锚点：`BOT_TOOLS`/`askBot`/`checkChat`/常量 `ASKED_BY_LABEL`/`ASK_WAIT_MS=50s`/`REPLY_MAX=8000`/`askPrompt()` peer framing/`mayAsk()` 防循环/quiet grant，详见 proposals-p3.md §1.1）；**上游无多轮续聊**（每次 ask 恒新 chat），续聊为 bots+ 增量（04 P3"上游 #3/#4 的完整解"）。本节为归并要点，实现细节以 proposals-p3.md 稿一 v2 为准。
+
+**工具集与注入（F33 relay 子系统）**：
+- 最小工具集=`{list_bots, ask_bot, check_chat}`（propose_*/search_chats/get_setup 不进 F25 范围——避免与 F08 双通道）。
+- 交付物：**streamable HTTP MCP server**（`Relay.start`：127.0.0.1 绑定、端口持久化控制面、路由 `/bots/<botId>/<agentId>`、**每 chat HMAC bearer token**），≈2-3 人日 + **三 provider（claude/codex/opencode）真实工具调用 spike**。
+- executor 投影增：`mcpServers:{bots-plus:{type:http,url,headers}}` + `toolPolicy.preapproved=["bots-plus/list_bots","bots-plus/check_chat"] ∪ (contactBots="allow"?["bots-plus/ask_bot"]:∅) ∪ F09 alwaysAllow 派生集`；仅 supportsToolGrants provider 投影 grants（上游组装注释：不支持精确 grants 时整体拒绝；mcpServers 仍可注入）。**注入生效面拍板（复核 P2.5）**：mcpServers/toolPolicy 变更**仅对新 chat 生效**（既有 chat 的 config 已固化，改 flag/配置不回写存量 chat——LV 验收用新 chat）。**agentId 派生拍板（复核 P2.4）**：注入 chat 的 agentId 由 idempotencyKey 确定性派生（sha256→UUID 形态），create 返回 id 不等即抛（旧 daemon 静默另发 id=token 失配）。
+
+**delegated chat 归属（运行期 Map）**：hook payload 无 labels（PluginHookAgent 仅 id/workspaceId/parentAgentId/provider/cwd/title）+ 现有归属映射只查 primary/routine chat → **运行期 `Map<agentId,botId>`**：① 创建时登记；② plugin.load 经 `agents.list` 按 asked-by/bot label 过滤重建；③ 未命中 `agents.ref().refresh()` 按需回填（每 permission 事件 ≤1 次额外 RPC，负结果缓存）。`interruptPendingByQuestion` 对 delegated chat 无 pending→无害（实现处注释）。**验收=delegated 写工具审计 `botId=target` + writeOccurred 置位**。
+
+**quiet grant 与 clamp ② 修订**：contactBots="allow" 的放行**完全走 toolPolicy 预批**（平台层 quiet，不产生 permission 事件）；**不做 permission 钩子内自动应答**（OMP question kind 无法区分；写类 hook 自动应答=危险路径）；审计 `source:"f25-quiet"`；clamp ② 允许来源扩为两类（见 §3.4 v1.6 注记）。
+
+**clamp ② 复核拍板（v1.7，2026-11-13；advisor-2 F25 复核；细则见 §3.4 v1.7 注记）**：
+- **question-kind 自动应答=合理扩展但三重限定**：① 仅 F09 显式白名单命中；② 仅 read 分类（sensitive/write 永不 hook 自动应答——ask_bot=sensitive 强制询问不变，f25-quiet 走 toolPolicy）；③ 必须带 answers 载荷（options 不含 Approve → 不自动应答落人工）。
+- **F09 派生集可含 sensitive=接受的例外**（显式 `alwaysAllow` 条目=用户明示预批，与分类表 sensitive 的强制询问并存不矛盾——上游 `bot.ts:596` 把 alwaysAllow 直通 preapproved 同构）。实现沿此：derivePreapproved 不按 cls 过滤 F09 派生项。
+- 工具身份反解限 **title 首行精确等值 + name=OMP select 门**，禁扫 request.input/metadata 全文（防正文内嵌桥名误判）。
+
+**显式工具分类表**（server=`bots-plus` 不走前缀启发式——`check_chat`/`ask_bot` 会被判 write，与上游 quiet 语义相反）：`bots-plus/list_bots=read`、`bots-plus/check_chat=read`、`bots-plus/ask_bot=sensitive`（强制询问，ask 档）。policy 文件显式规则仍可先匹配（首条匹配），无规则时内置表兜底。
+
+**三态门拆表**：
+
+| 门 | 效果 |
+|---|---|
+| F33 off | **整个 bots-plus server 不注入**（list_bots/ask_bot/check_chat 全不可见；kill-switch） |
+| F25 off（F33 on） | 隐藏 ask_bot+check_chat；list_bots 保留（F25 管"委派"不管"名单"） |
+| contactBots=off（F25 on） | **只隐藏 ask_bot**（check_chat/list_bots 保留——上游 mayAsk 只门 askBot） |
+
+**OMP 审批语义（如实）+ F33 spike（go/no-go）**：contactBots="allow" 在 OMP **只保证工具可见**（full=yolo/ask=question，无 per-tool 预批面；toolPolicy 预批仅对 supportsToolGrants provider 生效）。**F33 前置 spike**：OMP ask 档 MCP 工具调用是否产生 `agent.permission.before`、kind 为何——决定 ask 档在 OMP 的审批可达性；不产生→OMP 上 ask 档不可用（降级 ask/off 二态）。
+
+**多轮续聊**：`ask_bot({chat_id})`——chat 属本 asker（asked-by label）且 state=idle→`ref.send` 追加同一 delegated chat；否则报错提示（忙碌→check_chat；非本人发起→不可续）。每轮续问**都过 asker 侧审批面**（ask 档每轮询问，不做时间窗放行——R15 缓解=切 allow）。
+
+**失败语义表**：target 不存在/archived→error+可用名单（id 精确、name 大小写不敏感）；每 target 并发 delegated chat ≤3（沿 webhook 并发口径）不排队；频控每 asker→target ≤20 次/小时；wait 50s 超时→running+chat_id；permission 未决→permission 态（target 侧审批照常 policyGate，归属经运行期 Map）；reply>8000 截断标注；插件故障→MCP error 交 asker 自行决定（无隐式重试，铁律 3）。**target 侧无拒收语义**（上游事实，v1 不加；target 写操作已有 policyGate 兜底）。
+
+**呈现与治理细节**：title=`"<asker> → <target>"`（**不含消息片段**，红线⑥；上游"消息前 60 字"title 作废）；频控状态=进程内计数+审计事件（数值窗口后校准）；office role=扩 `botRoleOf`/spriteRole 识别 delegated（复用 visitor 位，防渲染成第二 overseer）；UI 文案="允许主动联系其他 bot"；审计/usage 增 `askbot_*` 事件（**docs/flags.md F25 行待随实现更新——登记于 04 §7 批注**）。

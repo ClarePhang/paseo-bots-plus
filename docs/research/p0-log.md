@@ -1,0 +1,467 @@
+# P0 执行日志（5 spike + walking skeleton，8–12 人日）
+
+按 04-execution §7 顺序记录。每步附验证证据；spike ①② fail 即触发回退（fork+0.15 移植）。
+
+## 步骤 0 · vendor 上游快照 ✅（2026-11-10）
+
+- `npm pack @oliexe/paseo-bots@0.2.0` → `oliexe-paseo-bots-0.2.0.tgz` → 解包至 `reference/paseo-bots@0.2.0/`（--strip-components=1）
+- 验证：LICENSE（MIT, Copyright (c) 2026 Ondrej Rehacek）在位；client/server/shared/index.* 完整；TS 文件 127 个
+- 附注：本机已装副本源码亦在盘（`~/.paseo/plugins/paseo-bots/…`，v1.2 更正），与 vendor 互为印证
+
+## 步骤 1 · 建独立 repo + 骨架 ✅（2026-11-10）
+
+- `$BOTS_PLUS_DIR` = /home/clare/clare_oss/paseo/paseo-bots-plus：`git init -b main` + MIT LICENSE + .gitignore
+- 骨架：双入口 stub（index.server.ts / index.client.tsx，contribute→cleanup）、双 tsconfig（NodeNext/ES2023/allowImportingTsExtensions，沿 paseo-im 模板）、package.json（devDeps 对齐 paseo-im：@getpaseo/plugin|client 0.15.2、ts ^5.9.3、zod ^4.4.3）、`docs/flags.md`（母本=03，34 行）、目录 server/client/shared/tests/docs/locales
+- 验证证据：
+  - `npm install`：318 packages
+  - `npm run typecheck`：双 tsconfig 通过（0 error）
+  - `git`：根提交 8fd46ea（main），11 files / +4319
+  - `paseo plugin install $BOTS_PLUS_DIR` → `paseo plugin ls`：**bots-plus running / yes / ERROR 空** ✅
+
+## 步骤 2–3 · 契约与服务端模块 ⏳（进行中）
+
+FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage（原子写+revision 乐观锁）→ audit（哈希链）→ flag-engine（effective 闭包+事件 schema）→ registry → daemon-client（spike② 产物）→ compat（golden fixture）→ doctor。验收：node --test 全绿。
+
+## 步骤 4–6 · walking skeleton / 冒烟 / P0 报告 ⏳
+
+## spike ①–⑤ ⏳（①② 依赖 paseo-im / observatory 契约改造授权与实现；fail 即回退 fork+0.15）
+
+## 步骤 2–3 · 契约与服务端模块 ✅（2026-11-10）
+
+- shared/：contracts.ts（★ 6 族 11 法 defineRpc）、flags.ts（FlagDef×34 含 metrics + effectiveFlags 闭包）、bot-schema.ts（BotSchema v1 + upstreamBotSchema 独立 routine schema）
+- server/：paths / storage（原子写）/ audit（哈希链含 payload + verifyChain/tail）/ flag-engine（解析序+事件 schema）/ host-flags（SDK PluginSettings 仅 read/subscribe，v1.4 实证 → host 覆盖落自有 flags.json）/ registry（revision 乐观锁）/ compat（golden fixture import/export，剥离 cb/lease）/ doctor
+- index.server.ts：★ 11 法接线 + registerSettings + F10 clamp（providerOptions.approval_policy）+ usage 事件 + 审计
+- 验证证据：`npm run typecheck` 双 tsconfig 0 error；`npm test`（node --test）**21 pass / 0 fail**（含：requires 闭包、级联、34 项无重复、原子写无 tmp 残留、审计链篡改检出、golden fixture 等值、revision 冲突、archive）
+- 修复记录：audit 哈希覆盖 payload（篡改检测用例暴露）、上游 routine schema 独立（default 回填破坏等值用例暴露）、RevisionConflictError 去参数属性（strip-only 不支持）、registry 冲突用例改 assert.rejects
+- 插件更新后 `paseo plugin ls`：**bots-plus running / ERROR 空** ✅
+- 插件 reload 验证：**bots-plus running / ERROR 空**（11 法注册成功）✅
+- 修复记录（reload 暴露）：SDK RPC 名正则 `/^[a-z][a-z0-9._-]*$/` 只允许小写 → `compat.importUpstream/exportUpstream` 改 `compat.import-upstream/export-upstream`；commit 8c4a346
+- 附注：SDK `PluginSettings` 仅 read/subscribe（server/contracts.d.ts:20-23）→ host flag 覆盖落自有 flags.json（控制面），defineSettings 仅承载 botDefaults
+
+## 步骤 4 · walking skeleton ✅（2026-11-10，实机证据）
+
+- 新增：server/executor.ts（provisionPrimaryChat：workspaces.create(directory source)→agents.create(合成 provider/model+labels+bots-plus.bot)）、server/policy-gate.ts（classify/whitelisted/decision）、server/daemon-client.ts（直连+sharedConnection）、shared/contracts 增 `bots.send`（skeleton 第 12 法）
+- index.server：bots.create 幂等建主聊天、bots.send（provision→send）、agent.permission.before 钩子（分类→审计→白名单 read 自动 allow，respondToPermission 经 sharedConnection）
+- 实机证据（scripts/spike-2-daemon.ts）：
+  - `[spike②] daemon 直连成功 serverId: srv_8cYWGip_vLrO`
+  - `[skeleton] workspaceId: wks_32c1c78658706bb6` / `primaryChatId: 12777535-ecaa-4b54-91b1-c46baf1a00b1`
+  - `[spike⑤] label 枚举到 bot chats: ['12777535-…']`（agents.list filter.labels）
+  - `[spike②⑤] prompt 已投递`（omp/custom-gateway/glm-5.3-flash；往返在 agent timeline 可见）
+  - `[doctor 预览] F01=true F10=true F20=false F33=false`
+- 修复记录：SDK agents.create 需 "provider/model" 合成格式（executor 合成+缺 model 抛错）；probe 缺 model 幂等更新
+- 遗留：probe bot（bot_p0_probe/workspace wks_32c1c78658706bb6）保留作证据，清理命令见下
+
+## Spike 状态小结
+
+| spike | 状态 | 证据 |
+|---|---|---|
+| ①桥契约 | ⏳ 待 paseo-im/observatory 契约改造授权落地 | 04 §7 spike① 前置清单 |
+| ②调度启动（连接面） | ✅ 直连打通；完整验收（重启+App 未开 routine 触发）在 P1 scheduler | 本文件步骤 4 |
+| ③审批覆盖 | ⏳ 钩子已注册（running）；绕过矩阵测试随 P1 policyGate 全量 | index.server hook |
+| ④事件恢复 | ⏳ P1（writeOccurred+对账落地后跑两类注入） | 04 §7 P1 验收 |
+| ⑤身份模型 | ✅ label 枚举+history 归属实机 | 本文件步骤 4 |
+
+## P1 · 核心环 ✅（2026-11-11，5 worker 并行 + 主线集成）
+
+- W1 scheduler（503 行，12 测试）：五态状态机/槽位消费+补跑/铁律1–5/熔断提案/孤儿对账/重启用闩/重入防护。插曲：主线误判其死亡并覆写测试（已道歉归还白名单，其套件恢复），scheduler.ts 交叉写入一度污染后采纳其 498→503 行版本为主线。
+- W2 memory（7 测试）：MEMORY 模板/topics/refs 控制面（终审决策）/journal KEEP=200 before 快照真实回滚/90 天边界/diff 零落盘。
+- W3 policyGate+approvals（21 测试）：三级敏感分类/策略文件 fail-closed/通配匹配/f10=false 全 ask/提案卡幂等/审计。
+- W4 library+/learn（4 测试）：SHA 评审门（未评审/tampered 拒 enable）/learn 默认关/重复 id 拒绝。
+- W5 usage+doctor（4+5 测试）：事件 schema 读取（坏行跳过）/周聚合（retained 分母<8→null）/四档 verdict/ISO 周锚点；flag-engine isoWeek 重构为引用 usage.currentWeek。
+- 集成验证：typecheck 0；npm test 全绿；reload 后 bots-plus running/ERROR 空。
+
+## P2 · 守护/渠道 ✅（2026-11-11 开工，主线会话接管；原研究 agent 转 Always Ask 辅助）
+
+**组织变更**：P2 执行权移交当前主线会话（用户拍板"由此 agent 接管，原 agent 辅助只读为主"）；原 agent `1b384f5d` 的 P2 回合在开工 4 分钟处截停，其 3 个 scaffold 文件经审阅采纳并修正。
+
+**契约勘误（F17 传输，实证 2026-11-11）**：02-design §3.5 "observatory 版本化只读导出 RPC" 在 0.15.3 **不可跨插件消费**——SDK 无插件间 RPC 面（§3.5 B1 依据原文），observatory 全仓无 `createServer`/`.listen(`（仅 plugin `defineRpc`=client 消费面）。→ 按 §3.5 文档预留的降级路径落地为**文件契约**：`$PASEO_HOME/plugin-data/bots-contract/`（observatory 原子写导出、bots+ 容错读、paseo-im 热载 targets），双向契约测试与降级语义（停因不可得不阻塞）不变。paseo-im 版本化 target 经契约文件绑定 `agentId=primaryChatId`，不新增 target kind（复用 `kind:"agent"`）。
+
+**bots+ 侧已落（主线）**：
+- `shared/bots-contract.ts`：v1 schema（observatoryExportV1 / paseoImTargetsV1，strict + version literal）+ F23 默认敏感模式集 5 条
+- `server/bridges/paseo-im.ts`：targets 注册表全量原子写（F23 开关→sensitiveCheck+patterns）
+- `server/bridges/observatory.ts`：mtime 缓存容错读（坏 JSON 首读退空、好后坏保留旧缓存、version 不符退空）
+- `server/paths.ts`：contractDir + 双文件路径
+- 修正：两桥参数属性→显式字段（node 24 strip-only 不支持，P0 RevisionConflictError 同坑复现）
+- 验证：`tests/bridges.test.ts` 5/5 pass；typecheck 过
+
+**四路并行实施中**：B paseo-im target+F23 发送侧+守卫 / C observatory 60s 导出器 / D webhook（限流+签名）/ E /dream 手动 MVP（四阶段+硬闸门）。
+
+**Day-0 窗口基线（2026-11-11 01:16+08:00）**：usage/runs/audit/journal 全空，registry 仅 `bot_p0_probe`（无 routine）→ 7 天窗口无 subject。补救：集成 reload 时运行 `scripts/seed-window-bot.ts`（bot_window_probe + daily 08:50 轻例行，幂等），巡检 heartbeat 6c5d98a7 每日 09:00 对比增量。
+
+**bots+ 主线集成 ✅（2026-11-11 01:5x+08:00）**：
+- F17：`SchedulerDeps.stopReasons?`（可选 DI）+ `RoutineRef.agentId` + `RunRecord.bridgeStopReason`；失败路径取 observatory 最近停因（ISO ts 先 parse 再比较），熔断提案卡带「停因（F17）：…」，桥不可得=「停因不可得」降级不阻塞
+- F20/F23：`syncImTargets(trigger)` 在 bots.create/update/archive、flags.set(host/bot)、compat.import 后全量下发 targets（F20 关→清空注册表，防陈旧路由）；`bridge` actor 入审计
+- F21：`WebhookServer`（127.0.0.1 随机高位端口、HMAC 签名、10/min、≤3 并发、256KB/48k、secret 一次性展示+轮换）+ `Scheduler.runNow` 公开方法；contribute 同步约束→async IIFE fire-and-forget
+- F26：`dream.run`/`dream.apply` RPC（F26 门禁，默认关拒触发）；dreamModel 临时会话用后 archive；写回走 undo journal
+- 门禁：typecheck 0；**npm test 79/79**（bridges 5 + scheduler 12+runNow + webhook 9 + dream 7 + 既有 46）
+- commit `423dc22`（12 files +1648）
+
+**窗口 subject ✅**：`scripts/seed-window-bot.ts` 实机跑通——bot_window_probe provisioned（wks_674f93142c838008 / f8700b33-…），routine_daily_ok daily 08:50；reload 后 bots-plus running/ERROR 空。
+
+**spike① 机侧就绪**：host flags F20/F23=true；targets 注册表已写（2 bots，F23 规则随行，version bots-contract/v1）→ paseo-im `75462d7` 已 reload running（437/437，12 契约用例；loader 热载+锁+同名渠道守卫补齐——实证原先缺失）。TG 实机消息路由待用户侧（PaseoImTgBot 现有显式 target 指向用户自有 agent，契约回退按优先级不介入——需 binding 或专用连接，见待决）。
+
+**observatory 侧 ✅（commit `c613d0e`，4 files +251）**：`shared/bots-contract.ts` 副本与事实源逐行 IDENTICAL；导出器 60s 原子写（start 即写）；stopReasons←TelemetryStore.snapshot（quota/silent/unfinished），attention←AttentionIndex.summary（≤8 条）；reload running；**spike① 停因腿实机通过**：契约目录 `observatory-export.json` 落盘（generatedAt 即时），bots+ 桥实读 7 条停因/三类 kind/quota 带 resets，attention 空数组降级正常。全量 1355 pass / 7 fail——stash 有/无变更对照实证 7 失败为既有环境用例（digest-build/grok-runner/kit-i18n/resume*/tokens-*），与变更无关。
+
+**TG 实机验收 ✅（2026-11-11 ~02:2x+08:00，binding 路线，已还原）**：用户拍板 binding。实证 `prepare()` state pin 压过 binding（routing.ts:79-83：`conversations[key].agentId` 活着即直接返回，不查 targetFor；manager.ts:216 注释同源问题）→ 仅改 connections.json 无效。临时劫持流程（备份 → binding+清 pin+reload → 用户发消息 → 验证 → 还原）执行完毕。
+
+- **首轮失败与根因**：binding 生效但投递失败——`prepare → refreshLinkedAgent → fetchAgentTimeline` 报 `Session …/bot_window_probe-workspace/2026-11-10T17-30-57Z_01a1c683….jsonl not found`；对照实锤：`~/.omp/agent/sessions/…bot_p0_probe-workspace/` 有 session 文件而 `…bot_window_probe-workspace/` 为空——seed 时 OMP 进程创建即死（code 1），daemon 留下僵尸句柄，所有 send/resume 永远失败。修复：清 registry primaryChatId → 重 provision（新 chat `e3c63f79` / wks_18d4592081ec1536）→ 唤醒轮使 session 落盘（`01a1c7e4….jsonl` 实存）→ 换 binding、刷 targets、reload。
+- **实机证据**：`dm:477958578` conversation entry → e3c63f79；消息 `"paseo bot plus test2"` job `delivery:"done"`、`failure:null`、探针回复已送达 TG；F23 门禁在岗（正常文本放行）。
+- **已还原**：bindings={}、探针 pin 删、revision+1、reload running；下一消息自动回 d30abd10 原路由。
+- **spike① 双腿全过**：①bots+ 收到一条 IM 消息路由到 bot chat（本轮）②读到一条停因（observatory-export.json 7 条实读）。F20/F23 host flags 保持开启（无显式 target 的连接才会走契约回退；既有两连接均显式 target，不受影响）——是否回退默认关由用户定。
+
+## P0/P1/P2 全量审查与终审（2026-11-11 09:0x-10:0x+08:00）
+
+**方法与产出**：3 路只读 reviewer（P0 16 项 / P1 11 项+疑点 S1-S3 / P2 13 项+疑点 S1-S7，全结论无遗漏）+ main 独立深读 16 模块/三仓 diff/活体状态 + advisor（codebuddy-code/deepseek-v4.1-flash，agent `9898a1f3`，fullAccess/max）复核。报告归档：`sources/audit-report-main-2026-11-11.md`（main）、`sources/advisor-review-code-audit-2026-11-11.md`（advisor 全文）。审查全程只读，未改任何文件。
+
+**终审结论（advisor 裁决；main 对其三项承重指控亲验后采纳）**：
+- 9 项高危 **8 成立**；**F-4 降级为中/低**——paseo.pid 的 pid=1232 是 Supervisor（非 daemon 1493）、listen 固定，"重启→永久失效"失败链不成立（main 亲验 pid/进程树）；真残余=WS 关闭/revoked 后 shared 不重置（小修）。"铁律 5 不成立"表述撤回
+- **两个承重漏报（main 亲验证实，先于多数原发现）**：L1 permission hook 字段读错（SDK AgentPermissionRequest=id/name/input/metadata，hook 读 tool/server/requestId 全空→F09/F10 生产空转、auto-allow 从未发生，方向 fail-safe 全 ask）；L2 run 完成=入队 ack（send 返回 queued 即标 done；agent.turn.after 带 outcome 未消费→铁律 1/4、F07/F17/F18 建立在投递信号上，"7 天零堆积"当前同义反复）
+- F-1 compat 升级：上游 bots.export 是 v2 文件包信封（share.ts:31-40：format/version/bot:BotFields/skills/mcpServers/files，BotFields 子集+导出暂停 routines），非字段对齐问题
+- 新增 L3 高危：**"flag 即边界"仅 5/34 读取面落地**，F21 生产违反（默认关仍 webhook.start()+为 daily routine 签发 secret）——设计 §3.2"OFF=不建端口/不注册桥"被违反
+- 无完全误报；5 处表述过强修正口径（"今晚必触发"——audit 目录空；"孤儿实锤"——人工恢复所留非正常路径；pruneArchive 后果链当前不可达；once 跨日矛盾；webhook 并发"允许"非"必须"）
+- **本篇历史记录失实修正两处**（原记录保留不回溯）：①上文"W5 usage+doctor（4+5 测试）"——doctor 测试文件不存在（79 实测计数无 doctor 项）；②上文"P1 · 核心环 ✅"——应为"P1 模块级单测全通过；验收口径（三变体/采集器/审计回放）未达成"
+
+**修复排期（advisor 顺序，main 采纳；全 reload-only，不卸载/不清数据/不改 plugin-data 布局）**：
+- **A 批·今天（窗口保护+安全面）**：① F-2 审计链（verify 按日重置 prev+append 进程内串行化+CRUD 审计前置+补 flags.set 审计）② L1 hook 字段修正（request.name/id，server 从 input/metadata 取）+真实 read 工具烟测 ③ F21 门禁+webhook 类型过滤（listener 停为预期，daily 不受影响）④ 五执行点 per-bot effective flags+modeId clamp（ask 系 allowlist）+providerOptions 真透传或显式拒（现两 live bot flags 全 {}，行为零变化）
+- **B 批·窗口第 2-3 天（窗口数据可信前提）**：⑤ L2 turn.after run 生命周期+writeOccurred 三层（历史 done 兼容，不回溯）⑥ cron 15min 下限+routines ≤20/唯一 id+clearAbsentLatches 仅显式 disabled 时清+registry 按文件容错+tick().catch()
+- **C 批·窗口结束后**：⑦ approvals.pending/decide RPC+timelineAppend+decide 并发锁+dream.apply 服务端绑定 run ⑧ 采集器补全（enabled/disabled 事件+每 flag metric）+F18 同因签名 ⑨ F-1 compat v2 文件包（P4 迁移功能，只改 compat.ts 双向翻译，不动 BotSchema.schedule）⑩ 其余低危（webhook payload、targets[0] 映射、dream 归档卡、observatory strict 对称、doctor、孤儿清理、路径消毒）
+- 约束：每步先测试后 reload；npm test 79 起只增不减；烟测用探针 bot 不占窗口 daily 槽位
+
+## 修复批次流水（A/B/C，实施→自审查→顾问审查→复核 pipeline）
+
+### A 批 ✅（commit `036e2b2`，12 files +678/-112）
+审计链（跨日重置+串行化+intent/result 双行+flags.set/compat.import 补审计+clamp.rejected 留痕）、L1 hook 字段修正（**实机烟测钉死：omp ask 写审批 kind="question"**，requestId 正确提取）、F21 门禁+类型过滤+运行时开关+审计、五执行点 per-bot flags、provider-aware 替换式 modeId clamp（advisor 4.1 驳回剥离语义后重做：null/未知/危险档→provider 安全兜底，未知 provider fail-closed）、providerOptions 透传回退（半透传比不透传危险，F03 延后）。typecheck 0 / 86→100 tests / reload running。
+
+### B 批 ✅（commit `e992ae7`，8 files +782/-178；B·顾问审查驳回 B1/B2 后按处方重做）
+- **B1/B2 v1 驳回要点**（advisor）：waiter-first 只修 ack 竞态、turn 归属 per-agent 错位（用户 turn/并发 routine/旧 turn 都会误消费）、steer 合成 turn、"成功+写→interrupted"回归、omp question 置位失效、"无 permission.after"前提错误（lifecycle.js:16 + paseo-im:45 实存）、25min 等待卡死 tick/stop/reload、孤儿 waiter unhandled rejection
+- **重做落地**：异步 run 生命周期——tick=dispatch（send+登记 pendingByAgent）立即返回；`agent.turn.after` → `reportTurnOutcome` finalize（completed→done 含 write-ok；canceled→interrupted 不重试；failed+写→interrupted；failed 未写→auto-retry 重投递）；租约对账兜底超时（interrupted 不重试）；**第②层 permission.after 实装**（notePermission 登记→after allow+pending 才置位，deny 清登记；omp question→interruptPendingByQuestion 保守置位+转人工）；**L7 闭合**：SchedulerDeps.routineInventory（registry 全量清单含 paused/archived/no-chat/corrupt）→ clearAbsentLatches 仅 bot 文件删除/routine 移除/显式 enabled=false 才清；**L8 闭合**：readBotStatus 三态（corrupt≠missing），create 拒绝覆盖 corrupt 文件、update/archive 抛"文件损坏"；**B3 闭合**：cronFrequency 闰年 366 天全年枚举+memo（7 天窗口 dom/month 绕过实测样例全部拒绝）、永不触发拒绝、parse-null 拒绝；paused refs 进 present 保闩
+- 验证：typecheck 0；**npm test 100/100**（+12：pending finalize×5、第②层/question、inventory 闩、cron 绕过回归、corrupt 守卫、paused、铁律1 改异步）；reload running；F21 门禁日志实机确认
+- 已知残留（如实记录）：① turn 归属仍是 per-agent——用户 turn/同 bot 并发写场景的误归因风险在 primaryChat 复用架构下不可根除，根治=routine 专用 chat（resultsChatId 方向，C 批后评估）；② permission.after 对 omp question-kind 是否触发未实测（保守路径 question→interrupted 已覆盖）；③ 第③层 turn.after history 写类扫描未做（依赖 timeline API 探索，C 批后）；④ cron 全年枚举为写时校验，读侧（手改 registry）不强制（doctor 暂无告警）
+
+### C 批 ✅（二轮复核通过；首轮驳回 22 处必改全量采纳后放行）
+- **C⑦ approvals 表面 + dream 服务端绑定**：approvals.pending 带 body（盲批修复）、decide 串行锁 + status 四态（applied/rejected/already-decided/not-found，未知卡不再抛错）、坏卡逐张跳过、cardId/botId 正则；dream.apply 服务端 data 绑定（client 只发 cardId）+ dreamCardDataSchema zod 校验 + archived-only 修复（L10）+ 归档-only/[] 边界测试；timeline 面如实注释（client capability，服务端无 append）
+- **C⑧ 采集器 + F18**：F18 卡改 rec 基准持久化（陈旧 st 回写 running 的高危 bug 修复）；lastFailureSig 同因签名 + ≥2 门控 + 成功复位；resolvePermissionOutcome 用 entry.botId（agentId 错位修复）+ pending 门控；usageCollector catch；F10 恒真 outcome 删除；F17 分母补 fail；flagsSet null → cleared
+- **C⑨ compat v2**：exportUpstream 返回对象 + RPC 单次编码（双重编码修复 + RPC 级往返测试）；import 对 skills/mcpServers/files 明确 warn；compat import 走 assertModeIdSafe + 危险档归一化 null + clamp.rejected 审计；cron 子集 parseCron 校验（并修复 up.expression 字段引用错误）
+- **C⑩**：MemoryWipError 删除；doctor circuitStates 接入；targets 内层 strict 对齐；startedAt/endedAt 真实时刻
+- **B·复核遗留 final P0**：per-agent pending 归因 → turn.before/turnStarts + preTurnId 归属判定（pre-turn 结束不解绑 pending）；第二 routine 覆盖 → per-agent 单飞 skipped("agent-busy")；resolvePermissionOutcome botId 错位 → entry.botId
+- 验证：typecheck 0；**npm test 105/105**；reload running；plugin.load sync 审计行实机确认
+### D 批 ✅（commit `3403dca`，10 files +467/-77；二轮复核通过）
+- **② P2 原子单飞**：dispatch check+set 同步占位（无 await 间隔）→ dispatchLoop 贯穿投递循环（失败只 continue，占位不 delete）→ 成功转正 dispatching=false / 终态（熔断+最终 failed）删除占位 / 异常 catch 删+rethrow；占位期间 turn.after 只解绑 preTurnId；reconcileOrphans 同步回收匹配占位（execute 挂死防 agent-busy 死锁）
+- **④ F03 providerOptions provider-aware 真透传恢复**：PROVIDER_OPTION_ALLOWLIST（omp/codex 键白名单；claude/codebuddy/dsh-acp 空白名单 fail-closed）+ PROVIDER_OPTION_TYPES 标量类型检查 + codex approval_policy/sandbox_mode 危险值剥离；边界 assertProviderOptionsSafe 抛错拒绝（auditClampRejected 审计）+ executor projectProviderOptions 双保险；F10 off 原样放行
+- **③ 专用 routine chat 能力**：botSchema.routineChatId（nullable additive）；provision **单次 persist**（双 agent 建好后一次写三字段——修复 advisor 实测阻断的"双次 persist 旧 revision 冲突"）；增量迁移（已有主聊天只补例行）；全链路路由（execute/agentId/pendingByAgent/permission hook 双 chat 匹配）；**窗口 bot 不迁移**（execute 回落主聊天，窗口连续性保持）
+- **①承重测试**：F18 同因/不同因/成功复位（3）、原子单飞（1）、占位窗口 dispatching 守卫（gated execute 确定性测试，1）、send 失败重试窗口（1）、provision 三态（3）、projectProviderOptions 全键（1）、pending body（断言）
+- 验证：typecheck 0；**npm test 114/114**（+6：provision 三态×3、占位窗口、send 重试窗口、F18 同因组拆分）；reload running
+- **放行附带残余（advisor 二轮记录）**：per-agent pending 归因已大幅收敛（preTurnId + 单飞），剩余窗口=用户 turn 恰在 dispatch 后立刻结束的极窄竞态（专用 chat 根治，迁移窗口后）；F18 卡仅覆盖 turn 失败（send 失败族无卡——可接受，注释已声明）；weeklyStats 基线膨胀（**P4 四档启用前需剔除 baseline**）
+
+---
+
+## E 批 ✅（插件 UI 面；commit `30b9fc0`，10 files +757/-46；一轮顾问审查驳回→全量采纳后放行）
+
+> 背景：02-design §2 CLIENT 层（UI1-UI4）画入架构但 **04-execution P0-P4 排期无任何一步交付 client UI**（侧边栏入口全文档 0 处规划）——用户质询后立 E 批补齐。纯 client 批（+一次零行为变化的服务端契约下沉）。
+
+- **UI 面**：addScreen ×4（bots 列表 / bot-detail / approvals / doctor）+ addSidebarHeaderItem（Bots+）+ addCommandCenterItem（⌘K global）+ addSettingsScreen（Flags：host/bot 作用域 SettingsSelect、四环分组、来源中文映射）
+- **写路径仅两口**：flagsSetRpc（A 批审计版）+ approvalsDecideRpc（C 批锁+审计版）；host 作用域 riskLevel≠low 二次确认 Modal（F10 off/F21 on 等安全边界）；写期间整组禁用（并发撞乐观锁防护）；requiresUnmet 禁用 + fail-closed 提示
+- **E·顾问审查驳回→采纳**：①dream 契约下沉 shared/contracts.ts（client 可绑定；daemon methods 实锤含 dream.apply/run）+ memory-write 卡批准→decide→dream.apply 按 reason 提示、失败保留「重试应用」（幂等）行；非 dream 卡「确认/关闭」语义（不再谎称"已应用"）②BotDetail 聊天入口（navigation?.openAgent 主+例行，缺 capability 隐藏）③设置页去 ScrollView（host 设置面自带滚动，防双滚/高度塌陷）④useRpcPoll 作用域切换重置旧值 + in-flight 守卫 + RpcInput ⑤FlagSwitches loading/error 面
+- **i18n 不在本批**（04-execution 明列 P4 固化阶段；沿 paseo-im 中文硬编码先例）
+- 验证：typecheck 0（双 tsconfig）/ **npm test 114/114** / reload running（一次 60s init 超时=build 步骤+daemon 高负载瞬态，重试即过）/ 移动端 DOM 审计干净 / **daemon `Loaded plugin` methods 19 法实锤（dream.apply/run 注册完好）**/ 审计链完好（当日 14 行）
+- **验收限制（如实）**：client 视觉/交互需 App 实机（本环境无 UI 自动化面），已验证到 typecheck+SDK 用法对照+服务注册面；UI3 结果卡/手动 dream.run 入口、client 测试（scheduleText 等纯函数）、44pt 触控目标→随 P4 收口
+- **新发现（未动；v1.5.1 修正措辞）**：DaemonClient 有 `appendAgentTimelineItem`（daemon-client.d.ts:985）——**API 存在但受 plugin session 身份门控**（clientId 需 `plugin:` 前缀；F05 直连 `clientId:"paseo-bots-plus"` 会被拒）——P4 go/no-go spike（02 §3.9），非"实存可用"
+
+---
+
+## UI 吸收评估（2026-11-11，v1.5；无代码改动）
+
+- **触发**：用户质询"上游设置页 UI 与 agent-lobby 像素办公室如何吸收进 bots-plus 设计/规划"。
+- **规划现状确认**：上游设置页=空白（方案仅 D10 数据级兼容）；lobby=远期占位一行（01:105）+ P3 teams"沿 lobby 模式"，无设计细节。
+- **执行**：两路并行只读 scout 详评（全文存档 `sources/upstream-settings-ui-scout-2026-11-11.md` / `sources/lobby-pixel-office-scout-2026-11-11.md`）→ 结论落 02-design **§3.9**（②③④ 分级吸收清单 + 治理映射 + 两条红线）→ 04-execution P3/P4 收口清单联动。
+- **要点**：上游 settings 单文档存储不吸收（架构冲突，只借 commit 队列模式）；History 快照改 server 侧落盘；timeline 路线 P4 go/no-go spike（**API 存在但 plugin session 身份门控待验证**——v1.5.1 修正）；lobby 渲染基建/pure-func 森林/预算制订阅分级吸收，中文文本永不进位图字体。
+- **审查**：送 advisor 复核 §3.9 → **裁决：分级有条件成立 / 事实 6 处修正 / 排期驳回 / 治理驳回 / 红线需补**（全文见其审查流）。**v1.5.1 全量采纳落地**：§3.9 重写（事实修正块、② 补漏[Access 组/面板导航/voice/写队列实现要求]、③ 未定清单+同源前提、timeline 改 spike、办公室映射拍板 room=bot/character=chat/routine=道具+废除环=room、治理 per-flag 拆分、许可证程序[lobby 无 LICENSE 文件→THIRD_PARTY_NOTICES+vendor 冻结或禁拷码]、红线 9 条）；04-execution 增 **U 批**（UI 吸收 4-7d，11-17 后 P3 前）+ P3 仅 bot 级办公室（+3-5d）+ P4 仅 timeline spike（1-2d）+ §4.4 agent-lobby 行 + R19-R23；README v1.5.1；repo 注释与 p0-log"实存"措辞修正。** advisor 结论：v1.5.1 后 §3.9 可作为执行基线；排期数字 11-17 复盘重估。**
+
+---
+
+## U 批零风险前置 ✅（2026-11-11；用户拍板：前置 + MIT notices 路线；不碰窗口数据路径）
+
+1. **许可程序落盘**：`THIRD_PARTY_NOTICES.md`（vendor paseo-bots@0.2.0 MIT 全文 + agent-lobby@0.1.6 声明与快照来源注记[上游已删/无 LICENSE 文件/commit e23536c/版权人 linmhq 或 linmhq 拼并存]/nanoMuse 思想来源行 + 已吸收文件登记表）；lobby 快照 vendor 冻结 `third_party/agent-lobby@0.1.6/`（1.3M 源码，剥离 .git/.github）。U 批拷码前置就绪。
+2. **keepKnown 恒等共享 + in-flight 守卫**（use-rpc-poll.ts）：载荷未变跳过 setState（修 5s 轮询整表重渲现痛点，沿 lobby directory-controller 模式）；重叠轮询守卫。typecheck 0 / 114/114 / reload running。
+3. **timeline go/no-go spike → 实测 NO-GO，路线关闭（v1.5.2）**：探针实测第二连接 `clientId=plugin:bots-plus` hello 被拒——**websocket-server.js:1216-1223 门控=daemon 亲自 spawn 的插件 socket 专属**（pluginSocketIds 按 ws 内部映射，外部连接恒 null）。SDK PaseoApi 层无 append 面 → timeline 镜像不可行；重开条件=SDK 暴露 append 或 daemon 放宽。**P4 不再留 spike 工时；审批卡/结果卡维持 E 批 RPC+screen 路线。** 02 §3.9（v1.5.2）/04 P4 行/R22 已同步。
+- 净效果：U 批开工只剩 ② 级清单本体（编辑器族，4-7d）；P4 减 1-2d。窗口 Day 2 无影响（reload 落在今日首跑 done 之后）。
+
+---
+
+## 扫尾微批 ✅（2026-11-11；commit `672a65d`，5 files +70/-22；advisor 各轮非阻塞低危项清账）
+
+- **S1**：finalizeSendFailure 两终态（interrupted/failed）补 `endedAt`（此前 run 记录 endedAt=null，租约对账误判窗口）
+- **S2**：send 失败且停因不可得 → F17 补 `fail` 分母（对齐 turn 失败路径 :617）
+- **S3**：`runNow` 返回判别式 `{ok, triggered, reason?}`（原 boolean 无法区分"接收"与"触发"）；agent-busy 单飞跳过 → HTTP 200 + `triggered:false + reason:"agent-busy"`（非 409）；webhook 契约同步 + 新增响应测试
+- **S4**：dream `nextIndexLines=[]+无 prune` → no-op 成功语义显式注释（runDream 不产出该形状，仅手构造卡可触发）
+- **S5**：dispatch 返回类型收窄 `"retry"|"stop"→"stop"`（"retry" 不可达——retry 在 dispatchLoop 循环内）；**对账纵深项（无 running 快照的占位回收）核查后跳过**：占位 set→persist 间隙由 dispatch catch 覆盖，进程内无真实可达窗口
+- 测试：+2（send 失败两次终态 endedAt/F17 分母、webhook agent-busy 响应）；runNow 三处断言对齐新形状；harness 补 usageCollector 捕获
+- 验证：typecheck 0 / **116/116** / reload running；窗口 Day 2 无影响
+
+---
+
+## 加速计划·窗口期并行 ✅（2026-11-11/12；四波并行实施+双 advisor 并行审查）
+
+**架构**：影子实例机制（scripts/sync-shadow.sh）——副本装载+manifest patch+**三处身份隔离**（dataRoot/contractDir/clientId→*-u）+DST 清理+守卫链；影子默认 disabled，里程碑短暂 enable 验证装载；生产只在复核通过后 reload。
+
+**波次**：
+- W1（4 线并行）：U1 controls 族移植（~1100 行，Tooltip 按 DOM 纪律剔除）/ U2 History 快照落盘 / T1 lobby 底座（pixel 17 文件+motion+office-model，45 测试移植）/ W2 P4 前置（weeklyStats baseline 剔除+OVERVIEW 草稿+i18n 骨架 103 键）
+- W2（2 线并行）：U3 编辑器族（write-queue 串行+乐观锁指纹重试+7 编辑器+form-logic 纯逻辑）/ T2 办公室（model bot=room 映射+crew-state 直订+FeedHub 预算制+office-view/panel；**feed 语义修正：slot=共享 list 流注意力位+timeline.refetch 回填**——绕开 websocket 订阅 NO-GO 面）
+- U4（串行集成）：BotDetail 12 区块×5 组重构+8 编辑器接入+写队列统一+F29/F24 门控+problems 行+4 屏 i18n+办公室面板注册
+
+**审查（双 advisor 并行通道）**：
+- **advisor-2（新建，口径重建自文档沉淀）**：U 批**放行带必改**（2 P0+6 P1）——MenuProvider 未挂载（例行启停/剧本删除死路）、F29 Save 绕过+六区无 flag 门控、history 三缺陷、useProviders 级联前提不成立（PaseoApi.providers 实有 snapshot/listModels/listModes）、README/OVERVIEW 事实（19 RPC 实为 16）等
+- **原 advisor**：teams 批**未通过**（5 高危：layoutOffice 缺 holding=closed 丢桌机制失效、stale 审批牌、background 子代理不可见（daemon directory.js 源码证实）、visitor slot 空转、主聊非 overseer；+12 中低）+ **P0 生产事故**
+- **P0 事故（已恢复）**：影子 plugin.load 的 syncImTargets 用空 registry **覆写生产共享契约 paseo-im-targets.json**（sync-shadow v1 只 patch dataRoot、contractDir 未隔离）——发现后立即 disable 影子+reload 生产（targets restored: 2）。教训：**共享契约目录是数据面，影子隔离必须覆盖全部写路径**；v2 脚本+守卫链+实测（影子运行中生产 targets 2 条未动、bots-contract-u/ 独立目录）
+- **修正波（3 线并行）**：F2 teams 15 项全修 / F3 U 批 9 项全修（含 useProviders 四级级联+Avatar 移植+契约补 avatar 投影[经批准]/MenuProvider/history 三缺陷重构）/ F4 测试移植 89 用例（feed-plan/feed-hub/crew-state/office-model 映射六用例含 holding 锚）
+- **门禁**：typecheck 0 / **212/212**（116→212）/ check:i18n **254 键** / 影子隔离实测闭环
+- **复核**：修复 diff 已回送双 advisor（U 批→advisor-2 / teams→原 advisor），终稿待达
+- **teams 批复核终稿 ✅ 通过**：P0 事故闭环活体验证（生产 targets 2 条/contract-u 独立/clientId-u/manifest）；T1 通过（红线③降级/④口径/测试齐备）；T2 17 项逐条确认（含 advisor 自纠：DeskCell 纵向 4×16=64pt 本就达标，横向 padX 44）；office-model 头部替换通过；U4 注册段按取舍通过（**验收口径：办公室头部按钮=面板挂载后出现的辅助入口，非启动即有**）；残余 P2/P3 五项（crew-state 错误通道拆分/shadow 默认 disable/office i18n P4/feedStale 措辞/DeskCell 横向命中区重叠）入下一微批
+- **红线口径修订（本轮起）**：③PNG 重编码同帧尖峰=已知接受项（分批排 P4，sprite.tsx 注释）；④一次性位移（Mover）可在 pane 隐藏时继续，**loop 必须停**（MotionPaused 原语义）
+
+---
+
+## 加速计划·收口 ✅（2026-11-12；commit `dbc79f0`，76 files +16616/-149）
+
+- **U 批复核终稿 ✅ 通过**（advisor-2 定向回归全过：R1 index 新鲜度/R2 判定顺序实测 0 样本+fail→demote/R3 daily 空 weekdays 拒存[iron laws 延后 P4+理由更正：load 走 botSchema 非 iron laws]/R4 三键+引用扫描/R5 负 palette/R6 cwd 草稿化/R7 同值守卫+零 model 锁死修正）
+- **复核后 4 项收口全部落地**：cwd invalid 早退+切 bot 重播种（useEffect）；verdict 死分支删除+「0 样本+fail→demote」单测锚定；check-i18n 扫描含根入口（226 引用键）；影子 sync+auto-disable（运行态收口）
+- **终态门禁**：typecheck 0 / **212/212**（116→212）/ i18n **257 键+226 引用全命中** / **生产 reload running + targets 2 条** / 影子 disabled
+- **残余 P4 清单**（advisor 两通道一致记录）：crew-state 错误通道拆分、office i18n 全量、waitForReady+加载态空 chip、dark 传入+PixelSprite memo+imageUrl onError、history savedAt 语义+flags.set 入 history+读取 RPC、mode clamp 过滤、providerOptions 只呈现允许值、PNG 重编码分批、DeskCell 横向命中区重叠观察
+- **加速计划结算**：U 批（4-7d）+teams 展示面（3-5d）窗口期内完成（实际墙钟≈1 天），较原排期提前 7-12 天；代价=一次 P0 事故（已恢复+机制修复+红线⑩）+审查轮次增加。**11-17 复盘照常**：剩余=数据拍板项（P3 智能环 dream 量化/proactive、P2 渠道、专用 chat 迁移）。
+
+---
+
+## 模型选择器评估（2026-11-12；文档级，无代码改动）
+
+- **触发**：用户实机截图（Bot 详情·代理区）判定 model ChipSelect 平铺 20+ 模型为坏设计。
+- **结论**：C+A 组合（收敛触发器+搜索式选择面板，token AND 子串/label+id 双字段/分组锚点/自定义 id 兜底）；根因四层+弃案与配套见 **02-design §3.9.1**（v1.5.3）。
+- **待办登记**：**V 批·UI 全面设计与优化（独立专项，含模型选择器落地与实机验收问题归集）** → 04-execution §7 V 批节 + README 下一步；11-17 复盘定排期。
+- **复盘自动化**：`bots-plus-window-review-1117` schedule（id `582f88e5`，一次性 2026-11-17 09:30 CST）——自动跑窗口 7 天总览+F15 四档判定+TOP/裁剪清单+V 批/P3/P2 排期建议，报告落 p0-log「11-17 复盘」节。每日巡检（bots-plus-p1-window-check）照旧。**等待期无需人工介入，唯二用户动作=实机 UI 验收（随时可做）。**
+
+---
+
+## 自测试/自验收方案（2026-11-12；方案文档级，落地归小批）
+
+- **触发**：用户质询"每日巡检只是一句话自测试，价值是什么"，要求三阶段可执行可验收用例。
+- **梳理**：三通道（每日巡检/CI 门禁/批级审查）+ **8 项不足**（巡检断言即兴/输出不可机读/无回归基线/不测插件自身逻辑/设计一致性无自动校验/规划-进度无校验/schedule 治理盲区[6c5d98a7 不在可管理清单]/运行时冒烟缺失）。
+- **方案**：**05-self-test.md**（v1.0）——三层用例体系 LD 设计一致性 6 例/LP 规划-进度 4 例/LR 实现+运行时 7 例，逐条步骤+通过判据；失败三级（FATAL 止损/WARN 次日复验/INFO 复盘）；每日巡检 v2 结构化输出草案；落地物=scripts/self-check.mjs+design-check.mjs+巡检 schedule v2（估 1 人日，待排期——建议 11-17 复盘前落地，让复盘消费结构化输出）。
+
+---
+
+## T 批·自测试落地 ✅（2026-11-12；commit `538b961`；同日拍板同日完成）
+
+- **落地物**：`scripts/self-check.ts`（LR-2/3/5/6 机器检查，`npm run self-check`）+ `scripts/design-check.ts`（LD-1~5，`npm run design-check`）+ **巡检 v2 schedule `bots-plus-window-check-v2`（id `68c0f2c5`，每日 09:15，引用 05 用例 ID+结构化输出，11-18 自动过期）**
+- **首跑结果（Day 3 真实数据）**：LR-2 链完好 / LR-3 bots=2 states=1 孤儿 0 / LR-5 当日 run=1 双发 0 尾行一致 / LR-6 W46 721 事件 0 坏行 verdict 21 条跑通 / LD-1~5 全 PASS
+- **LD-4 首跑即抓真问题**：02 §3.6 停留在 P0 清单（11 法），C/E 批 12 个新 RPC 未入册——已补「RPC 全集」行（16 法）作 LD-4 校验锚；这就是设计一致性检查的价值实证
+- **门禁**：typecheck 0 / 212/212 / i18n 257+226 引用
+- **待办**：旧巡检 6c5d98a7 不可管理（双跑无害至窗口末）；11-17 复盘 agent 可用 `npm run self-check`/`design-check` 直接产出结构化健康度
+
+---
+
+## R 批·调试修复 ✅（2026-11-12/13；`dbc79f0`+`a7acdc9`；advisor-2 两轮：复审 P1 一项→修复→**通过复核**）
+
+- **R1（6 项）**：写队列 no-op 检测（深等跳过+4 锚）/crew-state dirError/feedError 拆分/catalog waitForReady+加载态/Avatar dark+memo+onError/clamp 对齐（mode 过滤+providerOptions allowlist）/office i18n 第一波——**发现 shared/policy-gate 原不存在**（server 版带 node: 依赖）→新建 client 投影+**parity 测试**（advisor 裁决④：投影方案接受+parity 为长期防漂移锚；P4 server 改 re-export）
+- **LV-11 实测 FAIL→修复**：registerOffice 异步 .then 注册被 App 吞（SDK 面板注册面只认 contribute 同步期，lobby 佐证）→ **register-then-verify**：同步恒注册+面板内 F24 门控（30s 轮询，开启后 ≤30s 自动出现）；**产品偏差已入 02 §3.9.1**（advisor-2 接受）；`addHeaderButton` 挂载后注册待实机确认（[INFERENCE] 大概率无碍——非贡献期 API）
+- **R2（P1+P2 清尾）**：F24 on→off 后 active 贯穿 crew/bots 轮询/useWake（flag-first §3.2 违反修复）；formatAge/无工作区 i18n（+6 键）；parity 真实 provider 名（codebuddy-code）+危险档（fullAccess/danger-full-access/workspace-write）；cwd InputField key={bot.id} 重挂载；README 219
+- **终态门禁**：typecheck 0 / **219/219**（+7：write-queue 4+parity 2+crew 1）/ i18n **311 键+280 引用** / 生产 reload **running**（`a7acdc9`）/ 影子 disabled
+- **放行口径（advisor-2）**：代码/门禁/安全面通过；**LV-11 视觉复验（面板出现/头部按钮/F24 开关动效）=发布前验收条件**，浏览器宿主恢复后执行
+- **P4 残余清单 +2**：model.ts 尚余 formatAge 已修但 summary 域外文案待扫；parity 的 PROVIDER_OPTION_TYPES 未覆盖（随 P4 re-export）
+
+---
+
+## V 批·模型选择器实施（2026-11-12 启动；用户指令"不干等复盘"提速）—— ✅ 完成（`45e88e6` 生产 running；advisor-2 两轮：P1 hooks 顺序+P2 清单→**通过复核**）
+
+- **落地**：SearchPicker 泛型（≤10 回退 chips/>10 触发器行+Modal 搜索面板：token AND/label+id 双字段/family 分组头=**可点击过滤锚点**/自定义 id 兜底/键盘导航 Arrow+Enter+scrollToIndex 跟随）+ catalog 去重+provider error 禁用+最近使用（per-provider 上限 6）+ 12 纯函数锚 + i18n 322 键
+- **V1 审查轮次**：初审 P1（分组头非锚点）+P2 8 项 → 修复 → 二审 **P1 Rules of Hooks**（条件 return 后 useEffect——阈值跨越崩溃，catalog 懒发现真实触发路径）+P2 → 修复（hooks 前移+[query,open] 重置/texts.family/scroll clamp/selected 语义分离）→ **通过**
+- **口径修订（02 §3.9.1）**：bot.model=同 provider 内去重；dedupeModels 跨 provider=入口预留（dreamModel 场景）；provider error=去后缀+禁用+统一提示行
+- **发布前条件**：LV 视觉验收（选择器+LV-11 办公室）待浏览器宿主恢复
+- **V 批 P3 残余**：familyActive 大小写对齐/highlight rows.length 依赖/getItemLayout/onKeyPress preventDefault/custom 文案按类型拆/loading 禁用语义/names 分隔符/AsyncStorage 持久化/header 键盘组件测试
+
+---
+
+## P3a 启动（2026-11-12；设计已归并 §3.10；F33 spike 起步）
+
+- **P3a·spike 交付**（staged 3 files +581；advisor-2 审查在途）：**relay 子系统最小实现**（server/relay.ts 344 行：streamable HTTP MCP/127.0.0.1/端口+secret 持久化 0600 复用/per-chat HMAC token 常时比较/list_bots 真实现+ask_bot、check_chat 占位/无状态 JSON-RPC/不接线 executor）+14 真 HTTP 测试+**OMP permission 语义 spike：有条件 GO**（ask 档 MCP 工具审批 kind="question"/name="OMP select"/工具身份在 title 可反解 mcp_bridge 确定性公式/respondToPermission 可用（allow=answers["Approve"]/deny=cancel）/policyGate 需 OMP 适配（PermissionRequestLike+title 反解）/contactBots=allow 在 OMP 无预批通道每 ask 必审——残余=真 agent 实测（F25 批，需注入支持））
+- **门禁**：typecheck 0 / **245/245**（+14 relay）/ LD+LR 全 PASS
+- **P3a 后续**：advisor-2 终稿后 commit；F24/F25 实现线发车（relay 已就位）
+
+---
+
+## P3a·spike 复核闭环 ✅（2026-11-13；advisor-2 三轮：P1 ID 正则+P2 secret/协议清单→**通过复核**；commit `9abea96`，248/248）
+
+- **P1 修正**：ID 正则拒下划线=现网 bot 全 401（测试曾固化缺陷）→ `/^[a-z0-9_-]+$/`+测试翻转（下划线成功/大写点号穿越 401-404）
+- **P2 收口**：saveState tmp **写时 0600**（消可读窗口）+存量自愈+**运行期 fail-closed**（每请求 verifyState 只读校验：损坏/删除/secret 漂移→401 不重签发——零 IO 纯缓存与 fail-closed 不可兼得，取低 QPS 只读，advisor 接受）+close 竞态/start 失败清理/413 先响应后断/版本协商/id:null 语义/跨 agent token 锚
+- **OMP 语义修正稿（入档；F25 硬约束）**：插件可见 name=**"OMP select"**（daemon question-ui.js:33）vs runtime 内部 omp.select（session-permissions.ts——两层命名，插件匹配**基于 title/metadata 非 name**）；**respondToPermission 硬约束**：select 需 selectedActionId 或 updatedInput.answers[header]（裸 {behavior:"allow"} → cancelled——index.server:274 现只发 behavior，**F25 必须扩**）；deny=cancel；mcp_bridge 反解公式出处=mcp-bridge.js:103-108（sha256("server\0tool") 前 12 hex，候选比对）
+- **覆盖清单**：本批=relay 骨架+OMP 源码证据+list_bots；**留 F25**=三 provider 实调 spike/executor 注入接线/mcpServers+toolPolicy 投影/工具分类表/contactBots quiet grant/delegated Map/ask_bot+check_chat 语义
+- **发车**：**F25 ask_bot 实现线**（omp 线）——executor 注入+delegated Map+分类表+answers 扩展+relay 接线；F24 teams 线随其后
+
+- **调度**（用户定例）：执行线=omp/custom-gateway/glm-5.3-flash·full/high-max；顾问线=codebuddy-code/deepseek-v4.1-flash·fullAccess；巡检机制保留不删
+- **V1 线发车**（agent `3f96858c`）：模型选择器 C+A（§3.9.1）——SearchPicker 泛型（≤10 回退 chips/Modal 搜索面板/token AND 匹配/label+id 双字段/family 分组/catalog 去重/自定义 id 兜底/最近使用走 web.ts recall/remember）+级联语义保留+i18n+纯函数锚
+
+---
+
+## Pipeline 协议定例（2026-11-12；用户拍板"按建议"）
+
+- **触发**：用户质询"每步 pipeline 能否优化 token 效率"——七浪费点分析（门禁三跑/复审不定向/max 恒用/三层转述/口径重建/小修发线/todo 往返）
+- **采纳（05 §8 规则 13）**：定向复审（delta-only）/裁决结构化短报告/thinking 分级（默认 high，max 仅 spike+新架构）/简报摘要制；**保留**：我层门禁复跑+安全面批全量审+commit 前全量门禁
+- **预期**：审查轮次 -1、每轮 token -40~60%、我 ctx 压力下降（compaction 风险对冲）
+- **设计稿在途**：proposals-p3.md（ask_bot/树状映射 A+C/P2 渠道双文件扩展）已送原 advisor 审查——终稿后归并 02/04
+- **worktree 冻结解除**（R 批 `a7acdc9` 已 commit+生产 reload running）——V1 线与设计稿审查并行不冲突（设计稿只写 research/proposals-p3.md）
+
+---
+
+## V 批·V1 交付（2026-11-12；staged 7 files +573；advisor-2 审查在途）
+
+- **SearchPicker 泛型落地**：search-picker-logic.ts（familyOf/dedupeModels/token AND searchOptions/buildPickerRows 纯函数）+ search-picker.tsx（≤10 回退 ChipSelect/>10 触发器行→Modal 搜索面板：autofocus/FlatList family 分组/自定义 id 兜底）+ model-editor 接入（级联/同值守卫保留）+ 最近使用（per-provider recall/remember 上限 6）+ 12 纯函数测试 + i18n 320 键
+- **门禁**：typecheck 0 / **231/231** / i18n 320+289 / 影子装载验证后收口
+- **LV 视觉验收积压**（浏览器宿主下线）：选择器面板+LV-11 办公室——宿主恢复后一批补验（两批的发布前条件）
+
+---
+
+## V 批·修复波（2026-11-12；advisor-2 V 复核 P1+P2 全量落地；staged 9 files +646；复审在途）
+
+- **P1**：分组头=**可点击过滤锚点**（Pressable+query toggle+selected 态+Enter 同语义）——§3.9.1「一键过滤锚点」落实
+- **P2 全清**：provider error→去后缀+ChipSelect option.disabled（opacity+删除线）+统一不可用提示行；键盘导航（Arrow 高亮+scrollToIndex 跟随+Enter 选中/header 过滤）；行 a11y label+note；阈值=**非默认选项数**；cwd key（R2 已落，advisor 旧稿澄清）；跨 provider 去重口径修订（§3.9.1：bot.model=同 provider 内去重，dedupeModels 的跨 provider 入口服务 dreamModel 场景）
+- **门禁**：typecheck 0 / **231/231** / i18n **321 键+290 引用**
+- **浏览器宿主二次恢复失败**——LV 视觉验收（选择器+LV-11）积压为发布前条件
+
+---
+
+## P3/P2 设计稿审查（2026-11-12；原 advisor 通道；proposals-p3.md 三稿）
+
+- **稿一 ask_bot：需修订（方向可采纳）**——4 个 P0 承重缺口：①delegated chat **不在 permission hook 归属内**（hook payload 无 labels+index.server 只查 primary/routine→委派写操作无审计/writeOccurred 不置位——F10/F11 对委派全程空转）②quiet grant/toolPolicy **未设计**（executor 未投影；clamp ② 需显式修订加 f25-quiet 来源）③check_chat 被前缀启发式判 write（须显式工具分类表）④**F33 relay 子系统未计价**（streamable HTTP MCP server+token+端口≈2-3d）；OMP 无 exact grants——allow 只保证工具可见
+- **稿二 树状映射：可采纳带修订**——A+C 采纳/B 弃案正确；"TeamMap 已有"失实（F24 team room=新设计）；A 绑 routines.status、C 绑 runs.tail（第 17 RPC）；R23 改"收窄"
+- **稿三 P2 渠道：需修订（方向可采纳）**——文件契约正确且 paseo-im loader 兼容；P0×3：**远程审批授权面**（ownerId-only/notified-ref-only/去重/TTL/威胁模型入 §3.4——Telegram 账号被盗=主机工具审批权）、**paseo-im 消费端 2-3d 未计价+B1 范围扩展需用户确认**、**per-file version**（不复用 bots-contract/v1）
+- **排期裁决**：P3 拆 **P3a（F33+F24+F25，7-10d）/P3b（dream 量化等，6-8d 等数据）**；P2 拆 **P2b（IM 审批闭环，3-5d 跨两仓）**；**逐项数据门控表**（F24/F25/P2b 无数据前置可先做；F26/F27 才等 F15/F26 样本）
+- **修订任务已发设计线**（advisor 必改全量采纳；修订后主线归并 02/03/04——归并内容=已裁定，免再审）
+
+---
+
+## 设计稿归并 ✅（2026-11-12；设计线执行 10/10；proposals-p3.md 转过程稿）
+
+- **02**：§3.6 删 bots.askBot+补 routines.status（P3a 前置）/runs.tail（P3b 前置·第 17 RPC）+全集锚 16 法不动（注记规划项）；**新增 §3.10**（F33 工具注入与 F24/F25 委派：最小工具集/relay 子系统/归属 Map/quiet grant+clamp ② 修订/显式分类表/三态门/OMP spike）；§3.4 增 clamp ② 修订+**远程审批通道威胁模型七条防线**；§3.5 增 outbox/decisions 双文件契约（独立 version 字面量+发布顺序+通知 allowlist+排除 targets[0] 兜底）；**新增 §3.9.2**（稿二 A+C 采纳/TeamMap 修正/R23 收窄）
+- **04**：P3 拆 **P3a（7-10d）/P3b（6-8d 数据门控）**；**P2b**（IM 审批闭环 3-5d 跨两仓，B1 扩权待用户确认）；数据门控表+推荐顺序（F33 spike→F24→F25→稿二 A→P2b→稿二 C）；R24-R26 风险
+- **03**：F33/F24/F25 关闭后行为三态门更新+F25 metrics 补 askbot_*
+- **README**：v1.6
+- **并发冲突处置**：02 文末 R 批修订段落被归并线复位到 §3.9.1 语境位（内容零改动）
+- **待办**：docs/flags.md（仓库）F25 metrics+关闭行为——随 P3a 实现更新（当时禁碰仓库）；B1 扩权确认=用户侧
+- **P3a 下一步**：**F33 spike**（OMP ask 档 MCP 工具 permission 语义 go/no-go+relay 子系统）——实现等 V1 复核 commit 后发车
+
+---
+
+## P3a·F25 ask_bot 全量实现（2026-11-13 交付；staged 12 files +1205/-53；advisor-2 全量审在途——安全面批）
+
+- **askbot.ts 470 行**：DelegatedChats（创建登记/load 重建/refresh 回填+负缓存）/ask_bot（50s 等待/mayAsk 双层防循环/target workspace 建 chat+同源投影 mountTools bearer/title=「<asker> → <target>」）/check_chat（双 label 归属+四态+截断）/续聊 chat_id/频控 3 并发 20h/permissionAllowResponse（answers 载荷——OMP 硬约束）
+- **接线**：executor buildBotChatConfig 单一出口+f33/f25 注入+supportsToolGrants（claude/codex/opencode）；policy-gate BOT_TOOL_CLASSES 显式分类表+derivePreapproved（clamp ② 两来源+f25-quiet 审计）+resolveOmpQuestionTool title 反解；index.server hook 归属扩展（delegated→botId=target+writeOccurred 打通）+relay visibleTools 三态门；client botRoleOf delegated（防第二 overseer）
+- **门禁（我亲跑）**：typecheck 0 / **267/267**（+19）/ i18n 323+292 / design+self PASS
+- **线内新发现**：mcp_bridge clean 正则**保留连字符**（bridge 名=mcp_bots-plus__ask_bot_<hash>，反解按完整名）；answers 语义=answers 中任意字符串值（header 键无关，header 在 metadata.answerHeader 缺省 Response）
+- **advisor-2 复核裁决：驳回**（P0-1 delegated chat 建 create 未传 prompt=核心功能空转+测试自比空转断言；P1-1 并发额度泄漏（assert 后抛错不 release+续聊不计入）；P1-2 OMP 反解扫 input 全文=文本内嵌桥名可误判+F09 autoAllow 放行**安全洞**）+P2×8（设计同步/agentId 断言/key 派生/flags 文档/Approve 预检/README 卫生/描述失实）。**P2-2 已拍板：F09 派生可含 sensitive=接受的例外（显式 alwaysAllow=明示预批，upstream 等价，§3.10 写明）**。→ 修复任务已发回 F25 线（全量 P0+P1+P2）
+
+---
+
+## P3a·F25 复核闭环 ✅ + 项目暂停移交（2026-11-13；commit `321cd9c`，269/269）
+
+- **修复轮 1**（F25 线）：P0-1 prompt 补齐（真断言）/P1-1 try-finally+续聊计入/P1-2 name 门+title 首行精确等值+3 反例/P2×8 全项（02 v1.7+§3.10 例外节+agent.id 断言+key 派生+Approve 保守门+卫生）→ **NO-GO 仅剩 P2-4**（UUID 版本/变体位随机→daemon z.uuid() 严校拒 15/20）
+- **修复轮 2**（内联，新协议）：`agentIdFromKey` v4 位强制（version="4"/variant=(x&3)|8）+20 样本 RFC 严校单测 → **advisor-2 GO**（G1-G4 全过：z.uuid() 20/20+daemon 真实 schema+provision 走查 mcpServers 注入+id 等值）
+- **生产**：reload running（19 RPC）；F33 生产 off=零端口（kill-switch 验证）；生产 bot 未动（实机 ask_bot 全链路=LV 批移交项）
+- **P3 残余**（不阻断）：BOT_TOOL_CLASSES parity 断言未接；f25Quiet 注入集语义残留；permissionAllowResponse=null 分支审计 respond 语义轻微不一致
+- **移交**：**项目暂停待命 → agent `cfcbb84e-b873-4e26-b48e-be0b34ca43e3`**（用户指令）——等待期自动化照跑（每日 09:00 巡检 v2/11-17 复盘）；后续触发点：F15 窗口数据拍板→P3 智能环、LV 视觉验收批（浏览器宿主恢复，F25 实机 ask_bot+选择器+LV-11）、B1 扩权确认（用户侧）、P2b 渠道双文件（P2b 前置 B1）
+- **本会话交付汇总**：A/B/C 高危修复四批+U/R/V 批+R4+P3a spike+F25（`036e2b2`…`321cd9c` 共 13 commits）+巡检 v2+pipeline 协议 v1.3（05 §8 规则 13）
+- **暂停解除**（2026-11-13；用户指令「继续」）：接手者 `cfcbb84e` 开工 **F24 teams 线**（teams.json/teams.* RPC/office team room+P3 残余三项顺手）——协议 v1.3：thinking=high+advisor-2 定向审；触发点余三项照旧（F15 数据/宿主恢复/B1 扩权）
+- **指挥权回归主线**（2026-11-13；用户指令）：F24 实际执行=impl 2（`86cbc52b`，用户直达发令，running）；`cfcbb84e`（impl 3）保持接手者/待命支持身份；**本会话负责后续任务指挥**——impl 2 完成→本会话复核收尾（摘要制+定向复审）；后续新任务由本会话发线。不 steering impl 2 活动轮次
+
+---
+
+## 11-17 复盘备料·F15 Day 4 中期预览（2026-11-13 00:2x；本会话观察任务）
+
+- **数据面**：W46 usage 1008 行（946 enabled/29 triggered/32 metric/1 disabled；0 坏行）；byDay 11-11=714、11-12=294
+- **关键形态发现（复盘脚本须应对）**：**enabled 事件=快照噪声大头**（每 flag ~45 条=reload/巡检批量写，非用户行为）；**真实行为数据=event=triggered(29)+metric(32)**——复盘四档量化必须按 event 类型过滤后聚合，否则数据被快照主导、verdict 全失真
+- F11/F16 各 72（多出 27 条=flags.set/doctor 活动痕迹）；F19 有 1 条 bot 级 disabled（bot_window_probe 11-11 09:15，value.scope=bot——有意覆盖）
+- **巡检 v2**：今晨（11-13）09:15 北京时间**才首跑**（runs=0 属正常——impl 3 "应已首跑"是误判）；11-17 复盘 schedule（582f88e5）正常挂载 maxRuns=1
+- **预演结论**：数据面健康可判定；triggered 样本量（29）到 Day 7 预计 ~70+，高频 TOP 排序可用；F26 dream 样本（≥8 晋级线）与 F17/F22 渠道数据待 Day 7 实数
+
+---
+
+## P3a·F24 teams 实现（2026-11-13 交付；staged 15 files +544/-19；advisor-2 定向审在途）
+
+- **本会话面**：shared/teams-schema.ts+server/teams.ts（CRUD/roster fail-closed/乐观锁/原子写）+teams.*×5 RPC（audit 先于动作）+bots.list/list_bots team 视图+P3 残余三项全清（parity 镜像锚/null 应答 unanswered 审计行/f25Quiet 已在）+02 §3.6 全集锚 16→21 法（LD-4 修复）+docs/flags F24 行
+- **office team room 面**（subagent `1bb00267`·high）：groupByBot 加 teams 参数（TeamRef 纯数据）——bot.team 命中→team:<id> 房间+team.name 房名；缺失回落 bot 房；空 teams 现状；office-view 零改动（房名/路由天然兼容）+office-panel 轮询+office-team.test 5 用例
+- **认知修正**：impl 2=本会话（同会话，用户澄清）；office 线并行 subagent 首次按 v1.3 thinking=high 发车
+- **门禁（我亲跑）**：typecheck 0 / **283/283**（+14 teams8+office5+parity1）/ i18n 324+293 / LD-1..5 PASS / self PASS
+- **advisor-2 裁决：放行带必改**（T1 部分 update 冲 null（default 面）/T2 单文件并发丢数据（乐观锁并行失效）/T3 生产 list_bots=botTools 缺 team）+T4 归档 bot 绕过 office 过滤/T6 拍板（成员跨 team 重叠）/T7 teams.json 损坏拖垮投影/T8 测试缺口
+- **修复轮（内联）**：teamPatchInput 无 default 面+serialized 串行队列（含 unhandled rejection 链泄漏修正）/botTools list_bots 补 team/groupByBot !archived/**T6 拍板：写层强制成员唯一（已归档不占位）**/readTeamsSafe 投影容错/三测试补+T3 生产面键集锚
+- **修复轮门禁**：typecheck 0 / **287/287**（+4）/ i18n 324+293 / design+self PASS → 复验已送
+- **advisor-2 复验：GO**（T1-T6 独立探针全过；P3 残余：roster TOCTOU 接受/README 数字已随提交更新 287+324+293+21/teams.create 直调 parse 留待 UI 批/F24 门控待编辑 UI 落地）
+- **生产**：reload running（24 methods 含 teams.*×5）；F33 off；生产数据未动（实机 team CRUD=LV 批随 F25）
+- **commit `aea891c`**（17 files +657/-21）——**P3a 三线闭环：F33 relay spike（`9abea96`）→ F25 ask_bot（`321cd9c`）→ F24 teams（`aea891c`）**
+
+---
+
+## P3b 前置件批（2026-11-13 交付；staged 11 files +822/-12；advisor-2 定向审在途）
+
+- **2 RPC（本会话）**：`routines.status`（states() 白名单投影+botId 过滤）+`runs.tail` 第 17 RPC（tailRuns 跨日倒序聚合/坏行跳过/state.json 排除）——02 全集锚 21→23 法；tailRuns 测试锚（坏行必须**原样落盘**——stringify 会把它变合法 JSON 字符串行的坑实测）
+- **方案 A+C（office 线 `6f9ae740`·high）**：道具状态贴图（done 绿/failed 红/circuit 灰盖布/disabled OFF 牌;噪声态过滤）+gradeFailure 三档（1-3/4-9/≥10）+groupByBot boost（circuit 置顶,team 房任一成员熔断整房置顶）+Board 公告板（红底置顶+FEED_CAP=8 复用）+RunDetailCard（按需 runs.tail limit=1）+i18n +35 键
+- **线内拍板×2**（送审裁决）：桌上贴图粒度=bot 维度（routine chat 无 routineId 标签）;点开房间=点击贴条按需拉明细
+- **门禁（我亲跑）**：typecheck 0 / **293/293**（+6）/ i18n 359+328 / LD 全绿（23 rpc）/ self PASS
+- **advisor-2 裁决：放行带必改**（R1 runs.tail 路径穿越未校验（实测 leak））+D1 附条件（贴图画到全部桌位应 gate 例行桌）/D2 附记录（limit=1=最新非贴条对应;无翻页）+R2 逐行 shape 白名单/R3 stale routine 交集/R4 状态板口径/R5 boost 测试
+- **修复轮（内联）**：SAFE_PATH_SEG 双 id 校验+逐行 runId/state 白名单/绘制 gate botRoleOf==="routine"/routineInventoryOf 提取（botSchema.parse 化）+status∩manifest/02 R4 修订/boost 测试（实况：boost=botId 集）/README 更新
+- **修复轮门禁**：typecheck 0 / **294/294** / i18n 359+328 / PASS → 复验已送
+- **advisor-2 复验：GO**（S1 提交卫生=修复未入 index——re-stage 后按其口径免再验；R2 补全字段归一化+R3 补 archived 过滤随提交）
+- **生产**：reload running（26 methods 含 routines.status/runs.tail）；F33 off
+- **commit `fb91906`**（13 files +886/-43，294/294）——**P3b 前置件批闭环**（稿二 A+C 展示面全落；剩余 P3b=dream 量化/晨报/router/团队包/跨 host/F34 全部等 11-17 数据门控）
+
+---
+
+## 卫生尾巴批（2026-11-13；无门控项清扫；teams 编辑卡 UI 线并行 `eea0ac4b`）
+
+- **实况核正**：formatAge **已 i18n 化**（crew.age.* 键双语在位）——advisor "中文混排"指控过时，不改
+- **已修**：公告板贴条 label+明细卡 name 加 routineId（多 routine bot 卡内可区分——advisor P3）/RunState 单一来源化（contracts 导出 RUN_STATE_VALUES，scheduler 白名单派生——parity 锚=同一常量，去 zod 内部形状探测）/readTeamsSafe warn 节流（5min，防 5s 轮询刷屏）
+- **门禁**：typecheck 0 / **295/295**（+1 parity 锚）
+
+---
+
+## F24-UI teams 编辑卡批（2026-11-13 交付；staged 11 files +646/-6 含卫生批；advisor-2 定向审在途）
+
+- **编辑卡（office 线模式 subagent `eea0ac4b`·high）**：teams-editor.tsx+team-logic.ts（纯逻辑+schema 同 regex+写面构造归一化）+bots-screen F24 门控接线（off 不渲染不调 RPC）+conflict 指纹复用 isRevisionConflict+41 i18n 键+15 测试
+- **同 stage 卫生批**（本会话）：routineId 补齐/RunState 单一来源/节流/formatAge 核正不改
+- **门禁（我亲跑）**：typecheck 0 / **310/310**（+15）/ i18n 400+369 / design+self PASS
+- **advisor-2 裁决：放行带必改**（T1 BotsScreen 无 MenuProvider=kebab 死路/归档不可达——同型 U 批 P0-1；T2 含归档成员的团队编辑死路——chips 只渲染未归档候选，保存必带已归档 id 被 roster 拒而 UI 无从移除）+P2（归档行可点编辑/archive busy/instructions trim）+P3（RUN_STATES 第三份/TEAM_ID_PATTERN 双份/README）
+- **修复轮（内联）**：MenuProvider 根挂载（照 BotDetailScreen 写法）/chips=候选∪现任成员（归档置灰可点除+leadOptions 保留现任 lead）/归档行禁编辑/archive busy 门/instructions trim/RUN_STATE_VALUES+TEAM_ID_PATTERN 单源化（schema 导出双端共用）/isRevisionConflict teams 指纹单测/README 310+401+369
+- **门禁**：typecheck 0 / **311/311**（+1）/ i18n 401+370 / design+self PASS；**修复全部入 index 后 reload+commit（S1 教训即时应用）**
+- **生产**：reload running；**commit `95bda0a`**（15 files +687/-21）——**F24 全链闭环**（存储+RPC+展示+编辑卡+门控）
+
+---
+
+## 移交计划（用户指令 2026-11-12）
+
+- **F25 复核闭环后项目暂停**（不继续 F24/P2b/P3a 余量）——**移交 agent `cfcbb84e-b873-4e26-b48e-be0b34ca43e3` 接手**，移交信息须明确：**项目处于暂停待命状态**（等待期：窗口巡检/11-17 复盘自动运行；后续触发点=F15 数据拍板+LV 视觉验收批[浏览器宿主]+B1 扩权确认[用户]）
+- 移交动作：生产 reload+commit+p0-log 终稿（含移交节）→ send_agent_prompt 至 cfcbb84e（全状态摘要+待命指令+必读路径）
+- **用户更正（2026-11-12，移交消息送达后）**：**全量接手 agent=`86cbc52b-70fb-4055-a989-e01bf4bb98c5`（impl 2，全量上下文持有者）**——上行「移交 cfcbb84e 接手」作废；cfcbb84e（impl 3）仅执行 11-15 自测验收轮（已完成，见下节）后待命。**双方均等待用户「继续命令」，此前不动作、不互相唤醒。** → **已解除（2026-11-13）**：用户「继续」→ impl 2 开工 P3a 余量（F24 teams 线为主+P3 残余顺手，协议 v1.3 pipeline，红线不变）；impl 3 转待命支持（LV-A/验收资源，宿主恢复触发），不干扰 impl 2 活动轮次。
+
+---
+
+## 自测验收轮·11-15（用户指令 2026-11-12；impl 3 接手执行）
+
+- **用户指令**：11-15 前完成自测验收；验收 subagent **优先指派 `codebuddy-code/hy4free`**（fullAccess，thinking 默认 high、按需 max）——原记「hy4」经用户更正（2026-11-12）。
+- **接手基线核验** ✅：与移交节一致——HEAD `321cd9c`、工作树净（仅 .serena）、269/269、生产 19 RPC running、F33 off=零端口；浏览器宿主仍下线（hosts=0，2026-11-12 复测）→ LV-A 批维持「宿主恢复触发」。
+- **发车**：验收 agent `c7feccfb`（创建参数=hy4/fullAccess/high；runtime 实际解析 deepseek-v4.1-flash——**后续验收 subagent 一律按更正规格 `codebuddy-code/hy4free·fullAccess·high` 创建**）——机器层全量：LR-1 门禁 / LR-2/3/5/6 self-check / LD-1..5 design-check / LR-10 rpc-smoke / LP-3 plugin ls；只跑不改，结构化输出回填 05 §9。
+- **LP-1 首发现**：04 §7 V/P3 批次状态滞后于 p0-log（V 已上线/P3a 已闭环）——本轮已修正（LP-1 价值实证：纯文档层漂移，脚本类检查不覆盖，需 LP 对照）。
+- **范围注记**：LR-4 影子装载本轮跳过（生产 reload 已覆盖装载验证，影子属发布前流程）；LV-A 批=宿主恢复触发（F25 实机全链路+选择器+LV-11）；P3 残余三项（移交节）不属本轮。
+- **待命姿态**：验收轮闭环后项目回暂停待命；不主动开工 P3/F24/P2b（触发点见移交节）。
+- **结果（2026-11-12，Day 3）**：hy4 验收 agent `c7feccfb` 机器层 **12/12 PASS**——LR-1（typecheck 0/269/269/i18n 323+292）/LR-2 审计链/LR-3/LR-5（双发 0）/LR-6（W46 events=937 verdicts=21）/LD-1..5/LR-10（6/6 含坏 id 拒绝）/LP-3（production running、shadow disabled 未动）；零红线违反、全程只读。主线 LP 对照：LP-1 发现 04 §7 V/P3 状态滞后已修、LP-2 Day 3/7 ✓、LP-4 ✓。**发现项 2 个均当轮闭环**：①package.json 缺 `rpc-smoke` script（LR-10 入口）→ 补（`d9dba7a`，复跑 6/6）；②04 §7 批次状态漂移 → 已对齐。**0 代码缺陷**。详见 05 §9.2b。
+- **本验收轮后项目状态**：**机器层自测验收 ✅ 完成（11-15 期限前 3 天）**；LV-A 视觉批=唯一未验域（浏览器宿主恢复触发，移交节触发点）；项目回**暂停待命**。
+
+### LV-A 触发式只读验收 · F25 ask_bot（2026-11-12，浏览器宿主恢复；全程只读）
+
+> 用户「继续」指令：总结吸收 impl 2 `86cbc52b` 上下文，用 paseo web `app.paseo.sh` browser 自测/自验收 F25 ask_bot。接手基线不变：HEAD `d9dba7a`、生产 19 RPC running、F33 off=零端口。
+
+- **宿主恢复实证**：browser automation host 本次会话在线（new_tab/snapshot/screenshot/click 均成功，URL 落 `srv_8cYWGip_vLrO`）——此前「hosts=0」指 fleet destination hosts，与浏览器 automation host 非同一概念。**但稳定性仍差**：4 次二次断连（截图/DOM 时刻失联），new_tab 重建即恢复、登录态在 profile；= 05 §9.1/§9.4 V 批第 6 项再实证。
+- **上下文吸收**：impl 2 `86cbc52b` 会话——F25 全量实现 `59bef90d`（askbot.ts/executor/policy-gate/relay，267→269 tests）→ advisor-2 NO-GO(1 P0+2 P1+8 P2) → 修复 → GO(G1..G4，agentId 派生 v4/协议 schema 实证) → 复核闭环 `321cd9c`；验收条款=04 §7 P3（delegated 写审计 `botId=target`+`writeOccurred`、三 provider 各一次）。三态门口径=02 §3.10。
+- **只读 LV-A 结果（4/4 PASS + 1 SKIP，0 缺陷，详见 05 §9.5）**：
+  - 三态门 UI 门控 ✅——Flags 设置页 F24「依赖未满足: F33」/ F25「依赖未满足: F24」锁定灰显 + fail-closed 文案；RPC `flags.list` 逐行印证 F33/F24/F25 全 false（生产 `flags.json` 仅 `F20/F23=true`）。
+  - Bots 面板投影 ✅——两卡 21/34、缺依赖 2、待审批·无、Doctor 入口。
+  - F33 kill-switch 零端口 ✅——relay.json 不存在、127.0.0.1 无监听、Relay.start 从未运行（02 §3.10「F33 off 整个 server 不注入」实证）。
+  - 无委派泄漏 ✅——今日 audit 唯一 askbot 事件=`askbot.delegated-rebuild {rebuilt:0}`（plugin.load 重建，非真实委派）；registry 两 bot `contactBots=ask`。
+- **未执行（待授权开工项）**：**F25 实机 ask_bot 全链路**（04 §7 P3）=需开 F33(编排权·高风险)→F24→F25 + reload 生产 + 新 chat 注入 MCP server + 触发真实委派并验审计 `botId=target`+`writeOccurred`。触及红线「生产 reload 前 advisor 复核」「暂停待命不主动开工」「fail-closed」——本轮**不碰**生产 flags/registry/daemon，⏭️ SKIP 有理由（规则 3）。待用户单独授权 + advisor 复核后按 04 §7 P3 排期。
+- **红线遵守**：全程只读；未改 flags.json、未 reload、未动 registry/配置、未 commit 任何生产改动；token/secret 未入日志。研究仓文档侧落盘：05 §9.5（执行记录）+ 05 §9.4 F25 拆分 + 本节。
+- **状态**：项目仍**暂停待命**。LV-A 视觉批中 F25 的只读门控/安全面已验；LV-11 办公室面板、V1 模型选择器视觉、以及 F25 实机委派全链路仍待后续触发/授权。
