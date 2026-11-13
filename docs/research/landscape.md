@@ -1,6 +1,6 @@
 # 01 · 调研全景（landscape）
 
-> 引用约定：本文中 §N 指 02-design 对应节；机制来源的证据全文在 `sources/`（scout-1~4、paseo-plugin-bots-page、local-baseline）。采集日期 2026-11-10。
+> 引用约定：本文中 §N 指 design 对应节；机制来源的证据全文在 `sources/`（scout-1~4、paseo-plugin-bots-page、local-baseline）。采集日期 2026-11-10。
 
 ## 1. 背景与目标
 
@@ -60,9 +60,9 @@
 
 ### 3.1 基座同构物 — oliexe/paseo-bots
 
-- 架构要点：bot = `{soul, provider/model, modeId, mcpServerIds, skillIds, apps, routines[], playbooks[]}` 投影到带 `paseo-bots.bot=<id>` label 的 Paseo agent；`defineSettings(scope:host, version:3)` 存储含版本迁移；约 30 个 RPC；`agent.turn_started / permission_requested / turn_ended` 三钩子挂调度/记忆/自动审批（0.9.2 旧名；现行名勘误见 02-design §3.4）。
+- 架构要点：bot = `{soul, provider/model, modeId, mcpServerIds, skillIds, apps, routines[], playbooks[]}` 投影到带 `paseo-bots.bot=<id>` label 的 Paseo agent；`defineSettings(scope:host, version:3)` 存储含版本迁移；约 30 个 RPC；`agent.turn_started / permission_requested / turn_ended` 三钩子挂调度/记忆/自动审批（0.9.2 旧名；现行名勘误见 design §3.4）。
 - 优点：作者=Paseo 平台作者（SDK 用法即官方正解）；zod schema 成熟（routines discriminated union、`appRules` 工具粒度限权、`alwaysAllow` 精确到 tool）；21 测试文件；安全细节好（skill SHA-256 评审门、Composio relay 白名单、key 不进 agent）。
-- 缺点：SDK/requirements 钉死 0.9.2（本机 0.15.3）；无 CI、无 Releases、无开发文档；bot 状态存 host 设置**单文档数组**（settings history 每 bot 20 份快照——**注：这是上游 settings 历史，非 undo journal**；bots+ 的 undo journal 为 KEEP=200 的 `memory/.journal`，见 02-design §3.1）；无特性开关体系；bus factor=1。
+- 缺点：SDK/requirements 钉死 0.9.2（本机 0.15.3）；无 CI、无 Releases、无开发文档；bot 状态存 host 设置**单文档数组**（settings history 每 bot 20 份快照——**注：这是上游 settings 历史，非 undo journal**；bots+ 的 undo journal 为 KEEP=200 的 `memory/.journal`，见 design §3.1）；无特性开关体系；bus factor=1。
 - 可移植清单：BotSchema 全文、label 映射、设置版本迁移、事件钩子模式、Library+评审门、`/learn` 闭环、relay 白名单。
 
 ### 3.2 产品形态竞品
@@ -95,11 +95,11 @@
 
 | 维度 | 业界最强实现 | bots+ 采纳 |
 |---|---|---|
-| 调度语义 | openmuse 租约 + OpenBot 三参数 + paseo-bots skip-if-running | 三者合并（02-design §3.3） |
-| 审批治理 | OpenBot 网关序 + OpenDots 读写二分 + paseo-bots 白名单 | 简化版网关（02-design §3.4） |
+| 调度语义 | openmuse 租约 + OpenBot 三参数 + paseo-bots skip-if-running | 三者合并（design §3.3） |
+| 审批治理 | OpenBot 网关序 + OpenDots 读写二分 + paseo-bots 白名单 | 简化版网关（design §3.4） |
 | proactive | OpenDuet 三件套 + dsh 注意力宪法 | 默认关，采纳判据（F22） |
-| 记忆 | dream-skill 策略 + opendreams 域隔离教训 + paseo-bots 撤销/评审门 | 合并（02-design §3.4） |
-| 渠道 | **paseo-im（自有，12 渠道）** + OpenTag 运维教训 | 复用+版本化契约（B1）（02-design §3.5） |
-| 观测 | **agent-observatory（自有）** | 桥接复用（02-design §3.5） |
+| 记忆 | dream-skill 策略 + opendreams 域隔离教训 + paseo-bots 撤销/评审门 | 合并（design §3.4） |
+| 渠道 | **paseo-im（自有，12 渠道）** + OpenTag 运维教训 | 复用+版本化契约（B1）（design §3.5） |
+| 观测 | **agent-observatory（自有）** | 桥接复用（design §3.5） |
 | 多 bot 协作 | paseo-bots teams + OpenMausBot 包 + lobby 启动者森林 | 分阶段（F24/F25 默认关） |
 | 可视化 | agent-lobby 模式 | 远期，不在 P0–P3 |

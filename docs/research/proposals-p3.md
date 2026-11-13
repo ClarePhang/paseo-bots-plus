@@ -1,8 +1,8 @@
 # proposals-p3.md —— P3 设计线三稿（**v2**，advisor 必改清单全量采纳）
 
-> **状态**：设计稿 v2（设计线 agent，2026-11-12）。v1 经原 advisor 详尽裁决，本版**全量采纳必改清单**。**v1.6 已归并进编号文档（2026-11-12）：02 §3.4/§3.5/§3.6/§3.9.2/§3.10、03 F24/F25/F33 行、04 §6.2 R24-R26/§7 P3a/P3b/P2b——本文件保留为过程稿。** 归并由主线执行（本文件之外不碰仓库代码）。R 批冻结期产出。
+> **状态**：设计稿 v2（设计线 agent，2026-11-12）。v1 经原 advisor 详尽裁决，本版**全量采纳必改清单**。**v1.6 已归并进编号文档（2026-11-12）：design §3.4/§3.5/§3.6/§3.9.2/§3.10、03 F24/F25/F33 行、execution §6.2 R24-R26/§7 P3a/P3b/P2b——本文件保留为过程稿。** 归并由主线执行（本文件之外不碰仓库代码）。R 批冻结期产出。
 > **v1→v2 修订摘要**（对应裁决编号）：稿一 P0-1~4 + P1 六项（运行期归属 Map / toolPolicy 预批路线取代 hook 自动应答 / 显式工具分类表 / relay 子系统交付物 / office role / 全部锚点化）；稿二 六项（删"TeamMap 已有"失实 / 数据源绑 routines.status / runs.tail=第 17 RPC / 点击=run 明细卡 / 贴图去噪+熔断置顶 / R23 改"收窄"+成本口径）；稿三 P0-1~3 + P1 八项（授权面 notified-ref-only / 消费端计价 2-3 人日 + B1 扩权需用户确认 / 版本纪律独立 v1 字面量 / seq+watermark / 回执全终态 / 通知 allowlist / 对账 gating / F18 不重复通知 / targets[0] 兜底排除）；**新增排期节**（P3a/P3b/P2b 拆分 + 数据门控表 + 推荐顺序）。
-> **口径**：02-design §2/§3.4/§3.5/§3.9(.1) + 04-execution §4.2/§7 + p0-log 尾部；repo 接线实测（executor.ts / policy-gate.ts / approvals.ts / daemon-client.ts / bridges/* / shared/bots-contract.ts / shared/flags.ts / index.server.ts 钩子）。**上游引用一律函数/常量锚点，不押行号**。[NEW]/[INFERENCE] 标注沿用。
+> **口径**：design §2/§3.4/§3.5/§3.9(.1) + execution §4.2/§7 + p0-log 尾部；repo 接线实测（executor.ts / policy-gate.ts / approvals.ts / daemon-client.ts / bridges/* / shared/bots-contract.ts / shared/flags.ts / index.server.ts 钩子）。**上游引用一律函数/常量锚点，不押行号**。[NEW]/[INFERENCE] 标注沿用。
 
 ---
 
@@ -33,7 +33,7 @@
 
 **P0-1 delegated chat 归属（v2 新增）**：
 
-- 事实：hook payload（PluginHookAgent）只有 `id/workspaceId/parentAgentId/provider/cwd/title`，**无 labels**（advisor 实测；与 02 §3.4"`agent.create.before` 拿不到 bot 身份"注记同源）；现有归属映射（index.server.ts `agent.permission.before` 内，D 批③）只查 bot 的 primaryChatId/routineChatId——delegated chat 三者皆不命中。
+- 事实：hook payload（PluginHookAgent）只有 `id/workspaceId/parentAgentId/provider/cwd/title`，**无 labels**（advisor 实测；与 design §3.4"`agent.create.before` 拿不到 bot 身份"注记同源）；现有归属映射（index.server.ts `agent.permission.before` 内，D 批③）只查 bot 的 primaryChatId/routineChatId——delegated chat 三者皆不命中。
 - 方案：bots+ server 进程内 **运行期 `Map<agentId, botId>`**：
   1. **创建时登记**——ask_bot 建 delegated chat 成功即写；
   2. **plugin.load 重建**——`agents.list` 按 label 过滤（`bots-plus.asked-by` 存在即 delegated，`bots-plus.bot` 即归属）全量回填；
@@ -47,7 +47,7 @@
 - F33 新增投影：`mcpServers: { "bots-plus": { type: "http", url: <relay URL>, headers: { Authorization: Bearer <per-chat token> } } }` + `toolPolicy.preapproved`。
 - **preapproved 集合** = `["bots-plus/list_bots", "bots-plus/check_chat"] ∪ (contactBots==="allow" ? ["bots-plus/ask_bot"] : ∅) ∪ F09 alwaysAllow 派生集`——形态沿上游 `"server/tool"`，语义=上游 quiet grant。
 - 仅 **supportsToolGrants provider（claude/codex/opencode，advisor 裁决支持面）**投影 toolPolicy；其余 provider 只投影 mcpServers 不投影 grants（上游组装注释：不支持精确 grants 时整体拒绝）。mcpServers 注入的前提=该 server 确实携带（F33 off → 不注入任何）。
-- **clamp ② 显式修订**（02 §3.4 v1.3 三条之②）[NEW，主线归并项]：preapproved 允许来源扩为两类——① F09 alwaysAllow 派生；② bots-plus 只读工具 + contactBots=allow 的 ask_bot（审计 `source:"f25-quiet"`）。其余任意预批仍拒绝。
+- **clamp ② 显式修订**（design §3.4 v1.3 三条之②）[NEW，主线归并项]：preapproved 允许来源扩为两类——① F09 alwaysAllow 派生；② bots-plus 只读工具 + contactBots=allow 的 ask_bot（审计 `source:"f25-quiet"`）。其余任意预批仍拒绝。
 - **不做 permission 钩子内自动应答** [NEW 路线修正，v1"第二 autoAllow 源"作废]：OMP 的 question kind 无法与人工问询区分；对写类做 hook 内自动应答=危险路径。contactBots=allow 的放行**完全走 toolPolicy 预批**（平台层 quiet，不产生 permission 事件）。
 
 **P0-3 显式工具分类表（v2 新增）**：
@@ -83,7 +83,7 @@
 
 **审计/F15 [NEW 扩展]**：审计事件 `askbot.request / askbot.answer{state,chars,durationMs} / askbot.auto-allow{source:"f25-quiet"} / askbot.rate-limited`（先于动作）；usage schema 增 `askbot_*`（F15 采集器要求：flag 验收必查采集器）；`docs/flags.md` F25 行 metrics 对齐（委派响应率 = answered/requested）。
 
-### 1.3 依赖链落地：F25 requires F24 requires F33（04 §4.2 已钉）
+### 1.3 依赖链落地：F25 requires F24 requires F33（execution §4.2 已钉）
 
 | 层 | flag | 承载 | 落地物（v2 增 relay） |
 |---|---|---|---|
@@ -108,7 +108,7 @@ check_chat({ chat_id, wait? = false })
 
 **多轮续聊语义 [NEW]**：`chat_id` 提供且 `labels["bots-plus.asked-by"]===asker.id` 且 state=idle → `ref.send` 追加同一 delegated chat；否则报错并提示（忙碌→check_chat；非本人发起→不可续；不存在→不存在）。每轮续问**都过 asker 侧审批面**（ask 档每轮询问；不做时间窗放行——R15 缓解路径=切 allow，不引入隐式放宽）。链深度由防循环双层自然封顶。
 
-**RPC 修订提案 [NEW，与 02 §3.6 冲突需归并]**：`bots.askBot` RPC **不实现**——bot 间委派唯一入口=MCP 工具（审批面单入口）；用户手动触发走既有 `bots.send`。`teams.*` RPC 保留。LD-4 RPC 全集锚随归并更新。
+**RPC 修订提案 [NEW，与 design §3.6 冲突需归并]**：`bots.askBot` RPC **不实现**——bot 间委派唯一入口=MCP 工具（审批面单入口）；用户手动触发走既有 `bots.send`。`teams.*` RPC 保留。LD-4 RPC 全集锚随归并更新。
 
 **事件流/UI**：无推送面（timeline NO-GO，红线⑦）；chats 列表 asked-by 徽标 + approvals.pending + audit.tail 轮询（E 批路线）。
 
@@ -152,7 +152,7 @@ check_chat({ chat_id, wait? = false })
 
 ### 2.1 既有拍板与约束
 
-- v1.5.1 已拍板：room=bot（或 F24 team）、character=chat、routine=桌上状态道具（不做 fake 节点）、废除环=room；座位不变量保留（02 §3.9）。
+- v1.5.1 已拍板：room=bot（或 F24 team）、character=chat、routine=桌上状态道具（不做 fake 节点）、废除环=room；座位不变量保留（design §3.9）。
 - 树状映射二次拍板前不进排期（R23）；P3 teams 展示面=仅 bot 级办公室（+3-5d），树状另批。
 - **F24 team room = 新设计项**（lobby 的 Team 是布局树，非 F24 团队——勿混同）。
 - 数据面：run 记录已落控制面 `runs/<botId>/<routineId>/YYYY-MM-DD.jsonl` + `state.json`（state/stopReason/bridgeStopReason/consecutiveFailures/lastFailureSig/writeOccurred）。
@@ -176,7 +176,7 @@ routine/run 树在办公室的表达：routine=道具之外，run 历史、连�
 
 **方案 C · 房间公告板（≈1-2 人日）**
 - 语义：bot 房间墙挂像素公告板：run 事件流贴条（时间+routine 名+结果色条），**点击=run 明细卡（非 FeedHub）**；熔断=红底置顶公告+连续失败计数。
-- 数据源：**`runs.tail` 只读 RPC = 第 17 个 RPC**（归并时 02 §3.6 RPC 全集 + LD-4 锚同步 +1；tail N 条含 stopReason/bridgeStopReason/consecutiveFailures/circuit）。
+- 数据源：**`runs.tail` 只读 RPC = 第 17 个 RPC**（归并时 design §3.6 RPC 全集 + LD-4 锚同步 +1；tail N 条含 stopReason/bridgeStopReason/consecutiveFailures/circuit）。
 - 复用 FeedHub slot/refetch 语义与预算制；零新 sprite 族。
 
 ### 2.4 推荐：A + C 组合；B 弃案
@@ -233,7 +233,7 @@ bots+→paseo-im 单向 targets 注册表（`bots-plus:<botId>`→primaryChatId�
 5. **执行**：平台执行（插件不执行工具）；例行 question→interrupted 转人工语义不变（铁律 3）。
 6. **回执**：**覆盖全终态** [NEW]：applied / rejected / already-decided / not-found / expired → `decision-receipt` → Telegram `✅/❌/⚠️`；执行结果沿既有路径（chat 回复经 target 路由；routine 结果卡→resultsChatId）。
 
-**授权面威胁模型（02 §3.4 归并项 [NEW]："远程审批通道"小节）**：伪造 decisions 文件（同 UID 写面——沿 §3.1 逻辑隔离声明+审计回放威慑）；重放（watermark+decisionId）；过期卡（TTL+expiresAt）；越权用户（ownerId only+私聊 only）；通知泄露（allowlist+脱敏）；**notified-ref-only 兜底一切未知 ref**。
+**授权面威胁模型（design §3.4 归并项 [NEW]："远程审批通道"小节）**：伪造 decisions 文件（同 UID 写面——沿 §3.1 逻辑隔离声明+审计回放威慑）；重放（watermark+decisionId）；过期卡（TTL+expiresAt）；越权用户（ownerId only+私聊 only）；通知泄露（allowlist+脱敏）；**notified-ref-only 兜底一切未知 ref**。
 
 **降级语义**：paseo-im 不可达→卡留 App 审批面（现状不变，桥故障不拖核心环）；未知/重复 decision→WARN 忽略；同 ref 重复通知→幂等去重。
 
@@ -280,4 +280,4 @@ bots+→paseo-im 单向 targets 注册表（`bots-plus:<botId>`→primaryChatId�
 
 **推荐顺序**：F33 spike（OMP 审批语义 go/no-go + relay 三 provider 实证）→ F24 → F25 → 稿二 A → P2b（授权设计先行）→ 稿二 C。
 
-**主线归并清单**（本稿定稿后由主线执行）：02 §3.4（clamp ② 修订 + "远程审批通道"威胁模型小节）；02 §3.6（RPC 全集 16→17，+`runs.tail`；`bots.askBot` 列项撤销注记）；04 §4.2/§7（P3a/P3b/P2b 拆分 + 门控表）；`docs/flags.md` F25 行 metrics；LD-4 锚同步（design-check）。
+**主线归并清单**（本稿定稿后由主线执行）：design §3.4（clamp ② 修订 + "远程审批通道"威胁模型小节）；design §3.6（RPC 全集 16→17，+`runs.tail`；`bots.askBot` 列项撤销注记）；execution §4.2/§7（P3a/P3b/P2b 拆分 + 门控表）；`docs/flags.md` F25 行 metrics；LD-4 锚同步（design-check）。

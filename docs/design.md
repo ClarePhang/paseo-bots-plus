@@ -1,6 +1,6 @@
 # 02 · 架构与设计细节（design）
 
-> 引用约定：本文保留方案 v1.0 的 §2–§3 原节号；文内 "01/03/04" 指本目录其他编号文档；"sources/" 指原始证据存档。配套：03-flags-matrix（34 项矩阵，v1.2）、04-execution（依赖/工作量/执行）。
+> 引用约定：本文保留方案 v1.0 的 §2–§3 原节号；文内 "01/03/04" 指本目录其他编号文档；"sources/" 指原始证据存档。配套：flags.md（34 项矩阵，v1.2）、execution（依赖/工作量/执行）。
 
 ## 2. 分层架构
 
@@ -235,7 +235,7 @@ sequenceDiagram
 - **记忆域隔离（设计意图 + 逻辑隔离）**：记忆文件严格 per-bot + per-workspace（opendreams 跨项目污染 −20pp 实测教训）；v1.3 选项 a 后 memory 即 bot workspace 内文件（bot 可编辑，F04/F26 依赖）；跨 bot 读取靠目录分离——逻辑隔离，非 OS 级边界。
 - **F23 出站敏感信息检查**（默认关；**v1.2 移交 paseo-im 发送侧承载，v1.3 删旧扫描表述**）：bots+ 经版本化 target 下发 `sensitiveCheck` 开关与规则（密钥形态/内网地址正则+熵扫描），paseo-im 发送前执行并回执拦截事件（拦为提案卡）；观察误报率后再默认开。
 
-**v1.1 注记（吸收 DeepSeek 备选方案，评估结论见 04-execution 附录 B）**：
+**v1.1 注记（吸收 DeepSeek 备选方案，评估结论见 execution 附录 B）**：
 
 - **风险三级**：读写二分上叠加 `sensitive` 档（发消息/删除/支付类）：强制询问 + 审批卡标注评级（safe/moderate/sensitive）与推荐决策；策略文件粒度细化到 `(tool, 参数模式, botId)`。
 - **auto-deny（可选，默认关）**：`agent.permission.before` 是 notification 不能阻塞"到达用户"，但插件可经 SDK `respondToPermission` **自动应答**（paseo-bots 自动放行同机制，sources/scout-1）。sensitive 类可配置插件自动拒绝；因与用户审批 UI 竞态，默认关、显式开启。（本条原仅"拒绝放宽 providerOptions"的 clamp 表述，**v1.3 已扩为三条规则，见 v1.3 注记**）
@@ -243,7 +243,7 @@ sequenceDiagram
 - **平台原生能力注记（v1.3 改写）**：`agent.create.before` 只能改**调用方提供**的全局 config（payload 拿不到 bot 身份），**不能按 bot 区分**；per-bot 的 systemPrompt（=soul）/toolPolicy/mcpServers/labels 由 bots+ 自己调 `agents.create` 写入；`agent.open.before` 的 labels 只读、只能改 env/tools/mcpServers；agent/workspace `metadata`（插件前缀键）可冗余存 `bots-plus.bot` 便于诊断。
 - **clamp 三条规则（v1.3，F10 开启时全部生效）**：① `modeId`：只允许审批类档位（ask 系），拒绝 auto-allow 类；② `toolPolicy.preapproved`：只允许由 F09 `alwaysAllow` 白名单派生的集合，拒绝任意预批；③ `providerOptions.approval_policy`：拒绝比当前更宽松的值（如 Codex `never`）。三条在创建/更新 bot 的白名单校验中强制执行，spike③ 按此矩阵测试。
 
-**v1.2 注记（advisor 审查后修正，证据见 04-execution 附录 B）**：
+**v1.2 注记（advisor 审查后修正，证据见 execution 附录 B）**：
 
 - **唯一拦截点** = `agent.permission.before` + `respondToPermission`。已识别绕过面：`modeId` 预批档位、`toolPolicy.preapproved`、`providerOptions.approval_policy`。**clamp**：F10 开启时，创建/更新 bot 的白名单校验**拒绝放宽审批的 providerOptions**（防"配置关闭网关"）；用 mode×toolPolicy×providerOptions 矩阵测试绕过。
 - **per-bot 投影点 = bots+ 自己调 `agents.create`**（写入 systemPrompt/toolPolicy/mcpServers/labels/metadata）。**hook 不是投影点**：`agent.create.before` 拿不到 bot 身份（payload 无 labels）；`agent.open.before` 的 labels 只读、只能改 env/tools/mcpServers。此前"hook 即注入点"的表述以此为准。
@@ -255,7 +255,7 @@ sequenceDiagram
 
 - **clamp ② 修订（F10）**：`toolPolicy.preapproved` 允许来源扩为两类——① F09 `alwaysAllow` 白名单派生集；② bots-plus 只读工具（`bots-plus/list_bots`、`bots-plus/check_chat`）+ `contactBots="allow"` 的 `bots-plus/ask_bot`（审计 `source:"f25-quiet"`）。其余任意预批仍拒绝；仅 supportsToolGrants provider（claude/codex/opencode）投影 grants。**不做 permission 钩子内自动应答**（OMP question kind 无法区分；写类 hook 自动应答=危险路径）。详见 §3.10。
 - **clamp ② 复核修订（v1.7，2026-11-13；advisor-2 F25 复核）**：**question-kind 自动应答=合理扩展但三重限定**——① 仅 F09 显式白名单命中（`server/tool` 形态 alwaysAllow，显式意图）；② 仅 **read** 分类（sensitive/write 永不 hook 自动应答，ask_bot 强制询问不变）；③ 应答**必须带 answers 载荷**（OMP select 裸 allow=cancelled；options 不含 Approve → 不自动应答落人工）。工具身份反解限 **title 首行 `Allow tool: <bridgeName>` 精确等值**（禁扫 input/metadata 全文——正文内嵌桥名会误判成 read+F09 放行）。
-- **远程审批通道（P2b）威胁模型**：Telegram 侧账号被盗 = **主机工具审批权**（可代批 bot 的写/敏感操作）——防线：① 决策者=paseo-im `ownerPairing.ownerId` only；② 仅私聊/决策专用会话产生决策（群聊忽略）；③ **notified-ref-only**：decisions 只对 outbox 实际发过通知的 ref 生效（bots+ 维护 notifiedRefs，TTL 同卡；未通知 ref 一律拒绝+审计）；④ decisionId/ts/watermark 去重（防重放/乱序）；⑤ 通知带 expiresAt（TTL，建议 24h [INFERENCE]），过期决策拒绝；⑥ 每条决策（含被拒）审计行带 channelUser（脱敏同 F11）；⑦ 通知 allowlist（仅元数据，禁 input/正文/命令文本/工具输出；title 脱敏，红线⑥同源）。落地=§3.5 v1.6 双文件契约 + 04 §7 P2b（B1 扩权待用户显式确认）。
+- **远程审批通道（P2b）威胁模型**：Telegram 侧账号被盗 = **主机工具审批权**（可代批 bot 的写/敏感操作）——防线：① 决策者=paseo-im `ownerPairing.ownerId` only；② 仅私聊/决策专用会话产生决策（群聊忽略）；③ **notified-ref-only**：decisions 只对 outbox 实际发过通知的 ref 生效（bots+ 维护 notifiedRefs，TTL 同卡；未通知 ref 一律拒绝+审计）；④ decisionId/ts/watermark 去重（防重放/乱序）；⑤ 通知带 expiresAt（TTL，建议 24h [INFERENCE]），过期决策拒绝；⑥ 每条决策（含被拒）审计行带 channelUser（脱敏同 F11）；⑦ 通知 allowlist（仅元数据，禁 input/正文/命令文本/工具输出；title 脱敏，红线⑥同源）。落地=§3.5 v1.6 双文件契约 + execution §7 P2b（B1 扩权待用户显式确认）。
 
 ### 3.5 渠道与观测集成（D6，F17–F21）
 
@@ -265,7 +265,7 @@ sequenceDiagram
 | agent-observatory（F17） | observatory → bots+（**版本化只读导出 RPC**） | 停因/需要处理事件经导出 RPC 订阅；routine 失败卡带停因（额度/空轮/未收尾/打转/卡住）；**不读其私有 plugin-data 文件** | 桥断开时 routine 照跑，失败原因标记"停因不可得"（降级不阻塞）；契约测试入库 |
 | webhook（F21） | 外部 → 127.0.0.1 随机高位端口 → routine | 只暴露 `/health` + `/hooks/<id>`；secret 一次性展示可轮换（OpenMausBot 样板）；**限流沿上游：10 次/分钟、并发未完成 ≤3、body ≤256KB、文本 ≤48k**；签名 header + 日志脱敏（v1.2 补齐） | webhook routine 并发允许但受上限约束（铁律 1 例外） |
 
-> **B1 决策依据**（advisor 审查实证）：插件 SDK 无插件间 RPC/事件 API（`contracts.d.ts`）；paseo-im `Target` 仅 `agent|workspace` 且 design.md 明写"首版不集成外部插件"；observatory 数据私有。两个资产所有权在我方，**加版本化契约是改动最小且不破坏 D6 目标的路径**；spike 失败则降级为"MVP 手动 target + 只读导出文件"。详见 04-execution 附录 B。
+> **B1 决策依据**（advisor 审查实证）：插件 SDK 无插件间 RPC/事件 API（`contracts.d.ts`）；paseo-im `Target` 仅 `agent|workspace` 且 design.md 明写"首版不集成外部插件"；observatory 数据私有。两个资产所有权在我方，**加版本化契约是改动最小且不破坏 D6 目标的路径**；spike 失败则降级为"MVP 手动 target + 只读导出文件"。详见 execution 附录 B。
 
 **v1.6 归并增补（P2b 审批闭环双文件契约；来源：proposals-p3.md 稿三 v2）**：contractDir 新增两文件，**各自独立 version 字面量**（不复用 `bots-contract/v1`）：`bots-plus-outbox.json`（`bots-plus-outbox/v1`；bots+→paseo-im：`approval-notify`/`decision-receipt`/`routine-failure`，seq 单调+有界保留 200 条/7 天）与 `paseo-im-decisions.json`（`paseo-im-decisions/v1`；paseo-im→bots+：用户决策，mtime 读取+size 上限，watermark 去重）。**发布顺序**：先 schema（bots+ 读方容错，旧 paseo-im 不可见）→ paseo-im 消费发版 → bots+ 开写；paseo-im 回滚不破坏旧两文件。**通知 allowlist**：仅 bot 名/tool/server/risk/ref 短码/命令格式/expiresAt；禁 input 参数/消息正文/命令文本/工具输出；title 脱敏（红线⑥同源）。**审批会话不参与 paseo-im `targets[0]` 兜底路由**（防审批消息误投主聊）。授权面与威胁模型见 §3.4 v1.6 小节。**B1 范围扩展（第三、四契约文件）需用户显式确认，确认前设计先行不动码。**
 
@@ -317,7 +317,7 @@ $BOTS_PLUS_DIR/
                            # flags-settings.tsx（Settings 面）/ use-rpc-poll.ts（E 批实落命名；原规划 bots-panel/bot-detail/doctor-page 已合并整理）
   tests/                   # 顶层 tests/ 目录：*.test.ts（node --test，假传输注入，沿 paseo-im 门禁）
   locales/                 # en.json / zh-CN.json（i18n 完整性检查入门禁）
-  docs/flags.md            # 34 行全矩阵（P0 产出；母本=03-flags-matrix v1.2）
+  docs/flags.md            # 34 行全矩阵（P0 产出；母本=flags.md v1.2）
 ```
 
 **门禁**（沿 paseo-plugins 系约定；独立 repo 先跑**本地门禁脚本**，远端 CI 可选）：`npm run typecheck`（双 tsconfig）→ `npm test`（node --test）→ `npm run check:i18n` → `paseo plugin install $BOTS_PLUS_DIR && paseo plugin ls`（要求 running 无 error）→ 冒烟（doctor JSON + 一次聊天往返）。
@@ -327,7 +327,7 @@ $BOTS_PLUS_DIR/
 **环境前置**（已实测存在）：daemon 0.15.3（`paseo daemon status`）、node v24.14.1、paseo CLI、`paseo plugin ls` 可用。
 **授权边界（v1.2 更新）**：实施落在独立 repo `$BOTS_PLUS_DIR`（=`/home/clare/clare_oss/paseo/paseo-bots-plus`，本 workspace 之外；P0 步骤 1 `git init` 创建），P0 启动前需用户授权在该路径创建仓库；运行期数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单）。
 
-**上游快照 vendor（R9 教训；v1.2 改 npm pack）**：上游无 Releases/tags（01-landscape §2 / sources/scout-1），**放弃 git clone+找 commit**。程序：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希，可复现）→ 解包到 `/home/clare/workspace/clare_workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`（MIT，保留 LICENSE 与版权声明）。旁证：本机已装副本源码完整在盘（`~/.paseo/plugins/paseo-bots/…/node_modules/@oliexe/paseo-bots`，advisor 审查已核实——更正 local-baseline 此前"安装目录为空"的误判）。
+**上游快照 vendor（R9 教训；v1.2 改 npm pack）**：上游无 Releases/tags（landscape §2 / sources/scout-1），**放弃 git clone+找 commit**。程序：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希，可复现）→ 解包到 `/home/clare/workspace/clare_workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`（MIT，保留 LICENSE 与版权声明）。旁证：本机已装副本源码完整在盘（`~/.paseo/plugins/paseo-bots/…/node_modules/@oliexe/paseo-bots`，advisor 审查已核实——更正 local-baseline 此前"安装目录为空"的误判）。
 
 ### 3.8 记忆固化与失败复盘（F26/F34，v1.1 新增）
 
@@ -340,7 +340,7 @@ $BOTS_PLUS_DIR/
 
 ### 3.9 UI 吸收评估：上游设置页 + agent-lobby 像素办公室（2026-11-11，v1.5 新增；v1.5.1 按 advisor 设计审查全量修订）
 
-> 背景：01-landscape 对 lobby 仅"远期可视化参照"占位（01:105），上游设置页 UI 无吸收规划。两路并行 scout 详评 + advisor 源码抽查后定案。证据：`sources/upstream-settings-ui-scout-2026-11-11.md`、`sources/lobby-pixel-office-scout-2026-11-11.md`（经 advisor 抽查修正 6 处，见文内标注）。**不改既有架构**——E 批的 screen/settings/RPC 门即落点。**本节升级为执行基线的条件：v1.5.1 的 P0 修正已落；排期数字在 11-17 复盘按 F15/窗口数据重估。**
+> 背景：landscape 对 lobby 仅"远期可视化参照"占位（01:105），上游设置页 UI 无吸收规划。两路并行 scout 详评 + advisor 源码抽查后定案。证据：`sources/upstream-settings-ui-scout-2026-11-11.md`、`sources/lobby-pixel-office-scout-2026-11-11.md`（经 advisor 抽查修正 6 处，见文内标注）。**不改既有架构**——E 批的 screen/settings/RPC 门即落点。**本节升级为执行基线的条件：v1.5.1 的 P0 修正已落；排期数字在 11-17 复盘按 F15/窗口数据重估。**
 
 **事实修正（advisor 抽查，v1.5 错误不再沿用）**：
 - `useProviders` **不是 SDK hook**——是 vendor 本地 hook（`client/data.ts:58`，基于 `usePaseo()` + `providers.snapshot()`）；吸收=移植 vendor hook。
@@ -375,9 +375,9 @@ $BOTS_PLUS_DIR/
 
 **办公室数据映射（v1.5.1 拍板，advisor 建议）**：**room = bot（或 F24 team group）**；**character = bot 的 primary/routine chat agent**；**routine = 桌上状态道具/badge（不做 fake 节点）**；**sub-agent = visitor**（`paseo.parent-agent-id` 免费）。**废除"环=room"**（bot 横跨四环会同时出现在四个房间）。座位不变量（只由 createdAt/parent 决定）保留。**panel 门控 = host 级 F24 effective（继承 F33）**；数据域 = `labels["bots-plus.bot"]` 过滤 + 其子 agent（不画非 bots-plus agent，避免与 observatory 职责重叠）。
 
-**治理映射（v1.5.1 拆 per-section flag）**：soul/playbooks/avatar 基本字段/name/title → **F01**；avatar/voice **展示与编辑** → **F29**（默认关）；model/mode/thinking/providerOptions → **F03**（关闭回退 host 默认）；routine 表单/暂停/run-now → **F05**（含 F06/F07/F18 字段）；alwaysAllow → **F09**（requires F10+F11）；mcpServerIds → **F13**；skills → **F12/F14**；usage → **F15**；dreamModel → **F26**；apps → **F30**。flag 关闭时对应编辑区禁用并提示（flag-first：编辑面不得在 flag off 时可用）。办公室**纯客户端只读**（角色标签只改展示不改权限）；可视化不单独开新环（维持 01-landscape 远期定位）。
+**治理映射（v1.5.1 拆 per-section flag）**：soul/playbooks/avatar 基本字段/name/title → **F01**；avatar/voice **展示与编辑** → **F29**（默认关）；model/mode/thinking/providerOptions → **F03**（关闭回退 host 默认）；routine 表单/暂停/run-now → **F05**（含 F06/F07/F18 字段）；alwaysAllow → **F09**（requires F10+F11）；mcpServerIds → **F13**；skills → **F12/F14**；usage → **F15**；dreamModel → **F26**；apps → **F30**。flag 关闭时对应编辑区禁用并提示（flag-first：编辑面不得在 flag off 时可用）。办公室**纯客户端只读**（角色标签只改展示不改权限）；可视化不单独开新环（维持 landscape 远期定位）。
 
-**许可证/署名（v1.5.1 新增，R20）**：agent-lobby 快照 `package.json` 声明 **MIT 但 checkout 无 LICENSE 文件、上游仓库已删**（版权人按 git author `linmhq` 记录）。处置：① 04 §4.4 增 agent-lobby 行；② repo 建 `THIRD_PARTY_NOTICES`（vendor MIT 全文 + lobby MIT 声明+快照来源注记）；③ lobby 快照 vendor 冻结进 `third_party/agent-lobby@<ver>/`（同 P0-0 程序，不从 ~/.paseo 直接拷）；④ 若对无 LICENSE 文件有法律顾虑 → 降级"**只学机制禁拷码**"（nanoMuse 模式）直到取得明确许可。**实施 U/P3 拷码前必须先走此程序。** pixel 零独立资产（代码生成位图），无额外素材许可。
+**许可证/署名（v1.5.1 新增，R20）**：agent-lobby 快照 `package.json` 声明 **MIT 但 checkout 无 LICENSE 文件、上游仓库已删**（版权人按 git author `linmhq` 记录）。处置：① execution §4.4 增 agent-lobby 行；② repo 建 `THIRD_PARTY_NOTICES`（vendor MIT 全文 + lobby MIT 声明+快照来源注记）；③ lobby 快照 vendor 冻结进 `third_party/agent-lobby@<ver>/`（同 P0-0 程序，不从 ~/.paseo 直接拷）；④ 若对无 LICENSE 文件有法律顾虑 → 降级"**只学机制禁拷码**"（nanoMuse 模式）直到取得明确许可。**实施 U/P3 拷码前必须先走此程序。** pixel 零独立资产（代码生成位图），无额外素材许可。
 
 **排期（v1.5.1 修正 DAG 冲突；数字 11-17 复盘重估）**：
 - **U 批（UI 吸收）——✅ 已提前完成（加速计划，窗口期内并行实施+双 advisor 审查修正；详见 p0-log「加速计划」节）**：② 级清单全落地（controls/editors/面板骨架/Avatar/History/weeklyStats 剔除/OVERVIEW/i18n 254 键）+ soul 上限实际取 64KiB（65536，防大 soul 僵尸）+ teams 展示面（bot 级办公室+订阅层）随批完成；影子实例机制（红线⑩）为本次加速的承重设施。
@@ -389,7 +389,7 @@ $BOTS_PLUS_DIR/
 
 ### 3.9.1 模型选择器评估（2026-11-12，v1.5.3；用户实机截图驱动，只评估后拍板）
 
-> 触发：实机截图显示 model 字段用 ChipSelect 平铺 20+ 模型（含重复项与 error 项）——穷举+点选被用户判为坏设计。评估不动码，结论如下；**专项落地归 V 批（04 §7 V 批）**。
+> 触发：实机截图显示 model 字段用 ChipSelect 平铺 20+ 模型（含重复项与 error 项）——穷举+点选被用户判为坏设计。评估不动码，结论如下；**专项落地归 V 批（execution §7 V 批）**。
 
 **根因（四层）**：
 1. **数据层**：`useModelCatalog` 用原始 `providers.snapshot()`——跨 provider 聚合并集，无去重（截图重复项实证：Gemini 3.5 Flash Lite ×2、Claude Opus 4.6 ×2）、无 family 分组、无元数据（上下文/能力/成本档）；用户看到的是"目录 dump"。
@@ -411,9 +411,9 @@ $BOTS_PLUS_DIR/
 
 ### 3.9.2 办公室树状映射二次拍板（v1.6 归并采纳，2026-11-12；来源：proposals-p3.md 稿二 v2，advisor 裁定）
 
-> 拍板结论：**方案 A+C 组合采纳；方案 B 弃案**。数据前置均为实现项非数据门控；排期见 04 §7 P3a/P3b 与推荐顺序。
+> 拍板结论：**方案 A+C 组合采纳；方案 B 弃案**。数据前置均为实现项非数据门控；排期见 execution §7 P3a/P3b 与推荐顺序。
 
-- **方案 A · 道具状态语义扩展（≈0.5 人日）**：数据源=`routines.status` RPC（P1 规划项转正，**非 doctor**；02 §3.6 已登记）；道具呼吸点/贴图=最近 run 结果（done 绿/failed 红/circuit-open 灰+盖布+OFF 牌+problems 行联动）；**贴图过滤 skipped/queued 噪声**（仅 done/failed/circuit-open 驱动变化）；**熔断态置顶表达**；连续失败分级贴图（1-3 轻/4-9 重/10 熔断）；re-enable=摘布一次性位移（红线④允许）。
+- **方案 A · 道具状态语义扩展（≈0.5 人日）**：数据源=`routines.status` RPC（P1 规划项转正，**非 doctor**；design §3.6 已登记）；道具呼吸点/贴图=最近 run 结果（done 绿/failed 红/circuit-open 灰+盖布+OFF 牌+problems 行联动）；**贴图过滤 skipped/queued 噪声**（仅 done/failed/circuit-open 驱动变化）；**熔断态置顶表达**；连续失败分级贴图（1-3 轻/4-9 重/10 熔断）；re-enable=摘布一次性位移（红线④允许）。
 - **方案 C · 房间公告板（≈1-2 人日）**：数据源=`runs.tail` 只读 RPC（**第 17 RPC**，§3.6 已登记）；**状态板（每 routine 最新终态，来源 routines.status）+点击贴条=run 明细卡（按需 runs.tail，非 FeedHub）**（R4 口径修订，2026-11-13：贴条 key=botId/routineId 唯一性由状态板语义保证）；熔断=红底置顶公告+连续失败计数；复用 FeedHub slot/refetch 语义与 FEED_CAP 预算制；零新 sprite 族。
 - **方案 B（桌上 run 树）弃案**：每 bot 20 routine 上限（铁律 2）下桌面不可持续；新 sprite 族+44pt 命中区+中文 Text 覆盖层成本中高（R21）；折叠后树形退化。
 - **修正记录**：早期草案"team 层树状=TeamMap 已有"失实——lobby Team 是布局树，非 F24 团队；**F24 team room=新设计项**（随 P3a teams 展示面）。
@@ -453,4 +453,4 @@ $BOTS_PLUS_DIR/
 
 **失败语义表**：target 不存在/archived→error+可用名单（id 精确、name 大小写不敏感）；每 target 并发 delegated chat ≤3（沿 webhook 并发口径）不排队；频控每 asker→target ≤20 次/小时；wait 50s 超时→running+chat_id；permission 未决→permission 态（target 侧审批照常 policyGate，归属经运行期 Map）；reply>8000 截断标注；插件故障→MCP error 交 asker 自行决定（无隐式重试，铁律 3）。**target 侧无拒收语义**（上游事实，v1 不加；target 写操作已有 policyGate 兜底）。
 
-**呈现与治理细节**：title=`"<asker> → <target>"`（**不含消息片段**，红线⑥；上游"消息前 60 字"title 作废）；频控状态=进程内计数+审计事件（数值窗口后校准）；office role=扩 `botRoleOf`/spriteRole 识别 delegated（复用 visitor 位，防渲染成第二 overseer）；UI 文案="允许主动联系其他 bot"；审计/usage 增 `askbot_*` 事件（**docs/flags.md F25 行待随实现更新——登记于 04 §7 批注**）。
+**呈现与治理细节**：title=`"<asker> → <target>"`（**不含消息片段**，红线⑥；上游"消息前 60 字"title 作废）；频控状态=进程内计数+审计事件（数值窗口后校准）；office role=扩 `botRoleOf`/spriteRole 识别 delegated（复用 visitor 位，防渲染成第二 overseer）；UI 文案="允许主动联系其他 bot"；审计/usage 增 `askbot_*` 事件（**docs/flags.md F25 行待随实现更新——登记于 execution §7 批注**）。

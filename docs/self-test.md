@@ -10,7 +10,7 @@
 |---|---|---|---|
 | ① 每日窗口巡检 | schedule `bots-plus-p1-window-check`（一句话 prompt agent） | 插件 running/ERROR、遥测与 run 按日增量、熔断/提案卡异常、两个已证根因排查 | 每日 09:00（窗口期） |
 | ② CI 门禁 | `npm run typecheck`（双 tsconfig）+ `npm test`（212/22 suites）+ `check:i18n`（257 键+代码引用扫描） | 实现：单测/集成/契约/静态 | 批级（改码时） |
-| ③ 批级审查+验收 | 自审查→双 advisor 并行→复核；阶段验收条款（04 §7） | 变更面逐行+设计一致性 | 每批 |
+| ③ 批级审查+验收 | 自审查→双 advisor 并行→复核；阶段验收条款（execution §7） | 变更面逐行+设计一致性 | 每批 |
 
 ### 1.2 不足（每条有证据）
 
@@ -21,7 +21,7 @@
 | G3 | **无回归基线**：各日独立，不与昨日对比 | "usage 零增量"只有 agent 恰好查到才暴露；无双发检测（同 slot 两条投递） |
 | G4 | **不测插件自身逻辑**：只查文件存在/mtime，不跑 `verdict()`/`verifyChain()`/registry 不变量 | 审计链断裂、usage JSONL 坏行、state 与 jsonl 尾行不一致——全在盲区 |
 | G5 | **设计一致性无自动校验**：附录 A 的文档两轮复查是一次性人工 | flag 唯一性/requires 闭环/RPC 清单↔contracts 同源——每次改文档都可能再漂移，无回归网 |
-| G6 | **规划-进度无校验**：04 §7 状态注记与 p0-log/实际 commit 的一致性靠人 | 状态过时（如"U 批 11-17 后开跑"残留已发生） |
+| G6 | **规划-进度无校验**：execution §7 状态注记与 p0-log/实际 commit 的一致性靠人 | 状态过时（如"U 批 11-17 后开跑"残留已发生） |
 | G7 | **巡检 schedule 治理盲区**：`6c5d98a7` 不在本 daemon `list_schedules`（11 个 schedule 无此 id），无法审计/修改/停用 | 不可管理的自动化=不可靠的自动化；窗口结束后能否停掉存疑 |
 | G8 | **运行时冒烟缺失**：16 RPC 无只读探测集（影子装载只验"能起"，不验"行为对"） | RPC 面回归（如序列化变更）只有批级审查能抓 |
 
@@ -49,7 +49,7 @@
 | LD-1 | flag ID 唯一 | 读 `shared/flags.ts` 的 FLAGS，提取 id 数组，Set 去重比对 | 34 项、0 重复 |
 | LD-2 | 矩阵同源 | `docs/flags.md` 提取 flag id 集合 ↔ FLAGS 集合 diff | diff 为空 |
 | LD-3 | requires 闭环 | 遍历 FLAGS[].requires，逐 id 查存在性 | 0 dangling 引用 |
-| LD-4 | RPC 清单↔契约同源 | 02 §3.6 提取 RPC 名集合 ↔ `grep defineRpc shared/contracts.ts` 名集合 | diff 为空（当前 16） |
+| LD-4 | RPC 清单↔契约同源 | design §3.6 提取 RPC 名集合 ↔ `grep defineRpc shared/contracts.ts` 名集合 | diff 为空（当前 16） |
 | LD-5 | 红线↔代码检查点 | grep：红线③ sprite.tsx 降级注释 / 红线⑩ sync-shadow 守卫 / 红线② office-view 无 pixel-font 中文路径 | 三处全命中 |
 | LD-6 | mermaid↔正文一致 | 人工抽查（三图节点 vs 正文） | 附录 A 口径复用；标记人工项 |
 
@@ -57,7 +57,7 @@
 
 | ID | 目标 | 步骤 | 通过判据 |
 |---|---|---|---|
-| LP-1 | 阶段状态↔日志一致 | 04 §7 各节状态注记 ↔ p0-log 末条 commit/节 | 无矛盾（如"未启动"但有实现节） |
+| LP-1 | 阶段状态↔日志一致 | execution §7 各节状态注记 ↔ p0-log 末条 commit/节 | 无矛盾（如"未启动"但有实现节） |
 | LP-2 | 窗口进度 | 巡检输出 `Day N/7` | N 单调递增 |
 | LP-3 | schedule 健康 | `paseo daemon` schedule 清单核对：cron 5 段有效、one-shot 带 maxRuns=1、nextRunAt 在未来 | 全部满足；**含"巡检 schedule 可管理"检查**（G7 治理项） |
 | LP-4 | 验收条款可查 | 每阶段验收条款逐条标 已验/待验/不适用 | 无"无主"条款 |
@@ -87,7 +87,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 - 判据不满足 → 按失败分级处置；FATAL 止损后**次日必须复验并报告恢复**
 - 复盘（11-17）直接消费 7 天的结构化输出做逐日健康度表
 
-## 5. 接入与治理（v1.0.1：已拍板落地，2026-11-12 —— 见 04 §7 T 批）
+## 5. 接入与治理（v1.0.1：已拍板落地，2026-11-12 —— 见 execution §7 T 批）
 
 1. **落地物**：`scripts/self-check.ts`（LR-2/3/5/6）+ `scripts/design-check.ts`（LD-1~5）+ npm scripts（self-check/design-check）+ **巡检 schedule v2**（`bots-plus-window-check-v2`，引用本文件用例 ID；旧巡检 6c5d98a7 不可管理——双跑无害，窗口后自然失效）
 2. **窗口纪律不变**：只观察，FATAL 才动插件
@@ -185,7 +185,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 | LR-10 RPC 冒烟 | ✅ PASS | 6/6：bots.list=2 / flags.list=34 / pending=0 / audit.tail=5 / doctor.run=34 / **bots.get 坏 id 拒绝语义正确**；载体=scripts/rpc-smoke.mts（`1e97bf1`） |
 | LR-4 影子装载 | ✅ PASS | sync→enable→reload→running→disable 全链；守卫 OK；`--shadow` RPC 探针待下次批级窗口补跑 |
 | LD-6 mermaid | ✅ PASS（人工） | 本轮无 mermaid 变更，附录 A 口径沿用 |
-| LP-1 状态↔日志 | ✅ PASS | 04 §7 各节状态与 p0-log 对照无矛盾 |
+| LP-1 状态↔日志 | ✅ PASS | execution §7 各节状态与 p0-log 对照无矛盾 |
 | LP-2 窗口进度 | ✅ PASS | Day 3/7（2026-11-12） |
 | LP-3 schedule 健康 | ✅ PASS | v2(68c0f2c5)+复盘(582f88e5) 在管；旧巡检 6c5d98a7 不可管理=G7 已知记录 |
 | LP-4 验收条款 | ✅ PASS | 残余全部入 P4/V 批清单（p0-log 收口节） |
@@ -207,11 +207,11 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 | LR-10 RPC 冒烟 | ✅ PASS | 6/6（bots.list=2 / flags.list=34 / pending=0 / audit.tail=5 / doctor.run=34 / 坏 id 拒绝语义）；**发现并修复**：package.json 缺 `rpc-smoke` script → 已补（`d9dba7a`），复跑 6/6 |
 | LR-4 影子装载 | ⏭️ SKIP | 生产 reload 已覆盖装载验证（19 RPC running）；影子属发布前流程，暂停期不动 daemon 状态 |
 | LP-3 生产健康 | ✅ PASS | bots-plus running 无 ERROR；shadow disabled 未动（agent 实测） |
-| LP-1 状态↔日志 | ⚠️→✅ | 04 §7 V/P3 状态滞后 p0-log（V 已上线 `45e88e6`/P3a 已闭环 `321cd9c`）→ 本轮修正；又一例纯文档层漂移，脚本检查不覆盖 |
+| LP-1 状态↔日志 | ⚠️→✅ | execution §7 V/P3 状态滞后 p0-log（V 已上线 `45e88e6`/P3a 已闭环 `321cd9c`）→ 本轮修正；又一例纯文档层漂移，脚本检查不覆盖 |
 | LP-2 窗口进度 | ✅ PASS | Day 3/7（2026-11-12） |
 | LP-4 验收条款 | ✅ PASS | 残余归属不变（LV 批/P4/11-17 复盘） |
 
-**汇总：机器层 12/12 PASS（hy4 agent 口径）+ 主线 LP 4 项对照全绿（2 项当轮修正）；0 代码缺陷，2 个工具/文档面发现已闭环（rpc-smoke 入口 + 04 §7 状态）。LV-A 批=唯一未验域（宿主恢复触发）。**
+**汇总：机器层 12/12 PASS（hy4 agent 口径）+ 主线 LP 4 项对照全绿（2 项当轮修正）；0 代码缺陷，2 个工具/文档面发现已闭环（rpc-smoke 入口 + execution §7 状态）。LV-A 批=唯一未验域（宿主恢复触发）。**
 
 ### 9.3 方法论优化记录（v1.0 → v1.1，执行驱动）
 
@@ -225,23 +225,23 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 - LV-H（人工/原生）：iOS/Android 手势与语音、桌面特有行为
 - LV-A 待补（宿主恢复触发，=移交节「LV 视觉验收批」）：**LV-11**（办公室面板，F24/F33 开启后）+ **V1 模型选择器视觉**（`45e88e6` 新面）
-- **F25 拆分（2026-11-12，见 §9.5）**：F25 **UI 门控/安全面已验 PASS**（浏览器宿主恢复后 LV-A 只读验收：三态门 fail-closed / F33 零端口 / 无委派泄漏）；**「实机 ask_bot 全链路」仍待授权**（`321cd9c` 新能力，04 §7 P3 验收条款：delegated 写审计 botId=target+writeOccurred / 三 provider 各一次）——需开 F33→F24→F25 + reload 生产 + 真实委派，触及红线，属开工项非 LV-A 只读通道
+- **F25 拆分（2026-11-12，见 §9.5）**：F25 **UI 门控/安全面已验 PASS**（浏览器宿主恢复后 LV-A 只读验收：三态门 fail-closed / F33 零端口 / 无委派泄漏）；**「实机 ask_bot 全链路」仍待授权**（`321cd9c` 新能力，execution §7 P3 验收条款：delegated 写审计 botId=target+writeOccurred / 三 provider 各一次）——需开 F33→F24→F25 + reload 生产 + 真实委派，触及红线，属开工项非 LV-A 只读通道
 - **稳定性观察（V 批）**：浏览器 webview 在设置页大列表渲染时两次断连（插件列表页）——宿主/客户端稳定性项，归 V 批第 6 项移动端/桌面走查
 - 复验方式：重建 tab 即可（登录态在浏览器 profile）
 
 ### 9.5 LV-A F25 ask_bot 自测/自验收（2026-11-12，浏览器宿主恢复触发；只读）
 
 > 触发：移交节「LV 视觉验收批（浏览器宿主恢复）」+ 用户「继续」指令。基线 HEAD `d9dba7a`（`321cd9c` F25 + `d9dba7a` rpc-smoke script），工作树净，生产 19 RPC running、F33 off=零端口。通道=paseo web `app.paseo.sh`（host `srv_8cYWGip_vLrO`）+ browser automation MCP；载体=截图判读+DOM snapshot 双证（规则 12）+ RPC/文件系统交叉。
-> **上下文吸收**：impl 2 `86cbc52b` 会话（F25 全量实现 `59bef90d` → advisor-2 NO-GO(1 P0+2 P1+8 P2) → 修复 → GO(G1..G4) → 复核闭环 `321cd9c`）+ 02 §3.10 三态门/委派机制 + 04 §7 P3 验收条款 + 05 §9.4 待补清单。
+> **上下文吸收**：impl 2 `86cbc52b` 会话（F25 全量实现 `59bef90d` → advisor-2 NO-GO(1 P0+2 P1+8 P2) → 修复 → GO(G1..G4) → 复核闭环 `321cd9c`）+ design §3.10 三态门/委派机制 + execution §7 P3 验收条款 + self-test §9.4 待补清单。
 > **范围**：F25 的 UI 门控/安全面（**只读 LV-A**）。「实机 ask_bot 全链路」=开工项（需改生产 flags+reload+真实委派），触及红线，本轮不执行、待用户单独授权。
 
 | ID | 目标 | 判据（对齐验收口径） | 结果 | 证据（截图+DOM 双证 / 机器层交叉） |
 |---|---|---|---|---|
 | LV-F25-1 | 三态门 UI 门控 | Flags 设置页 F33/F24/F25 三行、requires 链呈现、未满足时锁定灰显、fail-closed 文案 | ✅ PASS | 智能环截图：F24「先开启依赖: F33 / 依赖未满足: F33」、F25「先开启依赖: F24 / 依赖未满足: F24」、F33 无依赖提示；作用域 hint「requires 未满足时不自动级联开启（fail-closed）」；DOM evaluate 逐行文本命中；RPC `flags.list`：F33 false / F24 false(缺F33) / F25 false(缺F24) |
 | LV-F25-2 | Bots 面板投影 | 两 bot 卡、flags 计数、缺依赖、待审批、Doctor 入口 | ✅ PASS | 截图+DOM：P0 Probe / P1 Window Probe 两卡，21/34、缺依赖 2、待审批·无、Doctor 自检入口在位 |
-| LV-F25-3 | F33 kill-switch 零端口 | `flags.list` F33 effective=false；relay.json 不存在；127.0.0.1 无 relay 监听 | ✅ PASS | RPC 实测 F33 false；`~/.paseo/plugin-data/bots-plus/relay.json` absent（Relay.start 从未运行）；`ss -ltnp` 无 relay 端口；audit 无 relay 启动事件——02 §3.10「F33 off 整个 server 不注入」实证 |
+| LV-F25-3 | F33 kill-switch 零端口 | `flags.list` F33 effective=false；relay.json 不存在；127.0.0.1 无 relay 监听 | ✅ PASS | RPC 实测 F33 false；`~/.paseo/plugin-data/bots-plus/relay.json` absent（Relay.start 从未运行）；`ss -ltnp` 无 relay 端口；audit 无 relay 启动事件——design §3.10「F33 off 整个 server 不注入」实证 |
 | LV-F25-4 | delegated chat / 委派归属呈现 | 默认关态无委派 chat、UI 无 delegated 卡、归属 Map 重建=0 | ✅ PASS | audit 今日唯一 askbot 事件=`askbot.delegated-rebuild {rebuilt:0}`（plugin.load 重建，非真实委派）；registry 两 bot `contactBots=ask`；DOM/截图无委派卡；无 `askbot.request/answer/auto-allow/rate-limited` 事件 |
-| LV-F25-5 | 实机 ask_bot 全链路 | 04 §7 P3：delegated 写工具审计 `botId=target` + `writeOccurred` 置位；三 provider 各一次 | ⏭️ SKIP | **有理由跳过（规则 3）**：需开 F33(编排权·高风险)→F24→F25 + reload 生产 + 新 chat 注入 MCP server + 触发真实委派；触及红线「生产 reload 前 advisor 复核」「暂停待命不主动开工」「fail-closed」。属 P3 开工项，待用户单独授权后按 04 §7 P3 条款执行，本轮不碰生产 flags/registry/daemon |
+| LV-F25-5 | 实机 ask_bot 全链路 | execution §7 P3：delegated 写工具审计 `botId=target` + `writeOccurred` 置位；三 provider 各一次 | ⏭️ SKIP | **有理由跳过（规则 3）**：需开 F33(编排权·高风险)→F24→F25 + reload 生产 + 新 chat 注入 MCP server + 触发真实委派；触及红线「生产 reload 前 advisor 复核」「暂停待命不主动开工」「fail-closed」。属 P3 开工项，待用户单独授权后按 execution §7 P3 条款执行，本轮不碰生产 flags/registry/daemon |
 
 **汇总：只读 LV-A 4/4 PASS + 1 SKIP（有理由）、0 缺陷。** 结论：F25 代码已上线（`321cd9c`）但三态门默认全关，`flags.json` 仅 `F20/F23=true`——UI 门控（requires 链 fail-closed）、F33 零端口 kill-switch、无真实委派泄漏三项安全面均正确；与移交基线「F33 off=零端口」一致。
 

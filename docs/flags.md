@@ -1,10 +1,8 @@
-# 03 · 特性覆盖清单与默认开关矩阵（flags，v1.2）
+# 特性覆盖清单与默认开关矩阵（flags，v1.2）
 
-> **v1.3 沿用本表**：第三轮复核的改动集中在 02（存储边界/执行点）与 04（计划/风险），事件 schema 与本表矩阵不变；v1.1/v1.2 变更史见下。
+> **运行时权威**（LD-2 对照 `shared/flags.ts` FLAGS 集合）；母本=研究期 03-flags-matrix（git 历史与研究仓迁移 commit 可见），实现后行级更新（F24/F25/F33 行含落地注记）。
 
-> **34 项特性**，四环分级：**核心环（core，16）/ 守护环（guard，3）默认开，渠道环（channel，4）/ 智能环（smart，11）默认关**；用户可按 bot 覆盖任意开关（解析序与 kill-switch 语义见 02-design §3.2；FlagDef zod 契约含 `metrics` 字段）。本表是 P0 `docs/flags.md` 的母本（34 行全量照抄）。
->
-> **变更史**：v1.1（新增 F34；F26 晋级路线；核心指标列；四档管线）→ **v1.2**（2026-11-10，吸收 advisor 审查，决策记录见 04-execution 附录 B）：F03 关闭行为修正；F08/F09 增审计依赖边 F11；F23 拦截点移交 paseo-im 且 requires=F20；F34 requires=F04+F17；固化管线改**扩展事件 schema** 并明确定位为"复盘仪式"。
+> **34 项特性**，四环分级：**核心环（core，16）/ 守护环（guard，3）默认开，渠道环（channel，4）/ 智能环（smart，11）默认关**；用户可按 bot 覆盖任意开关（解析序与 kill-switch 语义见 design §3.2；FlagDef zod 契约含 `metrics` 字段）。
 
 ## 环与默认值总览
 
@@ -54,7 +52,7 @@
 | F33 | Paseo 工具注入（编排权；注入名 `bots-plus`） | smart | OFF | **安全敏感**：bot 获得 host 编排权 | bot 无 Paseo 工具（上游默认同） | paseo-bots | — | Paseo 工具调用成功率。**变更仅对新 chat 生效（既有 chat config 已固化）** |
 | F34 | Nightmare 失败复盘（手动 /nightmare） | smart | OFF | 补 /learn 只沉淀成功的缺口；手动触发避免噪音 | 不产出雷区记忆 | DeepSeek v1.1 提案（附录 B） | F04+F17 | Pitfall 被引用次数；触发频率 |
 
-## requires 依赖边（与 04-execution §4.2 一致）
+## requires 依赖边（与 execution §4.2 一致）
 
 F21→F05；F22→F05+F17；F24→F33；F25→F24（F33 经 F24 传递）；F26→F04；F28→F01；F31→F12；F34→F04+F17；**F08→F11、F09→F11（安全依赖：有审批必有审计，v1.2 补）**；**F23→F20（v1.2：拦截点在 paseo-im 发送侧，F20 未开则 F23 无处生效；开启 F20 时 doctor 标红建议开启 F23）**。F29/F30/F32 依赖外部条件（TTS 凭据/Composio key/多 host 注册），**不进 requires**（requires 仅含 flag id），由 doctor 的环境检查承担并在 UI 提示；启用带未满足依赖的 flag 不自动级联（fail-closed）。
 

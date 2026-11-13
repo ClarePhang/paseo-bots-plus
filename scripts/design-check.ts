@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 05-self-test.md §3 LD 设计一致性检查（T 批落地）。LD-6（mermaid↔正文）保持人工。
+ * self-test.md §3 LD 设计一致性检查（T 批落地）。LD-6（mermaid↔正文）保持人工。
  * 输出：CASE|PASS|detail；任何失败 → exit 1。
  * 用法：node --experimental-strip-types scripts/design-check.ts
  */
@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 import { FLAGS } from "../shared/flags.ts";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-// research workspace 与 repo 是两棵独立的树（/home/clare/workspace vs /home/clare/clare_oss）——绝对路径。
-const researchDir = "/home/clare/workspace/clare_workspace/research/paseo-bots-plus";
+// 设计/执行/自测文档在 docs/（2026-11-13 自研究仓迁入，去编号：design/execution/self-test）。
+const researchDir = path.join(root, "docs");
 let failed = false;
 function report(id: string, ok: boolean, detail: string) {
   console.log(`${id}|${ok ? "PASS" : "FAIL"}|${detail}`);
@@ -38,7 +38,7 @@ report("LD-3", dangling.length === 0, dangling.length === 0 ? `${FLAGS.reduce((n
 
 // LD-4 RPC 清单↔契约同源（02 §3.6 的「RPC 全集」行 == shared/contracts.ts 的 name 集合；
 // 表格中的规划项（learn.capture/nightmare.run 等）不在全集行，不计入断言）
-const design = readFileSync(path.join(researchDir, "02-design.md"), "utf8");
+const design = readFileSync(path.join(researchDir, "design.md"), "utf8");
 const fullSetMatch = design.match(/\*\*RPC 全集[^\n]*\*\*：([\s\S]*?)（C 批/);
 const fullSetText = fullSetMatch?.[1] ?? "";
 const docNames = new Set([...fullSetText.matchAll(/`([a-z]+\.[a-z-]+)`/g)].map((m) => m[1]));
