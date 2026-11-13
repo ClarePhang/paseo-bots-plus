@@ -327,7 +327,7 @@ $BOTS_PLUS_DIR/
 **环境前置**（已实测存在）：daemon 0.15.3（`paseo daemon status`）、node v24.14.1、paseo CLI、`paseo plugin ls` 可用。
 **授权边界（v1.2 更新）**：实施落在独立 repo `$BOTS_PLUS_DIR`（=`/home/clare/clare_oss/paseo/paseo-bots-plus`，本 workspace 之外；P0 步骤 1 `git init` 创建），P0 启动前需用户授权在该路径创建仓库；运行期数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单）。
 
-**上游快照 vendor（R9 教训；v1.2 改 npm pack）**：上游无 Releases/tags（landscape §2 / sources/scout-1），**放弃 git clone+找 commit**。程序：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希，可复现）→ 解包到 `/home/clare/workspace/clare_workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`（MIT，保留 LICENSE 与版权声明）。旁证：本机已装副本源码完整在盘（`~/.paseo/plugins/paseo-bots/…/node_modules/@oliexe/paseo-bots`，advisor 审查已核实——更正 local-baseline 此前"安装目录为空"的误判）。
+**上游快照 vendor（R9 教训；v1.2 改 npm pack）**：上游无 Releases/tags（landscape §2 / sources/scout-1），**放弃 git clone+找 commit**。程序：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希，可复现）→ 快照现入库于 `third_party/paseo-bots@0.2.0/`（2026-11-13 自研究仓迁入；MIT，保留 LICENSE 与版权声明；原始解包位置=研究仓 `reference/`，已退役）。旁证：本机已装副本源码完整在盘（`~/.paseo/plugins/paseo-bots/…/node_modules/@oliexe/paseo-bots`，advisor 审查已核实——更正 local-baseline 此前"安装目录为空"的误判）。
 
 ### 3.8 记忆固化与失败复盘（F26/F34，v1.1 新增）
 
