@@ -11,6 +11,8 @@ export interface ApprovalDeps {
   auditDir: string;
   /** timeline row append（pluginTimelineItems）；缺省=仅控制面存储不落时间线。 */
   timelineAppend?: (input: { botId: string; cardId: string; title: string; body: string }) => Promise<void>;
+  /** P2b outbox 通知（可选）：卡落盘后写 outbox 单向通知（paseo-im 消费）。失败降级 breadcrumb，不阻塞审批主流程。 */
+  notifyOutbox?: (input: { botId: string; cardId: string; title: string; expiresAt: string | null }) => Promise<void>;
 }
 
 export interface PendingCard extends ProposalCard {
@@ -65,6 +67,11 @@ export class ApprovalService {
     await writeJsonAtomic(path.join(cardsRoot, input.botId, `${cardId}.json`), card);
     if (this.deps.timelineAppend) {
       await this.deps.timelineAppend({ botId: input.botId, cardId, title: input.title, body: input.body });
+    }
+    // P2b：卡落盘后写 outbox 单向通知（防线⑦ allowlist 字段构造；expiresAt=24h TTL[INFERENCE]；失败降级不阻塞审批）。
+    if (this.deps.notifyOutbox) {
+      const expiresAt = new Date(Date.parse(createdAt) + 24 * 3600_000).toISOString();
+      await this.deps.notifyOutbox({ botId: input.botId, cardId, title: input.title, expiresAt }).catch(() => {});
     }
     return { cardId, createdAt };
   }

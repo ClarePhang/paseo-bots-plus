@@ -60,3 +60,41 @@ export const DEFAULT_SENSITIVE_PATTERNS: string[] = [
   "-----BEGIN [A-Z ]*PRIVATE KEY-----",
   "\\b(?:192\\.168|10\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01]))\\.\\d{1,3}\\.\\d{1,3}\\b",
 ];
+
+// ── bots-plus-outbox/v1（P2b 第一步：bots+ → paseo-im 单向通知；decisions 回写=第二步另行设计）──
+
+export const OUTBOX_CONTRACT_VERSION = "bots-plus-outbox/v1";
+/** 有界保留：条数与时长双上限（design §3.5；超出按 seq 最旧先出）。 */
+export const OUTBOX_MAX_ENTRIES = 200;
+export const OUTBOX_MAX_AGE_MS = 7 * 24 * 3600_000;
+
+/** 通知 allowlist（design §3.4 防线⑦）：仅元数据——禁 input 参数/消息正文/命令文本/工具输出；title 限长脱敏。 */
+export const outboxEntryV1 = z
+  .object({
+    seq: z.number().int().min(1),
+    kind: z.enum(["approval-notify", "routine-failure"]),
+    botId: z.string(),
+    botName: z.string().max(80),
+    /** 审批卡短码（cardId）；routine-failure=null。 */
+    ref: z.string().max(64).nullable(),
+    /** 提案/失败标题（≤120 截断；不含 body/input/命令文本）。 */
+    title: z.string().max(120),
+    /** routine-failure 专用；approval-notify=null。 */
+    routineId: z.string().max(128).nullable(),
+    failures: z.number().int().min(0).nullable(),
+    /** 审批卡过期时刻（expiresAt，ISO；防线⑤ TTL）。 */
+    expiresAt: z.string().nullable(),
+    ts: z.string(),
+  })
+  .strict();
+
+export const botsPlusOutboxV1 = z
+  .object({
+    version: z.literal(OUTBOX_CONTRACT_VERSION),
+    seq: z.number().int().min(0),
+    entries: z.array(outboxEntryV1).max(OUTBOX_MAX_ENTRIES),
+  })
+  .strict();
+
+export type OutboxEntry = z.output<typeof outboxEntryV1>;
+export type BotsPlusOutboxV1 = z.output<typeof botsPlusOutboxV1>;

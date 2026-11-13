@@ -6,10 +6,11 @@ export async function ensureDir(dir: string) {
   await fs.mkdir(dir, { recursive: true });
 }
 
-export async function writeJsonAtomic(file: string, data: unknown) {
+export async function writeJsonAtomic(file: string, data: unknown, mode?: number) {
   await ensureDir(path.dirname(file));
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2), "utf8");
+  // mode 在写时生效（P2b：outbox/decisions 0600——先写后 chmod 有可读窗口，同 relay saveState 教训）。
+  await fs.writeFile(tmp, JSON.stringify(data, null, 2), mode !== undefined ? { encoding: "utf8", mode } : "utf8");
   await fs.rename(tmp, file);
 }
 

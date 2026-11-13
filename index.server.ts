@@ -49,6 +49,7 @@ import { sharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
+import { notifyApproval, notifyRoutineFailure } from "./server/outbox.ts";
 import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
 import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
@@ -548,7 +549,19 @@ export default function contribute(server: PluginServerContext) {
   });
 
   // ── P1 集成：scheduler（铁律 5：不依赖 App；自建 tick）+ approvals ──
-  const approvals = new ApprovalService({ auditDir, timelineAppend: undefined });
+  const approvals = new ApprovalService({
+    auditDir,
+    timelineAppend: undefined,
+    // P2b 第一步：审批卡 → outbox 单向通知（botName 从 registry 取；失败降级 breadcrumb——通知面 fail-open）。
+    notifyOutbox: async ({ botId, cardId, title, expiresAt }) => {
+      try {
+        const row = await getBot(registryDir, botId, await hostFlags());
+        await notifyApproval(dataRoot, { botId, botName: row?.bot.name ?? botId, cardId, title, expiresAt });
+      } catch (error) {
+        console.warn(`[outbox] approval notify failed: ${error instanceof Error ? error.name : "unknown"}`);
+      }
+    },
+  });
   const runStateFile = (botId: string, routineId: string) => path.join(runsDir, botId, routineId, "state.json");
 
   // ── P2 桥：F17 observatory 容错读 + F20/F23 targets 注册表（bots-contract/v1 文件契约） ──
@@ -689,6 +702,10 @@ export default function contribute(server: PluginServerContext) {
     enabledRoutines,
     stopReasons: async (agentId) => (await observatoryBridge.stopReasons()).filter((r) => r.agentId === agentId),
     routineInventory: routineInventoryOf,
+    notifyRoutineFailure: async ({ botId, routineId, failures }) => {
+      const row = await getBot(registryDir, botId, await hostFlags());
+      return notifyRoutineFailure(dataRoot, { botId, botName: row?.bot.name ?? botId, routineId, failures });
+    },
     usageCollector: (e) => {
       void recordUsage(usageDir, { flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});
     },

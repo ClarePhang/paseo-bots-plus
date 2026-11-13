@@ -70,6 +70,8 @@ export interface SchedulerDeps {
   /** B·复核 L7 闭合（可选）：registry 全量 routine 清单（含 paused/archived/no-chat；corrupt 文件标记）。
    * 提供 clearAbsentLatches 判定：仅「bot 文件删除 / routine 移除 / 显式 enabled=false」才清闩。 */
   routineInventory?: () => Promise<Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }>>;
+  /** P2b 第一步：终态失败 → outbox 通知（频控在通知模块内）；缺省=不通知。 */
+  notifyRoutineFailure?: (input: { botId: string; routineId: string; failures: number }) => Promise<boolean | void>;
   /** R18 采集器（可选）：F06/F07/F17/F18 事件出口；index.server 接 recordUsage。 */
   usageCollector?: (entry: { flag: string; botId: string; event: string; outcome?: "ok" | "fail"; value?: unknown }) => void;
   now(): Date;
@@ -511,6 +513,12 @@ export class Scheduler {
       rec.stopReason = "auto-retry";
       await this.persist(rec, extras, now);
       return "retry";
+    }
+    // P2b 第一步：终态失败（未自动重试）→ outbox 单向通知（频控 1h 在通知模块内；缺省口=未装配不通知）。
+    if (this.deps.notifyRoutineFailure) {
+      await this.deps
+        .notifyRoutineFailure({ botId: ref.botId, routineId: ref.routine.id, failures: rec.consecutiveFailures })
+        .catch(() => {});
     }
     return "stop"; // 已 failed 落盘，等待人工或下个槽位
   }
