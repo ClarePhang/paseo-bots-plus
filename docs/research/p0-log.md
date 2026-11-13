@@ -478,3 +478,14 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **生产**：reload running（bridgeHealth 新鲜度上线）；311/311 全绿
 
 > **状态更新（2026-11-13 晚，主线会话）**：上节「暂停待命」已被用户指令覆盖——暂停解除后当日完成：F24 复核闭环（`aea891c`）→ F24-UI 编辑卡（`95bda0a`）→ P3b 前置件批（`fb91906`）→ 文档体系迁移+退役（`ad1e61d`/`225cf35`/`2a0dd81`）→ B1 评估三收口（`e9713e7`）。当前**活跃开发中**：P2b（阶梯：outbox 单向先行）待用户发令；11-17 复盘 schedule 与巡检 v2（明日 09:15，改用 docs/ 路径）照跑；LV 实机验收批等浏览器宿主。
+
+---
+
+## P2b 第一步：outbox 单向通知（2026-11-13 交付；bots+ `dd2fabf`+`2a0dd81` 系列+paseo-im `4955ccb`；两仓 311+440 全绿；生产双 reload running）
+
+- **契约**：`bots-plus-outbox/v1`（shared/bots-contract.ts 单一事实源；paseo-im server/bots-plus-outbox.ts 只读复刻）——allowlist 封闭字段集（botId/botName/ref≤64/title≤120 截断/routineId/failures/expiresAt/ts）；seq 单调+200 条/7 天双界修剪
+- **bots+ 写层**：server/outbox.ts（appendEntry 原子 0600——storage.writeJsonAtomic 加 mode 参数写时生效）+notifyApproval（approvals.propose 落卡后 hook，fail-open）+notifyRoutineFailure（scheduler 终态失败口，1h 进程内频控）
+- **paseo-im 读方**：bridge.startOutboxPolling（30s）→watermark（.paseo-im-outbox-seq）过滤→adapter.sendText 投递 ownerPairing.ownerChatId only（防线①）——投递失败 watermark 不推进（下轮重试）
+- **机械验证**：outbox 写入 seq=1（[P2b 链路验证] 条目）→ paseo-im 轮询读方工作（watermark 未推进=**ownerPairing 三连接全部未配对**——防线①未配对=无通道静默跳过，设计行为）——**配对后验证条目将自动投递**（30s 内）
+- **待用户**：Telegram 对 paseo-im 发 owner 配对命令（一次）→配对即收历史验证通知+后续审批/失败通知
+- **第二步（decisions 回写远程审批）**：待第一步通知质量观察（建议一周）+ 用户令
