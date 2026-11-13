@@ -498,3 +498,4 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **解锁操作**：自 state.json 历史 jobs 提取三渠道 sender/chatId → 手动写入 Telegram 连接 ownerPairing（ownerId/ownerChatId=477958578，hash=sha256 占位，expiresAt=+10y）→ reload paseo-im（StateStore.load 读入）
 - **验证**：写验证条目 seq=1 → 30s 轮询消费 → watermark 推进 1 + adapter.sendText 投递 Telegram（用户实收待其手机确认）
 - **配对 RPC 实装登记**：im.pairing.start/poll+client 配对 UI → P2b 第二步（decisions 回写）一并落
+- **实收确认（用户手机 Telegram）**：✅ 收到「审批等待…」通知——**P2b 第一步端到端全链路闭环**（bots+ 写→paseo-im 消费→Telegram 实达）。第二步（decisions 回写远程审批）待通知质量观察期（建议一周至 11-20）后由用户发令。
