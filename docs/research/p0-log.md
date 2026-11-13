@@ -476,3 +476,5 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **B1 评估收口（三条件全落 `e9713e7`）**：①bridgeHealth 契约文件 mtime 新鲜度（>24h=stale/missing=对端未运行——flag on≠对端在的误导缺口闭合）②design §3.5 补 outbox/decisions **0600** ③landscape 所有权勘误（paseo-im=用户创建可改；observatory=第三方 fork 贡献，导出契约已兑现，P2b 不触碰）
 - **B1 结论（已入档）**：实质成立——observatory 侧授权需求已消费完毕；paseo-im 侧用户确认可改；**P2b 阶梯发车待用户令**（第一步 outbox 单向通知→一周质量→第二步 decisions 回写）
 - **生产**：reload running（bridgeHealth 新鲜度上线）；311/311 全绿
+
+> **状态更新（2026-11-13 晚，主线会话）**：上节「暂停待命」已被用户指令覆盖——暂停解除后当日完成：F24 复核闭环（`aea891c`）→ F24-UI 编辑卡（`95bda0a`）→ P3b 前置件批（`fb91906`）→ 文档体系迁移+退役（`ad1e61d`/`225cf35`/`2a0dd81`）→ B1 评估三收口（`e9713e7`）。当前**活跃开发中**：P2b（阶梯：outbox 单向先行）待用户发令；11-17 复盘 schedule 与巡检 v2（明日 09:15，改用 docs/ 路径）照跑；LV 实机验收批等浏览器宿主。
