@@ -139,7 +139,21 @@ export default function contribute(server: PluginServerContext) {
     const host = await hostFlags();
     const states = computeFlags({}, host);
     const on = (id: string) => (states.find((s) => s.id === id)?.effective ? "ready" : "未启用");
-    return { "paseo-im(F20)": on("F20"), "observatory(F17)": on("F17") } as Record<string, string>;
+    // B1 评估收口：flag on ≠ 对端插件存在——契约文件 mtime 新鲜度（>24h 未更新 → stale 疑似未消费/未写）。
+    const stale = async (file: string): Promise<string> => {
+      try {
+        const age = Date.now() - (await fs.stat(file)).mtimeMs;
+        return age > 24 * 3600_000 ? `stale（${Math.round(age / 3600_000)}h 未更新，疑似对端未消费/未写）` : "ready";
+      } catch {
+        return "missing（契约文件不存在，对端未运行）";
+      }
+    };
+    const f20 = on("F20");
+    const f17 = on("F17");
+    return {
+      "paseo-im(F20)": f20 === "ready" ? `${f20}（targets: ${await stale(paseoImTargetsFile)}）` : f20,
+      "observatory(F17)": f17 === "ready" ? `${f17}（export: ${await stale(observatoryExportFile)}）` : f17,
+    } as Record<string, string>;
   };
 
   server.handle(botsListRpc, async () => {

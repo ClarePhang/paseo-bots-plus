@@ -45,8 +45,8 @@
 | dream-skill | 163★；固化 4 阶段；索引 ≤200 行+90 天归档 | dream 固化策略（F26） |
 | opendreams | 8★；**域隔离教训**；固化必须带量化对比 | 域隔离铁律（§3.4）、固化管线评测 |
 | agent-lobby | 上游已删；本地 16.6k LOC；list+单订阅发现；订阅预算制 | vendor 教训（R9）；远期可视化参照 |
-| 自有 paseo-im | 12 渠道（3 个实机验收）；routing/policy/queue/防重放/逐通道测试 | 渠道层复用；**新增版本化 target（B1）**（F20/F23） |
-| 自有 agent-observatory | v2.18.x；停因分类/需要处理/就地审批/发送账本/遥测 | 守护环复用；**新增版本化只读导出 RPC（B1）**（F17–F19） |
+| paseo-im（**用户创建**，2026-11-13 B1 评估确认可按需修改） | 12 渠道（3 个实机验收）；routing/policy/queue/防重放/逐通道测试 | 渠道层复用；**新增版本化 target（B1）**（F20/F23） |
+| agent-observatory（**第三方**，fork+贡献模式：上游 Zhihan JIANG，用户 Clare Phang 深度贡献；非"自有"——2026-11-13 B1 评估勘误） | v2.18.x；停因分类/需要处理/就地审批/发送账本/遥测 | 守护环复用；版本化导出（B1 部分）**已兑现**（bots-contract/v1 readonly export，commit `c613d0e`，生产在写）；P2b 不再触碰本资产 |
 
 ### 2.2 上游四个 open issue 的覆盖对照
 
