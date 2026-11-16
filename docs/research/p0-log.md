@@ -499,3 +499,13 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **验证**：写验证条目 seq=1 → 30s 轮询消费 → watermark 推进 1 + adapter.sendText 投递 Telegram（用户实收待其手机确认）
 - **配对 RPC 实装登记**：im.pairing.start/poll+client 配对 UI → P2b 第二步（decisions 回写）一并落
 - **实收确认（用户手机 Telegram）**：✅ 收到「审批等待…」通知——**P2b 第一步端到端全链路闭环**（bots+ 写→paseo-im 消费→Telegram 实达）。第二步（decisions 回写远程审批）待通知质量观察期（建议一周至 11-20）后由用户发令。
+
+---
+
+## P2b 第二步：decisions 回写远程审批（2026-11-13 交付；bots+ `d3f07ab`+`1358ed0`+paseo-im `5ad3318`；320+440 全绿；双仓 reload running）
+
+- **paseo-im 写侧**：owner 私聊审批命令拦截（「批 card-x」/「拒 card-x」——防线①②：senderId=ownerId 且 chatId=ownerChatId 且 dm；非 owner 同形文本透传不拦）→ `paseo-im-decisions/v1` 落盘（0600+32KiB 自修剪；channel 枚举单源 CHANNEL_IDS）
+- **bots+ 读方**：server/decisions.ts 30s mtime 轮询——四检（③notified-ref=进程内 notifiedRefs（notifyApproval 成功登记;重启丢→fail-closed 拒，通知已发可 UI 批）/④decisionId 去重/⑤expiresAt TTL/坏文件容错）→ 代批 approvals.decide（actor="paseo-im-owner"，审计先于动作）→ decision-receipt 回 outbox
+- **approvals.propose 第 24 RPC**：管理面发卡（P2b 验证/运维）；全集锚 23→24 法
+- **触发条件修正**：固定一周观察→首个真实审批卡通知（窗口 bot 例行 done 不产卡，固定观察期 0 样本缺陷）
+- **已知偏差（记录）**：③防线实现位置 bots+ 内存 notifiedRefs（重启 fail-closed 拒——保守可接受，通知已发可 UI 批）；回执=新消息而非编辑原通知（adapter 无统一 edit 面——P3 记录）
