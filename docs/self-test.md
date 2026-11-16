@@ -256,3 +256,12 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 - 设计一致性：`npm run design-check`（LD-1~5）
 - 巡检 v2 schedule：`bots-plus-window-check-v2`（68c0f2c5，引用本文件）
 - 复盘：`bots-plus-window-review-1117`（582f88e5，一次性 11-17）
+
+## §9.6 LV-A 实机验收记录（2026-11-13~16；Paseo Desktop 内置浏览器 app.paseo.sh）
+
+- **LV-A1/A2**：Teams 区门控（flags on ≤30s 渲染）+编辑卡全字段/校验逐项+teams 四法 RPC 实机（create/update/archive/幂等/乐观锁冲突/归档拒改——终态 LV 验收队 v2 rev2 archived）✅。**记录**：RN-web 受控组件不吃合成事件（CDP 真点击仅视觉）——编辑卡表单自动化受限，视觉=人工项；服务链路 RPC 直调全验。
+- **LV-A3**：Lobby Office 面板（Office/List 标签+像素场景+working 态；agent Closed→场景变暗=状态联动）✅。道具贴图/公告板细粒度断言待 routine done 数据。
+- **LV-A4**：模型选择器（搜索框/分组/最近使用星标/provider 标注）✅。
+- **LV-A5**：F25 实机 ask_bot 全链路 ✅（bot-lv-verify→ask_bot(bot_window_probe)→delegated chat→13 字符应答 19.96s；审计三行；OMP 语义如实——contactBots=allow 在 omp 仅保证可见）。写场景 writeOccurred 断言待真实委派写任务。
+- **P2b**：outbox 通知（4 条全投递）+owner 配对（手动 state 写入——配对 RPC 实装中）+decisions 回写远程审批全链（audit 三行：propose→decision.received→decide approve:True）+receipt 编辑原消息（停摆 bug 修复 `b335b63`）✅。
+- **旁证**：gateway 断连期（11-14~16）全平台走网关任务异常（不止窗口 bot）；observatory export stale 124h（写侧停摆，待用户处理其插件）。
