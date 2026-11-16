@@ -220,6 +220,19 @@ export const approvalsDecideRpc = defineRpc({
   output: z.object({ applied: z.boolean(), status: z.enum(["applied", "rejected", "already-decided", "not-found"]) }).strict(),
 });
 
+/** approvals.propose（第 24 RPC；P2b 验证/管理面发卡——proposal 由 scheduler/memory 等 Port 内部调用，
+ *  此 RPC 为外部管理面（验证卡/运维发卡）；卡片落盘+审计在 propose 内部（audit 先于动作）。 */
+export const approvalsProposeRpc = defineRpc({
+  name: "approvals.propose",
+  input: z.object({
+    botId: z.string(),
+    kind: z.enum(["routine-disabled", "fix-script", "flag-promotion", "memory-write", "custom"]),
+    title: z.string().min(1).max(200),
+    body: z.string().max(8000),
+  }).strict(),
+  output: z.object({ cardId: z.string(), createdAt: z.string() }).strict(),
+});
+
 /** ── dream.run / dream.apply（E·复核：契约下沉 shared，使 client 可绑定；server/dream.ts 只留实现）── */
 export const dreamRunResultSchema = z.object({
   ok: z.boolean(),

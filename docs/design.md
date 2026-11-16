@@ -299,7 +299,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `routines.status` | **P3a 前置** | 例行状态查询（最近 run 结果/consecutiveFailures/circuit；P1 规划项转正，§3.9.2 方案 A 数据源） |
 | `runs.tail` | **P3b 前置（第 17 RPC）** | run 历史尾部只读（§3.9.2 方案 C 数据源；实现后进下方全集锚） |
 
-**RPC 全集（LD-4 校验锚，2026-11-13 实测 23 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail；`learn.capture` P1 未实现、`nightmare.run` P3 未实现——为规划项不计入全集断言）。
+**RPC 全集（LD-4 校验锚，2026-11-13 实测 24 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）；`learn.capture` P1 未实现、`nightmare.run` P3 未实现——为规划项不计入全集断言）。
 
 ### 3.7 工程结构与规范（D9）
 

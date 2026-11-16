@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   auditTailRpc,
   approvalsPendingRpc,
+  approvalsProposeRpc,
   approvalsDecideRpc,
   botsArchiveRpc,
   botsCreateRpc,
@@ -834,6 +835,11 @@ export default function contribute(server: PluginServerContext) {
       })),
     };
   });
+  server.handle(approvalsProposeRpc, async ({ botId, kind, title, body }) => {
+    const card = await approvals.propose({ botId, kind, title, body });
+    return { cardId: card.cardId, createdAt: card.createdAt };
+  });
+
   server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
     const result = await approvals.decide(cardId, approve, note);
     await recordUsage(usageDir, { flag: "F08", botId: "__approvals__", event: "metric", outcome: result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status } });
