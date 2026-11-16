@@ -546,3 +546,12 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **定案**：F10 on+omp 组合下，delegated 写场景审批挂起=**设计使然**（写审批无 UI 应答面）——非缺陷
 - **真正解锁路径（登记新需求，P2c 候选）**：delegated chat 的 permission question **转发 Telegram 远程批准**（outbox 增 permission-notify 事件+decisions 回写 permission 应答——P2b 机制复用扩展）
 - bot-lv-verify3 已归档；lv-write-test 实验无残留
+
+---
+
+## P2c 端到端断点+重放实锤（2026-11-16 15:4x~16:0x；生产已上线 b1275b3+a105699）
+
+- **重放实锤（喂 advisor）**：bots+ reload（P2c 上线）→ decisions 旧条目（card-mwimjlo6）**重放消费**（processed/notifiedRefs 进程内丢失）→ **重复 receipt ×2**（outbox seq5/6）——advisor P2c 审查的⑤重启重放风险**实际发生**——修复方向：processed 持久化（watermark 落盘）或 decisions 文件消费后标记
+- **端到端断点**：lv4 委派 → permission.before question（tool=**list_bots**——**read 工具也走 question 挂起**——OMP 行为深挖项）→ **outbox 无 permission-notify+无失败日志**——hook→notifyPermission 链路断点未定位（reload bundle 时序/事件未到 hook——诊断 TODO：notifyPermission 入口 breadcrumb）
+- **断点解锁**：手动 respondToPermission（scripts/lv-approve-pending.ts）批准挂起 list_bots——lv4 turn 解除
+- **P2c 状态**：核心实现+单测（outbox 6/decisions 分支）✅+双仓上线——**端到端断点待诊**（非阻塞：挂起审批仍可 UI/手动路径批准）
