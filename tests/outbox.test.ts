@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { botsPlusOutboxV1, OUTBOX_MAX_ENTRIES } from "../shared/bots-contract.ts";
-import { _appendEntry, _prune, _readOutboxAt, _resetFailureDedupeForTest, notifyApproval, notifyPermission, notifyRoutineFailure, outboxFile, readOutboxSafe } from "../server/outbox.ts";
+import { _appendEntry, _prune, _readOutboxAt, _resetFailureDedupeForTest, notifyApproval, notifyRoutineFailure, outboxFile, readOutboxSafe } from "../server/outbox.ts";
 
 function tmpRoot() {
   // 生产 dataRoot=$PASEO_HOME/plugin-data/bots-plus（outboxFile 取 ".." 进 plugin-data/bots-contract/）——
@@ -23,7 +23,7 @@ test("notifyApproval：落盘 0600+契约可解析+白名单字段（无 body/in
   assert.equal(doc.seq, 1);
   assert.equal(doc.entries[0]!.kind, "approval-notify");
   assert.equal(doc.entries[0]!.ref, "card-1");
-  assert.deepEqual(Object.keys(doc.entries[0]!).sort(), ["agentId", "botId", "botName", "expiresAt", "failures", "kind", "ref", "routineId", "seq", "title", "ts"], "字段=白名单封闭集");
+  assert.deepEqual(Object.keys(doc.entries[0]!).sort(), ["botId", "botName", "expiresAt", "failures", "kind", "ref", "routineId", "seq", "title", "ts"], "字段=白名单封闭集");
 });
 
 test("seq 单调递增；title 超长截断 120", async () => {
@@ -39,7 +39,7 @@ test("seq 单调递增；title 超长截断 120", async () => {
 test("_prune：条数上限（seq 最旧先出）+7 天过期丢弃", () => {
   const now = Date.now();
   const mk = (seq: number, ageDays = 0) => ({
-    seq, kind: "approval-notify" as const, botId: "b", botName: "B", ref: `c${seq}`, title: "t", agentId: null, routineId: null, failures: null, expiresAt: null,
+    seq, kind: "approval-notify" as const, botId: "b", botName: "B", ref: `c${seq}`, title: "t", routineId: null, failures: null, expiresAt: null,
     ts: new Date(now - ageDays * 86_400_000).toISOString(),
   });
   const many = Array.from({ length: OUTBOX_MAX_ENTRIES + 5 }, (_, i) => mk(i + 1));
@@ -71,26 +71,10 @@ test("readOutboxSafe：缺文件→空；坏 JSON→null 不抛；写路径遇�
   await fs.writeFile(file, "{broken", "utf8");
   assert.equal(await readOutboxSafe(dir), null, "探针路径容错");
   // 写路径（_appendEntry）遇坏文件 fail-fast 抛出——通知面由调用方 catch 降级（approvals notifyOutbox .catch）。
-  await assert.rejects(() => _appendEntry(file, { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: "t", agentId: null, routineId: "r", failures: 2, expiresAt: null, ts: new Date().toISOString() }), SyntaxError);
+  await assert.rejects(() => _appendEntry(file, { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: "t", routineId: "r", failures: 2, expiresAt: null, ts: new Date().toISOString() }), SyntaxError);
   // 干净文件上直写契约可解析
   const dir2 = await tmpRoot();
-  await _appendEntry(outboxFile(dir2), { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: "t", agentId: null, routineId: "r", failures: 2, expiresAt: null, ts: new Date().toISOString() });
+  await _appendEntry(outboxFile(dir2), { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: "t", routineId: "r", failures: 2, expiresAt: null, ts: new Date().toISOString() });
   const doc = botsPlusOutboxV1.parse(await fs.readFile(outboxFile(dir2), "utf8").then(JSON.parse));
   assert.equal(doc.seq, 1);
-});
-
-test("notifyPermission（P2c）：0600+ref=requestId+5min TTL+同 requestId 频控一次", async () => {
-  const dir = await tmpRoot();
-  const input = { botId: "b1", botName: "B", agentId: "agent-9", requestId: "15d008f3f8062b84", tool: "write_file", server: "omp", cls: "write", expiresAt: new Date(Date.now() + 300_000).toISOString() };
-  await notifyPermission(dir, input);
-  await notifyPermission(dir, { ...input }); // 频控：同 requestId 不重发
-  const doc = await _readOutboxAt(outboxFile(dir));
-  assert.equal(doc.entries.length, 1, "同 requestId 只发一次");
-  const e = doc.entries[0]!;
-  assert.equal(e.kind, "permission-notify");
-  assert.equal(e.ref, input.requestId);
-  assert.equal(e.agentId, "agent-9");
-  assert.equal(e.title, "Allow tool: write_file");
-  const stat = await fs.stat(outboxFile(dir));
-  assert.equal(stat.mode & 0o777, 0o600);
 });
