@@ -86,6 +86,21 @@ export async function notifyRoutineFailure(dataRoot: string, input: { botId: str
   return true;
 }
 
+/** P2b 第二步：decision-receipt（代批结果回执；paseo-im 消费后编辑/回执 Telegram）。 */
+export async function notifyDecisionReceipt(dataRoot: string, input: { botId: string; botName: string; ref: string; behavior: "allow" | "deny"; applied: boolean }): Promise<void> {
+  await appendEntry(outboxFile(dataRoot), {
+    kind: "decision-receipt",
+    botId: input.botId,
+    botName: input.botName.slice(0, 80),
+    ref: input.ref.slice(0, 64),
+    title: `${input.behavior === "allow" ? "批准" : "拒绝"} ${input.ref}${input.applied ? "（已执行）" : "（未生效：卡已决策/不存在）"}`,
+    routineId: null,
+    failures: null,
+    expiresAt: null,
+    ts: nowIso(),
+  });
+}
+
 /** doctor/自检用：outbox 可读性探针（坏文件返回 null，不抛）。 */
 export async function readOutboxSafe(dataRoot: string): Promise<{ seq: number; entries: OutboxEntry[] } | null> {
   try {

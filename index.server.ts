@@ -49,7 +49,8 @@ import { sharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
-import { notifyApproval, notifyRoutineFailure } from "./server/outbox.ts";
+import { notifyApproval, notifyDecisionReceipt, notifyRoutineFailure } from "./server/outbox.ts";
+import { consumeDecisions, newDecisionsState, recordNotified } from "./server/decisions.ts";
 import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
 import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
@@ -290,6 +291,24 @@ export default function contribute(server: PluginServerContext) {
     syncImTargetsSafe("bots.archive");
     return { ok };
   });
+
+  // ── P2b 第二步：decisions 读方 30s 轮询（防线③notified-ref/⑤expiresAt/④去重 → 代批 → receipt）──
+  const decisionsTimer = setInterval(() => {
+    void consumeDecisions(decisionsState, {
+      dataRoot,
+      auditDir,
+      decide: (cardId, approve) => approvals.decide(cardId, approve, "via paseo-im"),
+      receipt: async ({ ref, behavior, applied }) => {
+        const card = await approvals.findCard(ref);
+        const botId = card?.input.botId ?? "unknown";
+        await notifyDecisionReceipt(dataRoot, { botId, botName: card?.input.botId ?? botId, ref, behavior, applied });
+      },
+      botNameOf: async (botId) => (await getBot(registryDir, botId, await hostFlags()))?.bot.name ?? botId,
+    }).catch((error) => {
+      console.warn(`[decisions] consume failed: ${error instanceof Error ? error.name : "unknown"}`);
+    });
+  }, 30_000);
+  decisionsTimer.unref?.();
 
   // ── teams.*（F24：团队 CRUD；audit 先于动作；roster 校验在写层 fail-closed）──
   server.handle(teamsCreateRpc, async ({ team }, context) => {
@@ -549,6 +568,8 @@ export default function contribute(server: PluginServerContext) {
   });
 
   // ── P1 集成：scheduler（铁律 5：不依赖 App；自建 tick）+ approvals ──
+  // ── P2b 第二步：decisions 读方状态（notifiedRefs=防线③数据源；30s 轮询在 approvals 构造后启动）──
+  const decisionsState = newDecisionsState();
   const approvals = new ApprovalService({
     auditDir,
     timelineAppend: undefined,
@@ -557,6 +578,8 @@ export default function contribute(server: PluginServerContext) {
       try {
         const row = await getBot(registryDir, botId, await hostFlags());
         await notifyApproval(dataRoot, { botId, botName: row?.bot.name ?? botId, cardId, title, expiresAt });
+        // P2b 第二步防线③：投递成功（outbox 落盘即入队）登记 notifiedRefs——decisions 读方据此放行代批。
+        recordNotified(decisionsState, cardId, expiresAt);
       } catch (error) {
         console.warn(`[outbox] approval notify failed: ${error instanceof Error ? error.name : "unknown"}`);
       }

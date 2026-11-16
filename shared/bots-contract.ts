@@ -72,7 +72,7 @@ export const OUTBOX_MAX_AGE_MS = 7 * 24 * 3600_000;
 export const outboxEntryV1 = z
   .object({
     seq: z.number().int().min(1),
-    kind: z.enum(["approval-notify", "routine-failure"]),
+    kind: z.enum(["approval-notify", "routine-failure", "decision-receipt"]),
     botId: z.string(),
     botName: z.string().max(80),
     /** 审批卡短码（cardId）；routine-failure=null。 */
@@ -98,3 +98,26 @@ export const botsPlusOutboxV1 = z
 
 export type OutboxEntry = z.output<typeof outboxEntryV1>;
 export type BotsPlusOutboxV1 = z.output<typeof botsPlusOutboxV1>;
+
+// ── paseo-im-decisions/v1（P2b 第二步：paseo-im → bots+ 审批决策回写；bots+ 读方消费）──
+
+export const DECISIONS_CONTRACT_VERSION = "paseo-im-decisions/v1";
+
+export const decisionEntryV1 = z
+  .object({
+    decisionId: z.string().min(8).max(64),
+    ref: z.string().min(4).max(64),
+    behavior: z.enum(["allow", "deny"]),
+    channel: z.string().max(32),
+    channelUser: z.string().max(32),
+    ts: z.string(),
+  })
+  .strict();
+
+export const decisionsFileV1 = z
+  .object({
+    version: z.literal(DECISIONS_CONTRACT_VERSION),
+    watermark: z.number().int().min(0),
+    decisions: z.array(decisionEntryV1),
+  })
+  .strict();

@@ -84,6 +84,19 @@ export class ApprovalService {
     return run;
   }
 
+  /** P2b 第二步：卡片查找（botId 反查给 decision-receipt）——decisions 读方 receipt 用。 */
+  async findCard(cardId: string): Promise<PendingCard | null> {
+    for (const dir of await listBotDirs()) {
+      try {
+        const found = await readJson<PendingCard>(path.join(cardsRoot, dir, `${cardId}.json`));
+        if (found) return found;
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
   private async decideNow(cardId: string, approve: boolean, note?: string): Promise<{ applied: boolean; status: "applied" | "rejected" | "already-decided" | "not-found" }> {
     let botId: string | undefined;
     let card: PendingCard | null = null;
