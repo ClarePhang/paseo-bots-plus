@@ -485,4 +485,4 @@ $BOTS_PLUS_DIR/
 | 🟢 | L3 | 错误双显（inline+toast） | 写错误仅 toast；inline 保留加载错误 |
 
 **验收标准**：typecheck 0+320 tests 全绿；i18n 双文件键集一致；flags.set 语义/审计/RPC 契约零变化（FlagDef 仅加 description 字段，LD-2 F-id 集合不受影响）；实机设置页断言（confirm 弹窗按钮态/锁定行反馈/搜索过滤/描述渲染）。
-**宿主面登记（不修）**：SettingsSwitch 的 focus-visible/aria/键盘支持由宿主 ui 组件统一渲染，插件侧不可控。
+**复审修订（2026-11-16 advisor-2 复审裁决）**：①M2 偏离记录——description 走 i18n 键（`flags.description.{id}`）而非 FlagDef 内嵌（双语更优；**覆盖断言** tests/flags-description.test.ts：34 键逐一存在+非裸键名+zh/en 异文）；②M5a——CONFIRM_NOTE_KEYS 删 F08/F11 死键（两者 riskLevel=low 永不弹确认）；③U2——applySet 走 per-scope 串行链（busyIds 仅视觉；host 路径 saveHostFlag 无锁，并发写会静默丢）；④PendingConfirm 冻结 scopeKey（防宿主 Modal 非模态化作用域漂移）。**宿主面登记（不修）**：SettingsSwitch 的 focus-visible/aria/键盘支持由宿主 ui 组件统一渲染，插件侧不可控。
