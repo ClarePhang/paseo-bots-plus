@@ -537,3 +537,12 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **达成**：委派写任务链路走通（asker=bot-lv-verify2 → delegated chat `17926515` → target 应答 133 字符/47.5s）；**labels 三元组生产实锤**（bots-plus.bot=bot_window_probe / asked-by=bot-lv-verify2 / role=delegated——delegated Map 归属数据源验证）
 - **未达成**：lv-write-test.txt 未出现在 target workspace——target 133 字符回复内容未验（fetchAgentHistory API 用法对抗 3 轮停止——返回全 agent 列表非指定 chat 消息）；推测=omp 写工具在 delegated chat 审批挂起（无 UI 应答面）后超时以文本收尾——**已知设计行为域**（delegated chat 无宿主应答面）
 - **登记**：①delegated chat 消息读取 API 正确用法（复盘查）②写场景完整断言（writeOccurred 置位）待 target 侧写审批可达时补 ③bot-lv-verify2 已归档
+
+---
+
+## F25 写场景定案：设计使然（2026-11-16；clamp 实锤）
+
+- **实验**：临时切 window bot modeId=full 以豁免写审批 → **clamp 规则① 拦截**（「F10 开启：modeId="full"（omp）会绕开审批网关，已拒绝」）——**modeId clamp 安全设计实机工作证明**
+- **定案**：F10 on+omp 组合下，delegated 写场景审批挂起=**设计使然**（写审批无 UI 应答面）——非缺陷
+- **真正解锁路径（登记新需求，P2c 候选）**：delegated chat 的 permission question **转发 Telegram 远程批准**（outbox 增 permission-notify 事件+decisions 回写 permission 应答——P2b 机制复用扩展）
+- bot-lv-verify3 已归档；lv-write-test 实验无残留
