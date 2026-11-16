@@ -509,3 +509,4 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **approvals.propose 第 24 RPC**：管理面发卡（P2b 验证/运维）；全集锚 23→24 法
 - **触发条件修正**：固定一周观察→首个真实审批卡通知（窗口 bot 例行 done 不产卡，固定观察期 0 样本缺陷）
 - **已知偏差（记录）**：③防线实现位置 bots+ 内存 notifiedRefs（重启 fail-closed 拒——保守可接受，通知已发可 UI 批）；回执=新消息而非编辑原通知（adapter 无统一 edit 面——P3 记录）
+- **实收+全链审计实锤（用户操作 card-mwimjlo6）**：audit 链三行完整——`02:08:22 approvals propose` → `02:30:44 paseo-im-owner decision.received` → `02:30:44 approvals decide approve:True`（审计先于动作）→ outbox seq=4 decision-receipt → TG 回执「批准…（已执行）」。**P2b 远程审批全链路（通知→决策→代批→回执）生产验证通过**。小口径注记：decisions 文件 watermark 字段当前无消费（去重靠 bots+ 进程内 processed 集，重启重放被 already-decided 吸收）——记录不修。
