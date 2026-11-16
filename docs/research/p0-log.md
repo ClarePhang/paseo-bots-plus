@@ -510,3 +510,13 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **触发条件修正**：固定一周观察→首个真实审批卡通知（窗口 bot 例行 done 不产卡，固定观察期 0 样本缺陷）
 - **已知偏差（记录）**：③防线实现位置 bots+ 内存 notifiedRefs（重启 fail-closed 拒——保守可接受，通知已发可 UI 批）；回执=新消息而非编辑原通知（adapter 无统一 edit 面——P3 记录）
 - **实收+全链审计实锤（用户操作 card-mwimjlo6）**：audit 链三行完整——`02:08:22 approvals propose` → `02:30:44 paseo-im-owner decision.received` → `02:30:44 approvals decide approve:True`（审计先于动作）→ outbox seq=4 decision-receipt → TG 回执「批准…（已执行）」。**P2b 远程审批全链路（通知→决策→代批→回执）生产验证通过**。小口径注记：decisions 文件 watermark 字段当前无消费（去重靠 bots+ 进程内 processed 集，重启重放被 already-decided 吸收）——记录不修。
+
+---
+
+## LV-A5：F25 实机 ask_bot 全链路 ✅（2026-11-16 04:02；生产验证）
+
+- **链路**：bot-lv-verify（临时验证 bot，F33/F25 on 建档=新 chat 注入 MCP）→ owner 指令触发 → lv bot 调 `ask_bot(bot_window_probe)` → delegated chat `6eda26ae` 建立（asked-by label 归属）→ target 真实应答 13 字符（19.96s<50s 等待窗）→ 审计三行全记（permission.before/askbot.start/askbot.finish，target 归属实锤）
+- **OMP 语义如实复现**：contactBots=allow 在 omp 上**只保证可见**（toolPolicy 预批不投影——omp∉supportsToolGrants），permission.before 事件发生、omp full 档 yolo 放行不阻塞——与 02 §3.10「OMP 审批语义（如实）」完全一致
+- **验收断言残留**：delegated chat 写工具审计 botId=target+writeOccurred——需 target 被要求写工具的场景（本轮只读问答）——登记下次真实委派写任务时补断言
+- **清理**：bot-lv-verify 已归档（bots.archive；记录保留）
+- **验证脚本**：scripts/lv-f25-verify.ts / lv-f25-ask.ts / lv-f25-archive.ts（可复用）
