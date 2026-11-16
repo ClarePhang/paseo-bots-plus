@@ -461,3 +461,28 @@ $BOTS_PLUS_DIR/
 **失败语义表**：target 不存在/archived→error+可用名单（id 精确、name 大小写不敏感）；每 target 并发 delegated chat ≤3（沿 webhook 并发口径）不排队；频控每 asker→target ≤20 次/小时；wait 50s 超时→running+chat_id；permission 未决→permission 态（target 侧审批照常 policyGate，归属经运行期 Map）；reply>8000 截断标注；插件故障→MCP error 交 asker 自行决定（无隐式重试，铁律 3）。**target 侧无拒收语义**（上游事实，v1 不加；target 写操作已有 policyGate 兜底）。
 
 **呈现与治理细节**：title=`"<asker> → <target>"`（**不含消息片段**，红线⑥；上游"消息前 60 字"title 作废）；频控状态=进程内计数+审计事件（数值窗口后校准）；office role=扩 `botRoleOf`/spriteRole 识别 delegated（复用 visitor 位，防渲染成第二 overseer）；UI 文案="允许主动联系其他 bot"；审计/usage 增 `askbot_*` 事件（**docs/flags.md F25 行待随实现更新——登记于 execution §7 批注**）。
+
+### 3.12 设置页 UX 优化（2026-11-16；来源：Vercel Web Interface Guidelines 全量审查+上游 settings UI scout 对标+实机导航；用户拍板「文档-执行-审查」惯例执行）
+
+> 范围：client/flags-settings.tsx（Settings → Bots+ Flags）+flags.* i18n+shared/flags.ts FlagDef——**不涉及其它面**。参考：Vercel WIG 反模式清单、上游 paseo-bots@0.2.0 BotsSettings（sources/upstream-settings-ui-scout）。
+
+**审查发现（13 项）与方案（三批）**：
+
+| 级 | ID | 问题（file:line） | 方案 |
+|---|---|---|---|
+| 🔴 | H1 | 确认弹窗按钮=`<Text onPress>`（:115-130）——无键盘/disabled，连点重复 flags.set | 改 Button/SettingsAction+busy disabled+Enter/Esc |
+| 🔴 | H2 | 依赖未满足开关=交互死区（locked disabled 无反馈，:88-95） | 锁定开关保持可点→toast「已记录：依赖 X 开启后生效」+行内「待依赖」徽标；**不写 flags.set**（UI 反馈路径） |
+| 🔴 | H3 | 写期间全页 34 开关 disabled（:44 setBusy 布尔） | `busyIds: Set<string>` per-flag 禁用；确认弹窗提交纳入 |
+| 🟡 | M1 | bot 作用域切高风险无二次确认（:48 isHost 限定） | 确认条件 `riskLevel!=="low"` 不限作用域；body 加 {scope} |
+| 🟡 | M2 | flag 无功能描述（label 仅短 title） | FlagDef 加 `description`（34 条中文，源=docs/flags.md+design）拼 hint 首段 |
+| 🟡 | M3 | 34 项无搜索/过滤 | 顶部搜索框（前端过滤 id/title/description；空态文案） |
+| 🟡 | M4 | unmet 时 hint+error 同义重复 | error 保留 requiresUnmet；hint 让位 description |
+| 🟡 | M5 | confirm.serverNote 硬编码仅 F10/F21 | 按 pendingConfirm.id 表驱动专属副作用说明 |
+| 🟡 | M6 | confirm.body 只显示 raw id | `{title}（{id}）` |
+| 🟡 | M7 | 锁定行无依赖分区指引 | error 标注依赖所在环（「F24（smart 区）」） |
+| 🟢 | L1 | scope.empty 无 CTA | 补「可在 Bots 屏创建 bot」指引 |
+| 🟢 | L2 | Loading 无文字 | 宿主组件统一渲染——登记不修 |
+| 🟢 | L3 | 错误双显（inline+toast） | 写错误仅 toast；inline 保留加载错误 |
+
+**验收标准**：typecheck 0+320 tests 全绿；i18n 双文件键集一致；flags.set 语义/审计/RPC 契约零变化（FlagDef 仅加 description 字段，LD-2 F-id 集合不受影响）；实机设置页断言（confirm 弹窗按钮态/锁定行反馈/搜索过滤/描述渲染）。
+**宿主面登记（不修）**：SettingsSwitch 的 focus-visible/aria/键盘支持由宿主 ui 组件统一渲染，插件侧不可控。
