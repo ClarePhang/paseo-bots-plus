@@ -555,3 +555,19 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **端到端断点**：lv4 委派 → permission.before question（tool=**list_bots**——**read 工具也走 question 挂起**——OMP 行为深挖项）→ **outbox 无 permission-notify+无失败日志**——hook→notifyPermission 链路断点未定位（reload bundle 时序/事件未到 hook——诊断 TODO：notifyPermission 入口 breadcrumb）
 - **断点解锁**：手动 respondToPermission（scripts/lv-approve-pending.ts）批准挂起 list_bots——lv4 turn 解除
 - **P2c 状态**：核心实现+单测（outbox 6/decisions 分支）✅+双仓上线——**端到端断点待诊**（非阻塞：挂起审批仍可 UI/手动路径批准）
+
+---
+
+## P2c 回滚+P1×6 修复清单入档（2026-11-16；advisor-2 终裁 NO-GO/回滚——已执行）
+
+- **回滚**：bots+ revert b1275b3 / paseo-im revert a105699——双仓 reload running（321 全绿+RPC 冒烟 6/6）——**P2b 通知/回执链路恢复**（P1-1 回归解除：agentId 必需字段契约随回滚移除，现网旧 outbox 可读）
+- **decisions 重放源清理**：paseo-im-decisions.json 已决条目移除（card-mwimjlo6 已决完毕）
+- **P1×6 修复清单（=P2c 重做实现 spec，advisor 复核口径已给）**：
+  - P1-1 agentId 改 nullable/optional（或写迁移）——**勿**让新 schema 拒读现网旧文件
+  - P1-2 触发条件修正：`d.isToolCall` 在 question 分支恒 false（isToolCall=kind==="tool"）——改按 `toolResolved`/question 挂起判定
+  - P1-3 notify 成功后 `recordNotified(decisionsState, requestId, expiresAt)`（与 outbox 写入同序）
+  - P1-4 approve 载荷用既有 `permissionAllowResponse(pending)`（question→answers；tool→裸 allow）
+  - P1-5 requestId 形态 `omp:permission:<ns>:<seq>` 含冒号——命令正则/通知短码映射适配
+  - P1-6 decisions 消费持久化去重（processed 落盘/paseo-im 写方防重，双保险）
+- **补充裁决并入**：C1 deny 回执「未生效」既有小 bug（decideNow rejected→applied 判断）·C2 **F33 kill-switch 缺失**（permission hook 无 F33 门——加门或 §3.14 明示）·C3 通知限 cls∈{write,sensitive}+频控（防 ask 档读工具刷屏）·P2 respond false 补 rejected 审计/respond 抛错不中断整轮·P2 notifyPermission 先写后 add+Set 淘汰·P2 通知文本清洗 botName/tool·P2 outbox schema 双仓手抄→parity 测试
+- **P2c 状态**：**设计完成（§3.14）、实现回滚、按上清单重做后重启立项**——重做预估=接线修正 4 项+健壮性 6 项（advisor 复核口径已给，重做=半天级）
