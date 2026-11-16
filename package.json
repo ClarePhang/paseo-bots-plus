@@ -12,8 +12,8 @@
     "rpc-smoke": "node --experimental-strip-types scripts/rpc-smoke.mts"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.15.2",
-    "@getpaseo/plugin": "0.15.2",
+    "@getpaseo/client": "0.16.0",
+    "@getpaseo/plugin": "0.16.0",
     "@types/node": "24.10.0",
     "@types/react": "~19.2.0",
     "react": "19.1.0",

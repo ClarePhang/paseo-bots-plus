@@ -495,3 +495,5 @@ $BOTS_PLUS_DIR/
 > **适配范围**：bots+ 与 paseo-im 双仓（同 SDK）。
 > **破坏面清单**：spike 填充（npm i 0.16.0 → typecheck → API diff → 逐项修）。
 > **验收**：双仓 typecheck 0+测试全绿+daemon 0.16.0 下双插件 reload running+RPC 冒烟（rpc-smoke 6 条）。
+
+**适配实装记录（2026-11-16 spike→实装）**：SDK 双包 0.15.2→**0.16.0**（bots+/paseo-im）；requirements 双仓 `>=0.16.0 <0.17.0`；**type 层零 breaking**（typecheck 0——0.16 的插件进程消息 schema 变化是**运行时形态**：SDK 0.16 组装的进程消息过 0.16 daemon 严格 schema——0.15.2 SDK 组装的旧形态被拒=本次 failed 根因）；双插件 reload running+RPC 冒烟 6/6+320/443 测试全绿。
