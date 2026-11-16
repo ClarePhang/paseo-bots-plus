@@ -497,3 +497,19 @@ $BOTS_PLUS_DIR/
 > **验收**：双仓 typecheck 0+测试全绿+daemon 0.16.0 下双插件 reload running+RPC 冒烟（rpc-smoke 6 条）。
 
 **适配实装记录（2026-11-16 spike→实装）**：SDK 双包 0.15.2→**0.16.0**（bots+/paseo-im）；requirements 双仓 `>=0.16.0 <0.17.0`；**type 层零 breaking**（typecheck 0——0.16 的插件进程消息 schema 变化是**运行时形态**：SDK 0.16 组装的进程消息过 0.16 daemon 严格 schema——0.15.2 SDK 组装的旧形态被拒=本次 failed 根因）；双插件 reload running+RPC 冒烟 6/6+320/443 测试全绿。
+
+### 3.14 P2c：permission question 远程批准（2026-11-16 立项；用户拍板）
+
+> **范围**：F10 审批面挂起的 permission question（omp delegated/chat 写与敏感工具）转发 Telegram 远程批准——复用 P2b outbox/decisions 机制（kind 枚举扩展+读方 permission 分支）。**与 ProposalCard 审批的关键差异**：permission 是**实时挂起**（agent turn 阻塞等待），TTL 必须短（**5 分钟**，超时=维持挂起转人工，决策到达即作废），且关联键=**daemon requestId**（非 cardId）。
+
+**契约扩展（outbox/decisions 同文件加性）**：
+- outbox 增 kind `permission-notify`：字段={seq, kind, botId, botName, agentId, requestId（daemon permission request id）, tool, server, cls（read/write/sensitive）, title（脱敏：`Allow tool: X`）, expiresAt（**now+5min**）, ts}
+- decisions 增条目形态：behavior 同 allow|deny，**ref=permission requestId**（与 cardId 短码命名空间隔离——前缀判别：`card-`=ProposalCard，其余=requestId）
+- **events 不变更既有三 kind 语义**（approval-notify/routine-failure/decision-receipt 原样）
+
+**防线（七条沿 §3.4 v1.6+permission 特化）**：①owner only（paseo-im 写侧校验）②私聊 only ③**requestId 存活校验**（bots+ 读方：requestId 必须仍在 `agent.pendingPermissions` 挂起中——已应答/已超时/agent 关闭→拒+审计 `decision.rejected{reason:not-pending}`）④decisionId 去重（同 P2b）⑤**expiresAt=5min 短 TTL**（实时审批不可长挂）⑥审计 `permission.decision{requestId,behavior,channelUser}`（含被拒）⑦通知 allowlist（tool/server/cls/bot 名——**禁 input 参数**）
+- **触发面**：permission hook 中 `question` kind 且非自动应答路径（respond=ask 挂起）→ `permission-notify` 写 outbox（**频控**：同 agentId+requestId 只发一次——hook 可能多次触发同一 request）
+- **代批执行**：读方四检全过 → `respondToPermission({requestId, response: allow?批准载荷:deny})` → scheduler.resolvePermissionOutcome 联动（writeOccurred 链不变）→ receipt 通知（「已批准 tool（已应答）」）
+- **非目标**：read 类自动应答路径不受影响（clamp ② v1.7 三重限定不变）；delegated chat 无 UI 应答面问题由本特性正面解决（远程=应答面）
+
+**验收**：delegated/chat 写工具挂起 → TG 通知（5min TTL 倒计时语义）→ owner「批 <requestId>」→ 工具执行完成 → writeOccurred 置位+审计链完整；拒绝路径同构。**安全声明**：本特性=把「守电脑批」改「手机批」——审批权外移风险由短 TTL+owner 校验+requestId 存活三重收紧；**上线前 advisor 安全面全量审**。
