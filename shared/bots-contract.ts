@@ -72,14 +72,16 @@ export const OUTBOX_MAX_AGE_MS = 7 * 24 * 3600_000;
 export const outboxEntryV1 = z
   .object({
     seq: z.number().int().min(1),
-    kind: z.enum(["approval-notify", "routine-failure", "decision-receipt"]),
+    kind: z.enum(["approval-notify", "routine-failure", "decision-receipt", "permission-notify"]),
     botId: z.string(),
     botName: z.string().max(80),
-    /** 审批卡短码（cardId）；routine-failure=null。 */
+    /** 通用关联键：approval=cardId 短码；permission-notify=daemon permission requestId。 */
     ref: z.string().max(64).nullable(),
-    /** 提案/失败标题（≤120 截断；不含 body/input/命令文本）。 */
+    /** 提案/失败/审批标题（≤120 截断；不含 body/input/命令文本）。 */
     title: z.string().max(120),
-    /** routine-failure 专用；approval-notify=null。 */
+    /** permission-notify 专用：挂起工具调用的 agent id。 */
+    agentId: z.string().max(64).nullable(),
+    /** routine-failure 专用；其余=null。 */
     routineId: z.string().max(128).nullable(),
     failures: z.number().int().min(0).nullable(),
     /** 审批卡过期时刻（expiresAt，ISO；防线⑤ TTL）。 */

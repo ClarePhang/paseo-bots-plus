@@ -39,6 +39,7 @@ function makeDeps(root: string, opts: { decideLog?: Array<{ ref: string; approve
         receipts.push(r);
       },
       botNameOf: async (botId: string) => `bot-${botId}`,
+      respondPermission: async () => true,
     },
     receipts,
     auditDir,
@@ -92,4 +93,36 @@ test("坏 decisions 文件 → 零处理零抛（探针容错）", async () => {
   const state = newDecisionsState();
   const { deps } = makeDeps(root);
   assert.equal(await consumeDecisions(state, deps), 0);
+});
+
+test("P2c 分支：permission requestId（非 card-）→ respondPermission 代批+receipt；未通知/过期拒", async () => {
+  const root = await tmpRoot();
+  const state = newDecisionsState();
+  const notified: Array<{ ref: string; expires: string }> = [
+    { ref: "15d008f3f8062b84", expires: new Date(Date.now() + 300_000).toISOString() },
+    { ref: "15d0099900000000", expires: new Date(Date.now() - 1000).toISOString() },
+  ];
+  for (const { ref, expires } of notified) state.notifiedRefs.set(ref, expires);
+  const respondLog: Array<{ requestId: string; approve: boolean }> = [];
+  const receipts: Array<{ ref: string; applied: boolean }> = [];
+  const { deps } = makeDeps(root);
+  const deps2 = {
+    ...deps,
+    respondPermission: async (requestId: string, approve: boolean) => {
+      respondLog.push({ requestId, approve });
+      return true;
+    },
+    receipt: async (r: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => {
+      receipts.push(r);
+    },
+  };
+  const entries = [
+    entry("d-pc-1abcdef", "15d008f3f8062b84", "allow"),
+    entry("d-pc-2abcdef", "15d0099900000000", "deny"),
+    entry("d-pc-3abcdef", "15d0088800000000", "allow"),
+  ];
+  await seedDecisions(root, entries);
+  await consumeDecisions(state, deps2);
+  assert.deepEqual(respondLog, [{ requestId: "15d008f3f8062b84", approve: true }], "仅已通知未过期的 permission 代批");
+  assert.equal(receipts.filter((r) => !r.applied).length, 2, "未通知/过期两笔 receipt applied=false");
 });

@@ -21,6 +21,8 @@ export interface DecisionsDeps {
   receipt: (input: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => Promise<void>;
   /** botId 反查 bot 名（receipt 用）。 */
   botNameOf: (botId: string) => Promise<string>;
+  /** P2c：permission requestId 代批（respondToPermission 闭包）——返回是否成功应答。 */
+  respondPermission: (requestId: string, approve: boolean) => Promise<boolean>;
 }
 
 export interface DecisionsState {
@@ -70,6 +72,30 @@ export async function consumeDecisions(state: DecisionsState, deps: DecisionsDep
       });
       await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: false }).catch(() => {});
     };
+    // P2c 分支：ref 非 card- 短码 = permission requestId（design §3.14）——防线：③requestId 存活（挂起中）+⑤expiresAt TTL。
+    if (!d.ref.startsWith("card-")) {
+      if (!state.notifiedRefs.has(d.ref)) {
+        await reject("not-notified-permission");
+        handled++;
+        continue;
+      }
+      const expires = state.notifiedRefs.get(d.ref) ?? "";
+      if (expires !== "" && Date.parse(expires) < Date.now()) {
+        await reject("expired-permission");
+        handled++;
+        continue;
+      }
+      await appendAudit(deps.auditDir, {
+        ts: new Date().toISOString(),
+        actor: "paseo-im-owner",
+        action: "decision.received",
+        payload: { ref: d.ref, behavior: d.behavior, decisionId: d.decisionId, channelUser: d.channelUser, kind: "permission" },
+      });
+      const result = await deps.respondPermission(d.ref, d.behavior === "allow");
+      await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: result }).catch(() => {});
+      handled++;
+      continue;
+    }
     // ③ notified-ref：ref 必须是本进程实际通知过的审批卡（未通知 ref 一律拒绝——防线③）。
     if (!state.notifiedRefs.has(d.ref)) {
       await reject("not-notified-ref");
