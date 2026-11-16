@@ -520,3 +520,12 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **验收断言残留**：delegated chat 写工具审计 botId=target+writeOccurred——需 target 被要求写工具的场景（本轮只读问答）——登记下次真实委派写任务时补断言
 - **清理**：bot-lv-verify 已归档（bots.archive；记录保留）
 - **验证脚本**：scripts/lv-f25-verify.ts / lv-f25-ask.ts / lv-f25-archive.ts（可复用）
+
+---
+
+## pairing RPC 实装（2026-11-16 交付；paseo-im `857be33` 451/451；生产 reload running）
+
+- **事实修正**：im.pairing.start/poll 已有 QR 扫码版占用（whatsapp/weixin/wecom）——实装=**加性扩展**（input mode owner|qr；QR 流零改动向后兼容；QR 渠道 owner 配对需显式 mode:"owner"）
+- **实现**：server/owner-pairing.ts（OwnerPairingBook：64hex code/sha256 nonce/5min TTL/重发作废旧码+**先绑优先加固**）+bridge「配对 <code>」命令拦截（timingSafeEqual；命中写 ownerPairing +10y+回执；无 pending 静默）+manager 账本生命周期
+- **测试**：8 新（owner-pairing 5+bridge 3）——451/451
+- **留主线**：client 配对面板（码展示+poll 确认——spec.pairing 门控）——**低优先登记**（单用户已手动配对；新渠道配对走 RPC 即可）
