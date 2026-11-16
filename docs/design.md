@@ -486,3 +486,12 @@ $BOTS_PLUS_DIR/
 
 **验收标准**：typecheck 0+320 tests 全绿；i18n 双文件键集一致；flags.set 语义/审计/RPC 契约零变化（FlagDef 仅加 description 字段，LD-2 F-id 集合不受影响）；实机设置页断言（confirm 弹窗按钮态/锁定行反馈/搜索过滤/描述渲染）。
 **宿主面登记（不修）**：SettingsSwitch 的 focus-visible/aria/键盘支持由宿主 ui 组件统一渲染，插件侧不可控。
+
+### 3.13 daemon 0.16.0 适配（2026-11-16；daemon 正式版升级为默认 runtime，用户拍板顺带适配）
+
+> 背景：daemon 已升级 0.16.0（正式版/默认 runtime）——bots+ requirements 上界 `<0.16.0`（v1.2 防 breaking 判据此刻兑现）阻断装载（bots-plus failed；paseo-im 无上界仍在跑但未验证 0.16 运行时兼容）。已实锤 breaking 1 处：插件进程消息 schema——旧 SDK 0.15.2 组装的进程消息（含顶层 subscriptions 形态）被 0.16 daemon 严格 schema 拒（unrecognized_keys，`plugin-process-protocol.js:164-194` 对照）。
+>
+> **requirements 策略**：`>=0.16.0 <0.17.0`（沿 v1.2 上界惯例——防下一 major；SDK 双包同步 `@getpaseo/client@0.16.0`+`@getpaseo/plugin@0.16.0`）。
+> **适配范围**：bots+ 与 paseo-im 双仓（同 SDK）。
+> **破坏面清单**：spike 填充（npm i 0.16.0 → typecheck → API diff → 逐项修）。
+> **验收**：双仓 typecheck 0+测试全绿+daemon 0.16.0 下双插件 reload running+RPC 冒烟（rpc-smoke 6 条）。
