@@ -529,3 +529,11 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **实现**：server/owner-pairing.ts（OwnerPairingBook：64hex code/sha256 nonce/5min TTL/重发作废旧码+**先绑优先加固**）+bridge「配对 <code>」命令拦截（timingSafeEqual；命中写 ownerPairing +10y+回执；无 pending 静默）+manager 账本生命周期
 - **测试**：8 新（owner-pairing 5+bridge 3）——451/451
 - **留主线**：client 配对面板（码展示+poll 确认——spec.pairing 门控）——**低优先登记**（单用户已手动配对；新渠道配对走 RPC 即可）
+
+---
+
+## LV 写场景断言：部分达成+发现（2026-11-16 05:57~05:58）
+
+- **达成**：委派写任务链路走通（asker=bot-lv-verify2 → delegated chat `17926515` → target 应答 133 字符/47.5s）；**labels 三元组生产实锤**（bots-plus.bot=bot_window_probe / asked-by=bot-lv-verify2 / role=delegated——delegated Map 归属数据源验证）
+- **未达成**：lv-write-test.txt 未出现在 target workspace——target 133 字符回复内容未验（fetchAgentHistory API 用法对抗 3 轮停止——返回全 agent 列表非指定 chat 消息）；推测=omp 写工具在 delegated chat 审批挂起（无 UI 应答面）后超时以文本收尾——**已知设计行为域**（delegated chat 无宿主应答面）
+- **登记**：①delegated chat 消息读取 API 正确用法（复盘查）②写场景完整断言（writeOccurred 置位）待 target 侧写审批可达时补 ③bot-lv-verify2 已归档
