@@ -4,7 +4,7 @@ import { test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { consumeDecisions, decisionsFile, newDecisionsState, recordNotified } from "../server/decisions.ts";
+import { consumeDecisions, decisionsConsumedFile, decisionsFile, newDecisionsState, recordNotified } from "../server/decisions.ts";
 
 function tmpRoot() {
   return fs.mkdtemp(path.join(os.tmpdir(), "bp-dec-"));
@@ -38,6 +38,7 @@ function makeDeps(root: string, opts: { decideLog?: Array<{ ref: string; approve
       receipt: async (r: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => {
         receipts.push(r);
       },
+      respondPermission: async () => true,
       botNameOf: async (botId: string) => `bot-${botId}`,
     },
     receipts,
@@ -92,4 +93,109 @@ test("坏 decisions 文件 → 零处理零抛（探针容错）", async () => {
   const state = newDecisionsState();
   const { deps } = makeDeps(root);
   assert.equal(await consumeDecisions(state, deps), 0);
+});
+
+/** 审计断言辅助：递归读 auditDir 全部行（dayFile 命名不强依赖）。 */
+async function readAuditAll(auditDir: string): Promise<string> {
+  const chunks: string[] = [];
+  async function walk(dir: string): Promise<void> {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) await walk(p);
+      else chunks.push(await fs.readFile(p, "utf8"));
+    }
+  }
+  await walk(auditDir);
+  return chunks.join("\n");
+}
+
+test("P2c 分支矩阵：存活代批/未通知拒/过期拒/respond false→not-pending 审计/respond 抛错不中断整轮", async () => {
+  const root = await tmpRoot();
+  // requestId 形态沿 P1-5：omp:permission:<ns>:<seq> 含冒号
+  const alive = "omp:permission:ns:1";
+  const unknown = "omp:permission:ns:2";
+  const expired = "omp:permission:ns:3";
+  const notPending = "omp:permission:ns:4";
+  const throwing = "omp:permission:ns:5";
+  await seedDecisions(root, [
+    entry("d-pc-alive000000", alive),
+    entry("d-pc-unknown00000", unknown),
+    entry("d-pc-expired00000", expired, "deny"),
+    entry("d-pc-notpending0", notPending),
+    entry("d-pc-throw000000", throwing),
+  ]);
+  const state = newDecisionsState();
+  recordNotified(state, alive, new Date(Date.now() + 300_000).toISOString());
+  recordNotified(state, expired, new Date(Date.now() - 1000).toISOString());
+  recordNotified(state, notPending, new Date(Date.now() + 300_000).toISOString());
+  recordNotified(state, throwing, new Date(Date.now() + 300_000).toISOString());
+  const respondLog: Array<{ requestId: string; approve: boolean }> = [];
+  const receipts: Array<{ ref: string; behavior: string; applied: boolean }> = [];
+  const base = makeDeps(root);
+  const deps = {
+    ...base.deps,
+    respondPermission: async (requestId: string, approve: boolean) => {
+      respondLog.push({ requestId, approve });
+      if (requestId === notPending) return false;
+      if (requestId === throwing) throw new Error("boom");
+      return true;
+    },
+    receipt: async (r: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => {
+      receipts.push(r);
+    },
+  };
+  const n = await consumeDecisions(state, deps);
+  assert.equal(n, 5, "抛错条目不中断整轮：5 条全处理");
+  assert.deepEqual(respondLog, [
+    { requestId: alive, approve: true },
+    { requestId: notPending, approve: true },
+    { requestId: throwing, approve: true },
+  ], "未通知/过期两条不触碰 respond");
+  assert.deepEqual(receipts.map((r) => [r.ref, r.applied]), [
+    [alive, true],
+    [unknown, false],
+    [expired, false],
+    [notPending, false],
+    [throwing, false],
+  ]);
+  const audit = await readAuditAll(base.auditDir);
+  assert.match(audit, /"reason":"not-notified-permission"/);
+  assert.match(audit, /"reason":"expired-permission"/);
+  assert.match(audit, /"reason":"not-pending"/);
+  assert.match(audit, /"kind":"permission"/, "存活代批有 received(kind=permission) 行");
+});
+
+test("P1-6 持久化去重：processed 落盘往返（重启不重放）+滚动保留最近 100+0600", async () => {
+  const root = await tmpRoot();
+  await seedDecisions(root, [entry("d-persist-01abcd", "card-p1")]);
+  const state1 = newDecisionsState();
+  recordNotified(state1, "card-p1", "");
+  const round1 = makeDeps(root);
+  assert.equal(await consumeDecisions(state1, round1.deps), 1);
+  const consumedFile = decisionsConsumedFile(root);
+  assert.deepEqual(JSON.parse(await fs.readFile(consumedFile, "utf8")), ["d-persist-01abcd"]);
+  assert.equal((await fs.stat(consumedFile)).mode & 0o777, 0o600, "决策面簿记文件 0600");
+  // 模拟重启：全新 state + 同 decisions 文件重放 → 落盘去重吸收
+  await seedDecisions(root, [entry("d-persist-01abcd", "card-p1")]);
+  const state2 = newDecisionsState();
+  const round2 = makeDeps(root);
+  assert.equal(await consumeDecisions(state2, round2.deps), 0, "落盘去重：重启不重放");
+  // 滚动 100：预置 150 条历史 → 消费新条目 → 文件=最近 100（含新条目，丢最旧）
+  const history = Array.from({ length: 150 }, (_, i) => `d-hist-${String(i).padStart(4, "0")}`);
+  await fs.writeFile(consumedFile, JSON.stringify(history), "utf8");
+  await seedDecisions(root, [entry("d-persist-02abcd", "card-p2")]);
+  const state3 = newDecisionsState();
+  recordNotified(state3, "card-p2", "");
+  const round3 = makeDeps(root);
+  assert.equal(await consumeDecisions(state3, round3.deps), 1);
+  const capped = JSON.parse(await fs.readFile(consumedFile, "utf8")) as string[];
+  assert.equal(capped.length, 100);
+  assert.ok(!capped.includes("d-hist-0000"), "最旧被裁");
+  assert.ok(capped.includes("d-persist-02abcd"), "新条目在留");
 });

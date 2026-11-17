@@ -50,7 +50,7 @@ import { sharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
-import { notifyApproval, notifyDecisionReceipt, notifyRoutineFailure } from "./server/outbox.ts";
+import { notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure } from "./server/outbox.ts";
 import { consumeDecisions, newDecisionsState, recordNotified } from "./server/decisions.ts";
 import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
@@ -299,10 +299,30 @@ export default function contribute(server: PluginServerContext) {
       dataRoot,
       auditDir,
       decide: (cardId, approve) => approvals.decide(cardId, approve, "via paseo-im"),
+      // P2c：requestId 代批——存活校验（pendingPermissions 挂起中，防线③）+F33 双查之二（C2：off=不代批）
+      // +P1-4 应答载荷=既有 permissionAllowResponse（question→answers 载荷；tool→裸 allow；null=选项缺 Approve
+      // 不猜应答落人工）。P2-a：false/抛错由读方统一补 rejected{reason:not-pending} 审计+receipt。
+      respondPermission: async (requestId, approve) => {
+        const hit = permissionAgentByRequest.get(requestId);
+        if (!hit) return false;
+        const host = await hostFlags();
+        const f33 = computeFlags((await getBot(registryDir, hit.botId, host))?.bot.flags ?? {}, host).find((f) => f.id === "F33")?.effective ?? false;
+        if (!f33) return false;
+        const conn = await sharedConnection();
+        const snap = await conn.api.agents.ref(hit.agentId).refresh().catch(() => null);
+        const pending = snap?.agent.pendingPermissions?.find((p) => p.id === requestId);
+        if (!pending) return false;
+        const response = approve ? permissionAllowResponse(pending) : { behavior: "deny" as const };
+        if (response === null) return false;
+        await conn.api.agents.ref(hit.agentId).respondToPermission({ requestId, response });
+        return true;
+      },
       receipt: async ({ ref, behavior, applied }) => {
         const card = await approvals.findCard(ref);
-        const botId = card?.input.botId ?? "unknown";
-        await notifyDecisionReceipt(dataRoot, { botId, botName: card?.input.botId ?? botId, ref, behavior, applied });
+        // P2c：非卡 ref=permission requestId——bot 名经 requestId 映射反查（receipt title 带正确 bot 名）。
+        const botId = card?.input.botId ?? permissionAgentByRequest.get(ref)?.botId ?? "unknown";
+        const botName = card ? card.input.botId : (await getBot(registryDir, botId, await hostFlags()))?.bot.name ?? botId;
+        await notifyDecisionReceipt(dataRoot, { botId, botName, ref, behavior, applied });
       },
       botNameOf: async (botId) => (await getBot(registryDir, botId, await hostFlags()))?.bot.name ?? botId,
     }).catch((error) => {
@@ -420,6 +440,8 @@ export default function contribute(server: PluginServerContext) {
     const bot = row?.bot ?? delegatedOwner;
     if (!bot) return;
     const f10 = computeFlags(bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
+    // C2（P2c）：F33 kill-switch——off=不转发远程批准（本处不发通知；decisions 读方 respondPermission 再查=双查之二）。
+    const f33 = computeFlags(bot.flags, host).find((f) => f.id === "F33")?.effective ?? false;
     const d = resolvePermission(request, bot, f10);
     await appendAudit(auditDir, {
       ts: new Date().toISOString(),
@@ -442,6 +464,31 @@ export default function contribute(server: PluginServerContext) {
       const interrupted = await scheduler.interruptPendingByQuestion(agent.id, d.requestId);
       if (interrupted) {
         console.warn(`[policyGate] bot ${bot.id} 例行等待人工审批，已转 interrupted`);
+      }
+      // P2c（§3.14 重做）：question 挂起审批 → outbox permission-notify（TG owner「批/拒 <requestId>」→ decisions 代批）。
+      // P1-2：挂起判定=question kind+工具反解命中+非自动应答（autoAllow 路径已答无需远程）——上轮 isToolCall
+      // 在本分支恒假（isToolCall=kind==="tool"）=通知永不触发的根因。C3：仅 write/sensitive（read 挂起转人工不推 TG）。
+      // 频控+写序在 notifyPermission（P2-b：先落盘后记频控）；P1-3：落盘成功才 recordNotified（decisions 放行依据，同序）。
+      // 失败降级不阻塞审批主流程（审批卡仍可宿主 UI 批）。
+      if (d.toolResolved && !d.autoAllow && (d.cls === "write" || d.cls === "sensitive") && f33) {
+        const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
+        permissionAgentByRequest.set(d.requestId, { agentId: agent.id, botId: bot.id });
+        if (permissionAgentByRequest.size > 200) {
+          const oldest = permissionAgentByRequest.keys().next().value;
+          if (oldest !== undefined) permissionAgentByRequest.delete(oldest);
+        }
+        void notifyPermission(dataRoot, {
+          botId: bot.id,
+          botName: bot.name,
+          agentId: agent.id,
+          requestId: d.requestId,
+          tool: d.tool ?? "unknown",
+          expiresAt,
+        }).then((written) => {
+          if (written) recordNotified(decisionsState, d.requestId, expiresAt);
+        }).catch((error) => {
+          console.warn(`[outbox] permission notify failed: ${error instanceof Error ? error.name : "unknown"}`);
+        });
       }
     } else if (d.isToolCall && (d.cls === "write" || d.cls === "sensitive")) {
       scheduler.notePermission(agent.id, d.requestId, d.cls, Date.now(), bot.id);
@@ -570,6 +617,9 @@ export default function contribute(server: PluginServerContext) {
 
   // ── P1 集成：scheduler（铁律 5：不依赖 App；自建 tick）+ approvals ──
   // ── P2b 第二步：decisions 读方状态（notifiedRefs=防线③数据源；30s 轮询在 approvals 构造后启动）──
+  // P2c：permission requestId→{agentId,botId} 映射（notify 时登记；重启丢失=fail-closed 不代批——挂起期短+rejected
+  // 审计留痕，可接受）。botId 供 respondPermission 的 F33 双查（C2）与 receipt 反查 bot 名。
+  const permissionAgentByRequest = new Map<string, { agentId: string; botId: string }>();
   const decisionsState = newDecisionsState();
   const approvals = new ApprovalService({
     auditDir,

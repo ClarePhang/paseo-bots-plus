@@ -57,6 +57,7 @@ export interface ApprovalNotifyInput {
 export async function notifyApproval(dataRoot: string, input: ApprovalNotifyInput): Promise<void> {
   await appendEntry(outboxFile(dataRoot), {
     kind: "approval-notify",
+    agentId: null,
     botId: input.botId,
     botName: input.botName.slice(0, 80),
     ref: input.cardId.slice(0, 64),
@@ -74,6 +75,7 @@ export async function notifyRoutineFailure(dataRoot: string, input: { botId: str
   lastFailureNotifyAt = now;
   await appendEntry(outboxFile(dataRoot), {
     kind: "routine-failure",
+    agentId: null,
     botId: input.botId,
     botName: input.botName.slice(0, 80),
     ref: null,
@@ -86,14 +88,18 @@ export async function notifyRoutineFailure(dataRoot: string, input: { botId: str
   return true;
 }
 
-/** P2b 第二步：decision-receipt（代批结果回执；paseo-im 消费后编辑/回执 Telegram）。 */
+/** P2b 第二步：decision-receipt（代批结果回执；paseo-im 消费后编辑/回执 Telegram）。
+ *  C1 文案语义：deny 恒 applied=false（decideNow rejected 不算 applied）——回执必须写「已拒绝」而非
+ *  「未生效」（否则 owner 读成「我的拒绝没生效」）；allow 未 applied（卡已决/不存在）才是真「未生效」。 */
 export async function notifyDecisionReceipt(dataRoot: string, input: { botId: string; botName: string; ref: string; behavior: "allow" | "deny"; applied: boolean }): Promise<void> {
+  const suffix = input.applied ? "（已执行）" : input.behavior === "deny" ? "（已拒绝）" : "（未生效）";
   await appendEntry(outboxFile(dataRoot), {
     kind: "decision-receipt",
+    agentId: null,
     botId: input.botId,
     botName: input.botName.slice(0, 80),
     ref: input.ref.slice(0, 64),
-    title: `${input.behavior === "allow" ? "批准" : "拒绝"} ${input.ref}${input.applied ? "（已执行）" : "（未生效：卡已决策/不存在）"}`,
+    title: `${input.behavior === "allow" ? "批准" : "拒绝"} ${input.ref}${suffix}`,
     routineId: null,
     failures: null,
     expiresAt: null,
@@ -113,6 +119,48 @@ export async function readOutboxSafe(dataRoot: string): Promise<{ seq: number; e
 /** 测试隔离：重置进程内频控状态（node:test 每文件独立进程，生产不调用）。 */
 export function _resetFailureDedupeForTest() {
   lastFailureNotifyAt = 0;
+}
+
+/** P2c：permission question 挂起通知（outbox 单向；TG owner「批/拒 <requestId>」→ decisions 读方代批）。
+ *  TTL **5 分钟**（实时审批——agent turn 挂起窗，超时=维持挂起转人工，迟到决策作废——design §3.14；expiresAt 由调用方传入）。
+ *  频控：同 requestId 只发一次（hook 可能对同一 request 多次触发）。P2-b：**先写盘成功后记频控**（写失败可重试），
+ *  集合有界（>100 清最旧，插入序）。P2-c：botName/tool 去换行与控制字符（allowlist 元数据不携带不可见字符）。 */
+const permissionNotified = new Set<string>();
+const PERMISSION_NOTIFIED_CAP = 100;
+
+/** 通知文本清洗（P2-c）：去换行/制表/控制字符。 */
+function sanitizeNotifyText(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]/g, "");
+}
+
+/** 落盘成功返回 true；同 requestId 频控命中返回 false（调用方据此跳过 recordNotified，防 TTL 无谓顺延）。 */
+export async function notifyPermission(dataRoot: string, input: {
+  botId: string; botName: string; agentId: string; requestId: string; tool: string; expiresAt: string;
+}): Promise<boolean> {
+  if (permissionNotified.has(input.requestId)) return false;
+  await appendEntry(outboxFile(dataRoot), {
+    kind: "permission-notify",
+    agentId: input.agentId.slice(0, 64),
+    botId: input.botId,
+    botName: sanitizeNotifyText(input.botName).slice(0, 80),
+    ref: input.requestId.slice(0, 64),
+    title: `Allow tool: ${sanitizeNotifyText(input.tool)}`.slice(0, TITLE_MAX),
+    routineId: null,
+    failures: null,
+    expiresAt: input.expiresAt,
+    ts: nowIso(),
+  });
+  permissionNotified.add(input.requestId);
+  if (permissionNotified.size > PERMISSION_NOTIFIED_CAP) {
+    const oldest = permissionNotified.values().next().value;
+    if (oldest !== undefined) permissionNotified.delete(oldest);
+  }
+  return true;
+}
+
+/** 测试隔离：清 permission 通知频控。 */
+export function _resetPermissionNotifiedForTest() {
+  permissionNotified.clear();
 }
 
 export const _prune = prune;

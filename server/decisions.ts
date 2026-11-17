@@ -1,22 +1,36 @@
 /** P2b 第二步：decisions 读方（paseo-im 写的审批决策 → bots+ 代批）。
- *  防线落点（design §3.5 v1.7 增补）：④watermark+decisionId 去重；③notified-ref（进程内 notifiedRefs——
- *  notifyApproval 成功时登记 cardId；重启丢失 → fail-closed 拒（通知已发过，卡可 UI 批））；⑤expiresAt 过期拒；
- *  ⑥每条决策（含被拒）审计行。读文件容错（坏 JSON → 视为无新决策，同 outbox 探针口径）。
- *  代批=approvals.decide（行为=用户本人在场等效），审计 actor="paseo-im-owner"。 */
+ *  防线落点（design §3.5 v1.7 增补+§3.14 P2c）：④watermark+decisionId 去重（**P1-6：processed 持久化落盘**，
+ *  dataRoot/decisions-consumed.json 滚动保留最近 100——重启重放防线，11-16 实锤重复 receipt×2）；③notified-ref
+ *  （进程内 notifiedRefs——notify 成功时登记 cardId/requestId；重启丢失 → fail-closed 拒）；⑤expiresAt 过期拒；
+ *  ⑥每条决策（含被拒）审计行；P2-a：单条异常不中断整轮 consume（per-entry try）。读文件容错（坏 JSON → 视为无新决策，
+ *  同 outbox 探针口径）。ref 前缀分流：`card-`=ProposalCard 代批（approvals.decide）；其余=permission requestId
+ *  代批（respondPermission，P2c）。代批行为=用户本人在场等效，审计 actor="paseo-im-owner"。 */
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { z } from "zod";
 import { decisionEntryV1 } from "../shared/bots-contract.ts";
 import { appendAudit } from "./audit.ts";
+import { writeJsonAtomic } from "./storage.ts";
 
 export function decisionsFile(dataRoot: string) {
   return path.join(dataRoot, "..", "bots-contract", "paseo-im-decisions.json");
 }
+
+/** P1-6：已消费 decisionId 持久化（bots+ 自有簿记文件，非跨插件契约；paseo-im 写方另有 ref+behavior 防重=双保险之二）。 */
+export function decisionsConsumedFile(dataRoot: string) {
+  return path.join(dataRoot, "decisions-consumed.json");
+}
+
+/** 滚动保留最近 100（advisor P1-6 口径；重启后更早的重放由 card already-decided / permission not-notified 兜底）。 */
+const CONSUMED_CAP = 100;
 
 export interface DecisionsDeps {
   dataRoot: string;
   auditDir: string;
   /** 代批（approvals.decide 闭包；返回 status 供 receipt/审计）。 */
   decide: (cardId: string, approve: boolean) => Promise<{ applied: boolean; status: "applied" | "rejected" | "already-decided" | "not-found" }>;
+  /** P2c：permission requestId 代批（respondToPermission 闭包）——返回是否成功应答。 */
+  respondPermission: (requestId: string, approve: boolean) => Promise<boolean>;
   /** decision-receipt 回写 outbox（同第一步通知面；失败降级）。 */
   receipt: (input: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => Promise<void>;
   /** botId 反查 bot 名（receipt 用）。 */
@@ -39,6 +53,26 @@ export function recordNotified(state: DecisionsState, cardId: string, expiresAt:
   state.notifiedRefs.set(cardId, expiresAt ?? "");
 }
 
+/** P1-6：启动/每轮把落盘的已消费 decisionId 并入进程内集合（缺文件/坏 JSON → 空集，容错口径同 decisions 探针）。 */
+async function mergeConsumed(state: DecisionsState, dataRoot: string): Promise<void> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await fs.readFile(decisionsConsumedFile(dataRoot), "utf8"));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(raw)) return;
+  for (const id of raw) {
+    if (typeof id === "string") state.processed.add(id);
+  }
+}
+
+/** P1-6：滚动落盘最近 CONSUMED_CAP 条（Set 插入序≈消费序；原子写 0600——决策面文件口径）。 */
+async function persistConsumed(state: DecisionsState, dataRoot: string): Promise<void> {
+  const ids = [...state.processed].slice(-CONSUMED_CAP);
+  await writeJsonAtomic(decisionsConsumedFile(dataRoot), ids, 0o600);
+}
+
 /** 单轮消费：读 decisions → 逐条四检 → 代批 → receipt → 审计。返回处理条数。 */
 export async function consumeDecisions(state: DecisionsState, deps: DecisionsDeps): Promise<number> {
   const file = decisionsFile(deps.dataRoot);
@@ -56,43 +90,101 @@ export async function consumeDecisions(state: DecisionsState, deps: DecisionsDep
   } catch {
     return 0;
   }
-  const parsed = decisionEntryV1.array().nullish().parse((raw as { decisions?: unknown })?.decisions ?? null);
+  // decisions 外层信封由 paseo-im 写方保证（version/watermark/decisions）；读侧只取 decisions 字段，
+  // 下行 decisionEntryV1 对其全量 schema 校验——cast 只承载取字段，不承载信任。
+  const envelope = raw !== null && typeof raw === "object" && "decisions" in raw ? raw : null;
+  const decisionsUnknown = envelope === null ? null : (envelope as { decisions: unknown }).decisions;
+  const parsed = decisionEntryV1.array().nullish().parse(decisionsUnknown);
+  // P1-6：先并入落盘去重集，再过滤本轮待处理（重启后同批决策不重放）。
+  await mergeConsumed(state, deps.dataRoot);
   const pending = (parsed ?? []).filter((d) => !state.processed.has(d.decisionId));
   let handled = 0;
   for (const d of pending) {
     state.processed.add(d.decisionId);
-    const reject = async (reason: string) => {
-      await appendAudit(deps.auditDir, {
-        ts: new Date().toISOString(),
-        actor: "paseo-im-owner",
-        action: "decision.rejected",
-        payload: { ref: d.ref, behavior: d.behavior, reason, decisionId: d.decisionId, channelUser: d.channelUser },
-      });
-      await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: false }).catch(() => {});
-    };
-    // ③ notified-ref：ref 必须是本进程实际通知过的审批卡（未通知 ref 一律拒绝——防线③）。
-    if (!state.notifiedRefs.has(d.ref)) {
-      await reject("not-notified-ref");
-      handled++;
-      continue;
+    try {
+      await handleDecisionEntry(state, deps, d);
+    } catch (error) {
+      // P2-a：单条异常不中断整轮 consume（余下条目继续）；本条已入 processed=不重放，fail-safe。
+      console.warn(`[decisions] entry ${d.decisionId} failed: ${error instanceof Error ? error.name : "unknown"}`);
     }
-    // ⑤ expiresAt 过期拒（TTL 同通知卡）。
+    handled++;
+  }
+  if (handled > 0) {
+    await persistConsumed(state, deps.dataRoot).catch((error) => {
+      console.warn(`[decisions] consumed persist failed: ${error instanceof Error ? error.name : "unknown"}`);
+    });
+  }
+  return handled;
+}
+
+/** 单条决策四检+代批（P2-a：调用方 per-entry try 包裹；本函数内 reject=审计 rejected+receipt applied=false）。 */
+async function handleDecisionEntry(
+  state: DecisionsState,
+  deps: DecisionsDeps,
+  d: z.infer<typeof decisionEntryV1>,
+): Promise<void> {
+  const reject = async (reason: string) => {
+    await appendAudit(deps.auditDir, {
+      ts: new Date().toISOString(),
+      actor: "paseo-im-owner",
+      action: "decision.rejected",
+      payload: { ref: d.ref, behavior: d.behavior, reason, decisionId: d.decisionId, channelUser: d.channelUser },
+    });
+    await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: false }).catch(() => {});
+  };
+  // ── P2c 分支：ref 非 card- 前缀 = permission requestId（design §3.14；omp:permission:<ns>:<seq> 含冒号）──
+  if (!d.ref.startsWith("card-")) {
+    // ③：ref 必须是本进程成功通知过的 requestId（未通知 → 拒，fail-closed）。
+    if (!state.notifiedRefs.has(d.ref)) {
+      await reject("not-notified-permission");
+      return;
+    }
+    // ⑤：expiresAt 5min 短 TTL（超时=维持挂起转人工，迟到决策作废）。
     const expires = state.notifiedRefs.get(d.ref) ?? "";
     if (expires !== "" && Date.parse(expires) < Date.now()) {
-      await reject("expired");
-      handled++;
-      continue;
+      await reject("expired-permission");
+      return;
     }
-    // 代批：approve/deny → decide（审计在 decide 内部——decideNow 先审计后动作）。⑥决策收到行。
+    // ⑥决策收到行（审计先于动作）。
     await appendAudit(deps.auditDir, {
       ts: new Date().toISOString(),
       actor: "paseo-im-owner",
       action: "decision.received",
-      payload: { ref: d.ref, behavior: d.behavior, decisionId: d.decisionId, channelUser: d.channelUser },
+      payload: { ref: d.ref, behavior: d.behavior, decisionId: d.decisionId, channelUser: d.channelUser, kind: "permission" },
     });
-    const result = await deps.decide(d.ref, d.behavior === "allow");
-    await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: result.status === "applied" }).catch(() => {});
-    handled++;
+    // 代批：P1-4 载荷在 respondPermission 闭包内（permissionAllowResponse）；respond false/抛错=未代批（P2-a
+    // 补 rejected{reason:not-pending} 审计——map 丢/已不 pending/F33 off）。
+    let applied = false;
+    try {
+      applied = await deps.respondPermission(d.ref, d.behavior === "allow");
+    } catch {
+      applied = false;
+    }
+    if (!applied) {
+      await reject("not-pending");
+      return;
+    }
+    await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: true }).catch(() => {});
+    return;
   }
-  return handled;
+  // ③ notified-ref：ref 必须是本进程实际通知过的审批卡（未通知 ref 一律拒绝——防线③）。
+  if (!state.notifiedRefs.has(d.ref)) {
+    await reject("not-notified-ref");
+    return;
+  }
+  // ⑤ expiresAt 过期拒（TTL 同通知卡）。
+  const expires = state.notifiedRefs.get(d.ref) ?? "";
+  if (expires !== "" && Date.parse(expires) < Date.now()) {
+    await reject("expired");
+    return;
+  }
+  // 代批：approve/deny → decide（审计在 decide 内部——decideNow 先审计后动作）。⑥决策收到行。
+  await appendAudit(deps.auditDir, {
+    ts: new Date().toISOString(),
+    actor: "paseo-im-owner",
+    action: "decision.received",
+    payload: { ref: d.ref, behavior: d.behavior, decisionId: d.decisionId, channelUser: d.channelUser },
+  });
+  const result = await deps.decide(d.ref, d.behavior === "allow");
+  await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: result.status === "applied" }).catch(() => {});
 }
