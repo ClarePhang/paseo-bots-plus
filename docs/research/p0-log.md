@@ -646,3 +646,12 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 3. **observatory-export.json 停更 6 天**（见 §3 F17 行）。
 4. **LP-1 文档漂移×2**（巡检 11-17 输出）：execution §7 P2b 节缺 ✅ 注记、P2c 无条目；§4.4 的 P4 前置注记同此——本复盘边界只写本文档，均留主线修。
 5. **巡检 v2 11-16 缺口**（§1）——巡检 v3 建议增 bridgeHealth + schedule 自身 run 连续性检查两项。
+
+---
+
+## P2c 端到端结果：机制 ✅ / 写执行 ❌ / 三重未明如实登记（2026-11-17；TG 实测闭环尝试）
+
+- **机制 ✅**：permission question 挂起（ask_bot sensitive）→ **outbox permission-notify 落盘**（seq=8、ref=requestId、expiresAt=+5min——P1-2 修复端到端实证）→ paseo-im 轮询 watermark 推进 → **TG 通知实发** → **owner TG 回「批 <requestId>」→ paseo-im decisions 落盘**（owner 校验/私聊通道实锤）→ bots+ 读方消费 → **防线工作**（not-notified 拒——notifiedRefs 内存因 reload 丢失=已修持久化 `3176719` 系；本决策因**TTL 5min 过期+登记丢失双重**被拒——**误放行 0**）
+- **写执行 ❌**：手动循环批准 target 挂起（5 个 requestId 逐个批→agent idle）后 **lv-write-test.txt 未出现**（plugin-data workspace/daemon workspace 全搜无）——**三重未明**：①target 133 字符回复内容（delegated chat 消息读取 API 未明——fetchAgentHistory 返回全 agent 列表）②多轮批准后 target 为何未写（写工具被拒/路径不同/任务理解偏差）③TTL 5min vs 人类 2h 延迟的断裂（**P2c v2 需求**：批准到达→resume interrupted agent——现 respondToPermission 后 target 已过挂起窗）
+- **用户体验断裂实锤**：通知 14:42（北京）→ 决策 16:49（**2h 后**）——5min TTL 与人类响应根本不匹配——**远程批准的 TTL 语义需重设计**（长 TTL+挂起保持+批准触发 resume——P2c v2 核心）
+- **决策拒路径审计 ✅**：`decision.rejected{reason:not-notified-permission}`（防线③工作+决策面文件口径）
