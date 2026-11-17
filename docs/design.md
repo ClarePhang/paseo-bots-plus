@@ -513,3 +513,9 @@ $BOTS_PLUS_DIR/
 - **非目标**：read 类自动应答路径不受影响（clamp ② v1.7 三重限定不变）；delegated chat 无 UI 应答面问题由本特性正面解决（远程=应答面）
 
 **验收**：delegated/chat 写工具挂起 → TG 通知（5min TTL 倒计时语义）→ owner「批 <requestId>」→ 工具执行完成 → writeOccurred 置位+审计链完整；拒绝路径同构。**安全声明**：本特性=把「守电脑批」改「手机批」——审批权外移风险由短 TTL+owner 校验+requestId 存活三重收紧；**上线前 advisor 安全面全量审**。
+
+**P2c v2 设计增补（2026-11-17 立项；端到端实测驱动——5min TTL 与人类延迟断裂+批准后无 resume）**：
+1. **TTL 语义重设计**：permission-notify `expiresAt=now+24h`（通知长效）——**与 turn 挂起解耦**：通知到达后 owner 任意时刻回批；**批准到达时三分处理**：①agent `pendingPermissions` 仍挂起 → `respondToPermission` 直接代批（现路径）；②agent 已 `interrupted`（挂起超时被收） → **`ref.send("远程批准已授权，请继续执行未完成的操作")` 触发 resume**（interrupted 显式重试语义，F19 同源）；③agent `closed/archived` → receipt「bot 已归档，决策作废」。
+2. **consumed cap 100→200**（对齐 decisions 文件 32KiB 容量；P2-2）。
+3. **delegated chat 消息读取方法论**：`fetchAgentHistory` 正确用法探明+断言工具脚本（scripts/）——target 回复/写执行可断言（P2c 验收闭口）。
+4. **审批不一致探查**：lv2 挂起 vs lv6 直通——omp 档位继承/daemon 0.16 行为——探明+登记（不阻塞）。
