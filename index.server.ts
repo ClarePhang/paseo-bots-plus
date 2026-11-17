@@ -51,7 +51,7 @@ import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePerm
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
 import { notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure } from "./server/outbox.ts";
-import { consumeDecisions, newDecisionsState, recordNotified } from "./server/decisions.ts";
+import { consumeDecisions, loadNotified, newDecisionsState, persistNotified, recordNotified } from "./server/decisions.ts";
 import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
 import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
@@ -485,7 +485,10 @@ export default function contribute(server: PluginServerContext) {
           tool: d.tool ?? "unknown",
           expiresAt,
         }).then((written) => {
-          if (written) recordNotified(decisionsState, d.requestId, expiresAt);
+          if (written) {
+            recordNotified(decisionsState, d.requestId, expiresAt);
+            void persistNotified(decisionsState, dataRoot).catch(() => {});
+          }
         }).catch((error) => {
           console.warn(`[outbox] permission notify failed: ${error instanceof Error ? error.name : "unknown"}`);
         });
@@ -621,6 +624,7 @@ export default function contribute(server: PluginServerContext) {
   // 审计留痕，可接受）。botId 供 respondPermission 的 F33 双查（C2）与 receipt 反查 bot 名。
   const permissionAgentByRequest = new Map<string, { agentId: string; botId: string }>();
   const decisionsState = newDecisionsState();
+  void loadNotified(decisionsState, dataRoot).catch(() => {});
   const approvals = new ApprovalService({
     auditDir,
     timelineAppend: undefined,
@@ -631,6 +635,7 @@ export default function contribute(server: PluginServerContext) {
         await notifyApproval(dataRoot, { botId, botName: row?.bot.name ?? botId, cardId, title, expiresAt });
         // P2b 第二步防线③：投递成功（outbox 落盘即入队）登记 notifiedRefs——decisions 读方据此放行代批。
         recordNotified(decisionsState, cardId, expiresAt);
+        void persistNotified(decisionsState, dataRoot).catch(() => {});
       } catch (error) {
         console.warn(`[outbox] approval notify failed: ${error instanceof Error ? error.name : "unknown"}`);
       }

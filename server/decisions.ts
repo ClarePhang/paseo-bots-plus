@@ -49,6 +49,31 @@ export function newDecisionsState(): DecisionsState {
   return { processed: new Set(), notifiedRefs: new Map(), lastMtimeMs: 0 };
 }
 
+/** P2c 补丁（生产实测：插件进程重启丢 notifiedRefs 内存登记 → owner 决策被 not-notified 拒）。
+ *  notifiedRefs 落盘 0600（审批决策面口径）——重启 load 恢复；失败=空（fail-closed 同现状）。 */
+function notifiedFile(dataRoot: string) {
+  return path.join(dataRoot, "..", "bots-contract", "decisions-notified.json");
+}
+
+export async function loadNotified(state: DecisionsState, dataRoot: string): Promise<void> {
+  try {
+    const raw = JSON.parse(await fs.readFile(notifiedFile(dataRoot), "utf8")) as Record<string, string>;
+    for (const [ref, expires] of Object.entries(raw)) state.notifiedRefs.set(ref, expires);
+  } catch {
+    // 缺文件/坏 JSON → 空集（fail-closed 同现状）
+  }
+}
+
+export async function persistNotified(state: DecisionsState, dataRoot: string): Promise<void> {
+  const obj: Record<string, string> = {};
+  for (const [ref, expires] of state.notifiedRefs) obj[ref] = expires;
+  const file = notifiedFile(dataRoot);
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(tmp, JSON.stringify(obj, null, 2), { encoding: "utf8", mode: 0o600 });
+  await fs.rename(tmp, file);
+}
+
 export function recordNotified(state: DecisionsState, cardId: string, expiresAt: string | null): void {
   state.notifiedRefs.set(cardId, expiresAt ?? "");
 }
