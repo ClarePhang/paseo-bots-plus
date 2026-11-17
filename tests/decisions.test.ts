@@ -38,7 +38,7 @@ function makeDeps(root: string, opts: { decideLog?: Array<{ ref: string; approve
       receipt: async (r: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => {
         receipts.push(r);
       },
-      respondPermission: async () => true,
+      respondPermission: async () => ({ ok: true, reason: "responded" }),
       botNameOf: async (botId: string) => `bot-${botId}`,
     },
     receipts,
@@ -142,9 +142,9 @@ test("P2c 分支矩阵：存活代批/未通知拒/过期拒/respond false→not
     ...base.deps,
     respondPermission: async (requestId: string, approve: boolean) => {
       respondLog.push({ requestId, approve });
-      if (requestId === notPending) return false;
+      if (requestId === notPending) return { ok: false, reason: "not-pending" };
       if (requestId === throwing) throw new Error("boom");
-      return true;
+      return { ok: true, reason: "responded" };
     },
     receipt: async (r: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => {
       receipts.push(r);
@@ -171,7 +171,7 @@ test("P2c 分支矩阵：存活代批/未通知拒/过期拒/respond false→not
   assert.match(audit, /"kind":"permission"/, "存活代批有 received(kind=permission) 行");
 });
 
-test("P1-6 持久化去重：processed 落盘往返（重启不重放）+滚动保留最近 100+0600", async () => {
+test("P1-6 持久化去重：processed 落盘往返（重启不重放）+滚动保留最近 200+0600（P2-2 cap 对齐）", async () => {
   const root = await tmpRoot();
   await seedDecisions(root, [entry("d-persist-01abcd", "card-p1")]);
   const state1 = newDecisionsState();
@@ -186,8 +186,8 @@ test("P1-6 持久化去重：processed 落盘往返（重启不重放）+滚动�
   const state2 = newDecisionsState();
   const round2 = makeDeps(root);
   assert.equal(await consumeDecisions(state2, round2.deps), 0, "落盘去重：重启不重放");
-  // 滚动 100：预置 150 条历史 → 消费新条目 → 文件=最近 100（含新条目，丢最旧）
-  const history = Array.from({ length: 150 }, (_, i) => `d-hist-${String(i).padStart(4, "0")}`);
+  // 滚动 200：预置 250 条历史 → 消费新条目 → 文件=最近 200（含新条目，丢最旧）
+  const history = Array.from({ length: 250 }, (_, i) => `d-hist-${String(i).padStart(4, "0")}`);
   await fs.writeFile(consumedFile, JSON.stringify(history), "utf8");
   await seedDecisions(root, [entry("d-persist-02abcd", "card-p2")]);
   const state3 = newDecisionsState();
@@ -195,7 +195,7 @@ test("P1-6 持久化去重：processed 落盘往返（重启不重放）+滚动�
   const round3 = makeDeps(root);
   assert.equal(await consumeDecisions(state3, round3.deps), 1);
   const capped = JSON.parse(await fs.readFile(consumedFile, "utf8")) as string[];
-  assert.equal(capped.length, 100);
+  assert.equal(capped.length, 200);
   assert.ok(!capped.includes("d-hist-0000"), "最旧被裁");
   assert.ok(capped.includes("d-persist-02abcd"), "新条目在留");
 });

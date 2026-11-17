@@ -318,13 +318,13 @@ export default function contribute(server: PluginServerContext) {
           await ref.respondToPermission({ requestId, response });
           return { ok: true, reason: "responded" };
         }
-        // P2c v2（§3.14 增补）：挂起已收（question 超时转 interrupted）+owner 迟到批准 → **resume 联动**
-        // （interrupted 显式重试语义，F19 同源）——ref.send 续跑指令触发 agent 继续；closed/archived → 决策作废。
-        if (snap?.agent.status === "interrupted") {
+        // P2c v2（§3.14 增补）：挂起已收（question 超时）+owner 迟到批准 → **resume 联动**——非 closed 即
+        // ref.send 续跑指令（daemon agent status 枚举无 interrupted；idle/running 均可续跑）。
+        if (snap?.agent.status !== "closed") {
           await ref.send(approve ? "远程批准已授权，请继续执行未完成的操作。" : "远程已拒绝该操作，请中止并说明现状。");
-          return { ok: true, reason: "resumed-interrupted" };
+          return { ok: true, reason: "resumed" };
         }
-        return { ok: false, reason: `agent-${snap?.agent.status ?? "gone"}` };
+        return { ok: false, reason: "agent-closed" };
       },
       receipt: async ({ ref, behavior, applied }) => {
         const card = await approvals.findCard(ref);
