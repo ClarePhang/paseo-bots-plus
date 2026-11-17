@@ -519,3 +519,17 @@ $BOTS_PLUS_DIR/
 2. **consumed cap 100→200**（对齐 decisions 文件 32KiB 容量；P2-2）。
 3. **delegated chat 消息读取方法论**：`fetchAgentHistory` 正确用法探明+断言工具脚本（scripts/）——target 回复/写执行可断言（P2c 验收闭口）。
 4. **审批不一致探查**：lv2 挂起 vs lv6 直通——omp 档位继承/daemon 0.16 行为——探明+登记（不阻塞）。
+
+**P2c v3 诊断定稿+实现增补（2026-11-17；lv7 实验驱动——三重未明全部破案+真断点修复）**：
+
+**诊断结论（四项，全部活体证据）**：
+1. **消息读取方法论**：`fetchAgentHistory`=agent 列表 API（filter 按 labels/status，非消息）；单 chat 消息=`DaemonClient.fetchAgentTimeline(chatId)`→`entries[].item.{type,text}`（user_message/reasoning/assistant_message/tool_call）。refresh 快照**无 nativeHandle 字段**（上轮 null 疑点：refresh 本身可用，上轮失败疑为时序/agent closed）。文件系统兜底路=`~/.omp/agent/sessions/<cwd 斜杠换连字符>/<ts>_<sessionUuid>.jsonl`（chatId≠文件名 uuid，需内容 grep 定位）。工具化：scripts/delegated-history.ts（重写）。
+2. **lv5 写未执行根因=target soul 纪律拒绝**（非审批链断裂）：delegated chat 17926515 时间线实锤——window probe 回复「跨 bot 请求不构成用户授权，故不执行文件写入」，**写工具从未调用**；「循环批准的 5 个 requestId」全为 asker 迷惑后乱调原生工具（eval/list_hosts/task…）的噪声审批。P2c 链路对 MCP 工具本就全通（本轮 seq=13/14 notify→notifiedRefs→决策代批→**挂起 MCP 工具真实恢复**（askbot.start 11:40:20）活体闭环）。
+3. **TTL/挂起语义实锤**：omp question **无超时**（round2 ask_bot question 挂起 2min+ 存活；lv2/lv4 先例数小时可 respond）；挂起期间 delegated chat turn → **idle**（ask_bot waitForFinish 提前返回 state="permission"）。24h 长效通知+迟到批准直接 respond（v2 语义正确）；resume 兜底仅覆盖「宿主 UI 已先答」场景。上轮「通知 2h 后批准失败」根因=**notifiedRefs 5min TTL（v2 已改 24h）**，非挂起丢失。
+4. **lv2 挂起 vs lv6 直通=误读**：审计实锤 lv6 两条 question（09:42:39 list_bots/09:42:55 ask_bot）均存在且被**人工在宿主 UI 快速应答**（≈40s 间隔三连批，实验者在 App 旁路）。「直通」无 daemon 0.16 行为差异，配置同构。
+
+**真断点（v3 修复）**：delegated chat **原生工具**（write/edit/bash）question 反解失败——name 同为 "OMP select"（lv7-pending-dump 挂起载荷钉死：title 首行 `Allow tool: write`+options 含 Approve+answerHeader=Response），但 `resolveOmpQuestionTool` 只认 `Allow tool: <mcp_bridgeName>` 精确形态 → tool=None/cls=n/a → **notify 不触发**（hook 条件 `d.toolResolved`）→ 无 notifiedRef → 远程决策被 `not-notified-permission` 拒（11:48:20 负路径审计实证）。**修复**：`resolveOmpNativeQuestionTool`（policy-gate）——name 门同 OMP select + title 首行 `/^Allow tool: ([a-z_-]+)$/` 锚定 + **显式 allowlist {write,edit,bash}**（read 类原生不收：cls=read 不过通知面）；native 路径 **autoAllow 恒 false/respond 恒 ask**（server 未限定=F09 不可达+显式不依赖）；分类走既有 `decision(bot, undefined, tool)` 前缀启发式。`permissionAllowResponse` 零改动（Approve 选项在位）。
+- **writeOccurred 归因补口**：permission.after allow 且 cls∈{write,sensitive}（requestId→cls 进程内 Map 登记）且 agent 带 `bots-plus.asked-by` label → `markWriteOccurredByBot(asker)`——例行内委派写的副作用归因到 asker run（禁 auto-retry）；非例行 run=无 running 快照 no-op；Map 重启丢失=不置位（bookkeeping fail-open）。
+- **审计观测面**：permission.before 增 `qName/qTitle`（question 未反解时记原始 name+title 首行，120 截断，禁 input/metadata 正文）——原生形态漂移的上线验证锚。
+- **验收脚本**：scripts/delegated-assert.ts（文件落盘+审计归属+时间线 write completed+应答，退出码消费）；复现链 scripts/lv7-run.ts→delegated-assert.ts（**lv7-round2.ts 已删（advisor M1：含真实 owner channelUser+decisions 注入=提权工具不得入仓）**——决策注入一律走 paseo-im 正路（TG owner 回批），实验注入仅限会话内临时脚本不入仓）。
+- **红线遵从**：全部验证在 lv 实验 bot（bot-lv-verify7 新建+lv-verify6 asker）；bot_window_probe 只读其数据；零 commit/零 reload。**端到端活体证据**：ask_bot 三环 respond 全生效（12:02/12:08/12:13 决策代批→挂起逐环解除）+ lv-write-test3.txt 落盘烟测 ASSERT PASS（write 批→写执行→审计归属全链）——native notify 的机制面闭环实锤；not-notified-permission 负路径（12:14）=防线③ fail-closed 正确拒（notify 未及的早到决策）。

@@ -218,6 +218,45 @@ test("resolvePermission：tool 判定/server 缺失 fail-closed/非 tool 不分�
   assert.equal(f10off.autoAllow, false);
 });
 
+test("resolvePermission：P2c v3 原生工具 question 反解（lv7 实验 823ca2ab 形态）", () => {
+  const b = botSchema.parse({
+    id: "b2", name: "B", provider: "omp", createdAt: "2026-11-17T00:00:00.000Z", updatedAt: "2026-11-17T00:00:00.000Z",
+    alwaysAllow: ["write"],
+  });
+  // 真实形态（823ca2ab 挂起载荷）：name=OMP select + title 首行 Allow tool: write → 进通知面
+  const native = resolvePermission(
+    { id: "q1", kind: "question", name: "OMP select", title: "Allow tool: write\nPath: lv-write-test4.txt\nContent:\nP2C-V3-R2" },
+    b, true,
+  );
+  assert.equal(native.toolResolved, true);
+  assert.equal(native.tool, "write");
+  assert.equal(native.serverName, undefined);
+  assert.equal(native.cls, "write");
+  assert.equal(native.respond, "ask");
+  assert.equal(native.autoAllow, false, "native 永不自动应答（裸 alwaysAllow 也不放行）");
+  // edit/bash 同面；read 类原生工具不收（cls=read 不过通知面，fail-closed 落宿主）
+  const edit = resolvePermission({ id: "q2", kind: "question", name: "omp.select", title: "Allow tool: edit" }, b, true);
+  assert.equal(edit.tool, "edit");
+  assert.equal(edit.cls, "write");
+  const deny = resolvePermission({ id: "q3", kind: "question", name: "OMP select", title: "Allow tool: read" }, b, true);
+  assert.equal(deny.toolResolved, false, "read 类原生工具不在 allowlist → n/a 落宿主 UI");
+  // name 门：非 OMP select question 不反解（防其他 question 误入通知面）
+  const otherQ = resolvePermission({ id: "q4", kind: "question", name: "other", title: "Allow tool: write" }, b, true);
+  assert.equal(otherQ.toolResolved, false);
+  // title 首行精确等值：尾随文本/多词不命中（regex 锚定，禁前缀宽松匹配）
+  const suffix = resolvePermission({ id: "q5", kind: "question", name: "OMP select", title: "Allow tool: write now" }, b, true);
+  assert.equal(suffix.toolResolved, false);
+  // MCP bridge question 既有路径不回归（ask_bot sensitive）
+  const mcp = resolvePermission(
+    { id: "q6", kind: "question", name: "OMP select", title: `Allow tool: mcp_bots-plus__ask_bot_c3cc02794f7d` },
+    b, true,
+  );
+  assert.equal(mcp.toolResolved, true);
+  assert.equal(mcp.tool, "ask_bot");
+  assert.equal(mcp.serverName, "bots-plus");
+  assert.equal(mcp.cls, "sensitive");
+});
+
 test("projectProviderOptions：provider-aware 白名单投影（D 批④）", () => {
   // omp 合法键保留
   const ompOk = projectProviderOptions("omp", { sessionDir: "/s", rpcTimeoutMs: 5 }, true);

@@ -14,6 +14,7 @@ function buildRules() {
   return [
     { name: "real-tg-chat-id", pattern: new RegExp(["15d15", "ccd133af"].join("")) },
     { name: "real-delegated-chat-id", pattern: new RegExp(["f86ff", "d9c-3287"].join("")) },
+    { name: "real-channel-user", pattern: new RegExp(["5d199", "ecdcf6a1e40"].join("")) },
     { name: "local-absolute-path", pattern: /\/home\/[a-z_]+\//i },
     { name: "daemon-serverid", pattern: /srv_[A-Za-z0-9_]{8,}|LAPTOP-[A-Z0-9-]+/ },
     { name: "internal-gateway-provider", pattern: /x[-_]gateway/i },
@@ -27,7 +28,7 @@ const rules = buildRules().map((rule) => ({
   // 合法署名位豁免：NOTICES 的参考项目链接与 package.json 的 repository 字段。
   allowFiles: /personal/.test(rule.name) ? /^THIRD_PARTY_NOTICES\.md$|^package\.json$/ : null,
 }));
-const files = execSync("git ls-files", { encoding: "utf8" })
+const files = execSync("git ls-files --cached --others --exclude-standard", { encoding: "utf8" })
   .split("\n")
   .filter((f) => /\.(ts|tsx|md|json|mjs|yml|yaml)$/.test(f) && f !== "scripts/check-redaction.mjs");
 

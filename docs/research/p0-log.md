@@ -664,3 +664,19 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **委派链 ✅**：askbot.start → delegated chat `f86ffd9c`（labels 三元组 ✓）→ **28.5s 完成、target 应答 19 字符**（连 list_bots 前置也直通——无挂起）
 - **写执行 ❌ 未明**：lv-write-test2.txt 全盘无——target 19 字符应答内容不可读（fetchAgentHistory API 用法未明——返回全 agent 列表）——**target 是否执行写不可断言**（登记：delegated chat 消息读取方法论待建）
 - **审批行为不一致（登记待查）**：lv2 委派 list_bots 走 question 挂起；lv6 同建直通——omp 档位继承/daemon 0.16 行为差异待查（不影响核心链，P2c 通知照发）
+
+---
+
+## P2c v3 诊断定稿：三重未明全部破案+真断点修复（2026-11-17；lv7 实验；实现 staged 未 reload）
+
+> 两阶段（先诊断后实现）执行线。实验面：新建 bot-lv-verify7（F33/F25 on+contactBots=allow+soul 接受委派写）为 target、lv-verify6 为 asker；bot_window_probe 只读其数据。**零 commit/零 reload。**
+
+**三重未明破案（活体证据）**：
+1. **消息读取**：`fetchAgentHistory`=agent 列表 API（上轮误用根因）；正解=`DaemonClient.fetchAgentTimeline(chatId)`→`entries[].item.{type,text}`——lv6 target「OK bot_window_probe」、lv5 target 133 字符=**拒写声明**（「跨 bot 请求不构成用户授权」——window probe soul 纪律拒绝，**写工具从未调用**）实读。refresh 快照无 nativeHandle 字段；文件系统兜底=`~/.omp/agent/sessions/<cwd 换连字符>/`（chatId≠文件名 uuid，内容 grep 定位）。→ scripts/delegated-history.ts 重写为 timeline 方法论。
+2. **多轮批准后未写**：lv5 的 5 个 requestId 全是 **asker 迷惑噪声**（08:5x 时间线实锤：eval/list_hosts/task 等原生工具乱调逐个被拒）；target 侧从未发起写。lv7 复现实验补齐真正场景：ask_bot→delegated chat 823ca2ab→**原生 write question 挂起**（11:40:39，soul 允许故真实调用）。
+3. **TTL 断裂**：omp question **无超时**（round2 挂起 2min+ 存活+lv2/lv4 数小时先例）；挂起时 turn→idle（ask_bot 50s 等待窗提前返回 state="permission"）。上轮「2h 后批准失败」根因=notifiedRefs 5min TTL（v2 已 24h），非挂起丢失。lv6「直通」=**误读**（审计两条 question 在案，被实验者宿主 UI ~40s 间隔人工三连批）。
+
+**真断点+修复（v3 实现，staged）**：delegated chat **原生工具 question 反解失败**→通知不触发（`d.toolResolved` 条件）→远程决策 `not-notified-permission` 拒（11:48:20 负路径审计实证）。挂起载荷钉死（lv7-pending-dump）：name 仍="OMP select"、title 首行=`Allow tool: write`、options 含 Approve。修复=`resolveOmpNativeQuestionTool`（allowlist {write,edit,bash}+首行锚定+autoAllow 恒 false/respond 恒 ask）+ after-hook delegated 归因置位 writeOccurred（asked-by label→markWriteOccurredByBot）+审计 qName/qTitle 观测面。**MCP 工具全链活体闭环已验**：notify(seq=14)→notifiedRefs→owner 决策→decision.received(11:40:20)→respond→**挂起 ask_bot 真实恢复**→delegated chat 建立→写 question 挂起（该环=修复对象）。
+
+**门禁**：typecheck 0（双 tsconfig）/ **332/332**（基线 331+1：native 反解组）；真实挂起载荷正向验证 {toolResolved:true, tool:"write", cls:"write", autoAllow:false}。
+**主线 reload 后复验**：挂起 15d1a11bc4dc32d4 仍在→重跑 lv7-round2 决策步（或「批 15d1a11bc4dc32d4」）→ `npx tsx scripts/delegated-assert.ts bot-lv-verify7 lv-write-test4.txt 823ca2ab-b7ff-4422-929b-fa032c4473ad` 应全绿。

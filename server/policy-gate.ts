@@ -303,23 +303,42 @@ export function resolvePermission(request: PermissionRequestLike, bot: Bot, f10:
       return { requestId: request.id, isToolCall, ...NA, tool: undefined, serverName, cls: "n/a", respond: "n/a", autoAllow: false };
     }
     const resolved = resolveOmpQuestionTool(request);
-    if (!resolved) {
-      return { requestId: request.id, isToolCall, ...NA, tool: undefined, serverName, cls: "n/a", respond: "n/a", autoAllow: false };
+    if (resolved) {
+      const d = decision(bot, resolved.server, resolved.tool, f10);
+      const serverQualified = bot.alwaysAllow.includes(`${resolved.server}/${resolved.tool}`);
+      const autoAllow = d.respond === "allow" && serverQualified;
+      return {
+        requestId: request.id,
+        isToolCall,
+        toolResolved: true,
+        questionKind: request.kind,
+        tool: resolved.tool,
+        serverName: resolved.server,
+        cls: d.cls,
+        respond: autoAllow ? "allow" : "ask",
+        autoAllow,
+      };
     }
-    const d = decision(bot, resolved.server, resolved.tool, f10);
-    const serverQualified = bot.alwaysAllow.includes(`${resolved.server}/${resolved.tool}`);
-    const autoAllow = d.respond === "allow" && serverQualified;
-    return {
-      requestId: request.id,
-      isToolCall,
-      toolResolved: true,
-      questionKind: request.kind,
-      tool: resolved.tool,
-      serverName: resolved.server,
-      cls: d.cls,
-      respond: autoAllow ? "allow" : "ask",
-      autoAllow,
-    };
+    // P2c v3：原生工具 question（lv7 实验钉死形态：name 仍=OMP select，title 首行
+    // `Allow tool: write`，options 含 Approve）。反解命中 → toolResolved=true 进通知面
+    // （远程批准解锁）；**autoAllow 恒 false + respond 恒 ask**——native 永不自动应答
+    // （server 未限定=F09 白名单不可达，显式不依赖该巧合），分类走 classifyTool 前缀启发式。
+    const nativeTool = resolveOmpNativeQuestionTool(request);
+    if (nativeTool) {
+      const d = decision(bot, undefined, nativeTool, f10);
+      return {
+        requestId: request.id,
+        isToolCall,
+        toolResolved: true,
+        questionKind: request.kind,
+        tool: nativeTool,
+        serverName: undefined,
+        cls: d.cls,
+        respond: "ask",
+        autoAllow: false,
+      };
+    }
+    return { requestId: request.id, isToolCall, ...NA, tool: undefined, serverName, cls: "n/a", respond: "n/a", autoAllow: false };
   }
   const tool = typeof request.name === "string" ? request.name : undefined;
   const d = decision(bot, serverName, tool, f10);
@@ -360,6 +379,23 @@ export function resolveOmpQuestionTool(request: Pick<PermissionRequestLike, "nam
     if (server && tool && firstLine === `Allow tool: ${ompBridgeName(server, tool)}`) return { server, tool };
   }
   return null;
+}
+
+/** P2c v3：原生工具 question 反解（lv7 实验 823ca2ab 挂起载荷钉死）——native 写审批远程化断点修复。
+ *  形态：name=OMP select（与 MCP question 同门）+ title 首行 `Allow tool: <nativeTool>` 精确等值
+ *  （同 daemon rpc-ui-permission-mapper 形态，裸工具名无哈希）。**显式 allowlist**（write/edit/bash=
+ *  delegated 委派写场景的写面三件套；read 类原生工具不收——cls=read 不过通知面，收了徒增反解面）。
+ *  未命中 → null（fail-closed 落宿主 UI，与既有口径一致）。返回工具名，server 由调用方置 undefined。 */
+export const NATIVE_QUESTION_TOOLS: Record<string, true> = { write: true, edit: true, bash: true };
+
+export function resolveOmpNativeQuestionTool(request: Pick<PermissionRequestLike, "name" | "title">): string | null {
+  const name = (request.name ?? "").trim().toLowerCase();
+  if (!OMP_SELECT_NAMES.has(name)) return null;
+  const title = request.title ?? "";
+  const firstLine = title.slice(0, title.search(/\r?\n/) < 0 ? title.length : title.search(/\r?\n/)).trim();
+  const match = /^Allow tool: ([a-z_-]+)$/.exec(firstLine);
+  if (!match) return null;
+  return NATIVE_QUESTION_TOOLS[match[1]] === true ? match[1] : null;
 }
 
 /** clamp ②（02 §3.4 v1.6 修订）：toolPolicy.preapproved 的两类合法来源——

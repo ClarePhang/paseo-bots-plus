@@ -133,18 +133,21 @@ function sanitizeNotifyText(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]/g, "");
 }
 
-/** 落盘成功返回 true；同 requestId 频控命中返回 false（调用方据此跳过 recordNotified，防 TTL 无谓顺延）。 */
+/** 落盘成功返回 true；同 requestId 频控命中返回 false（调用方据此跳过 recordNotified，防 TTL 无谓顺延）。
+ *  R2（advisor）：detail=title 第 2 行起的首行（如 Path/Command）——bash 远程批准的知情同意面，
+ *  脱敏截断单行；缺省=仅工具名（既有形态）。 */
 export async function notifyPermission(dataRoot: string, input: {
-  botId: string; botName: string; agentId: string; requestId: string; tool: string; expiresAt: string;
+  botId: string; botName: string; agentId: string; requestId: string; tool: string; detail?: string; expiresAt: string;
 }): Promise<boolean> {
   if (permissionNotified.has(input.requestId)) return false;
+  const detail = input.detail ? ` · ${sanitizeNotifyText(input.detail).replace(/\s+/g, " ").slice(0, 60)}` : "";
   await appendEntry(outboxFile(dataRoot), {
     kind: "permission-notify",
     agentId: input.agentId.slice(0, 64),
     botId: input.botId,
     botName: sanitizeNotifyText(input.botName).slice(0, 80),
     ref: input.requestId.slice(0, 64),
-    title: `Allow tool: ${sanitizeNotifyText(input.tool)}`.slice(0, TITLE_MAX),
+    title: `Allow tool: ${sanitizeNotifyText(input.tool)}${detail}`.slice(0, TITLE_MAX),
     routineId: null,
     failures: null,
     expiresAt: input.expiresAt,

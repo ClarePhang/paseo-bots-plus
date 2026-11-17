@@ -452,11 +452,23 @@ export default function contribute(server: PluginServerContext) {
     // C2（P2c）：F33 kill-switch——off=不转发远程批准（本处不发通知；decisions 读方 respondPermission 再查=双查之二）。
     const f33 = computeFlags(bot.flags, host).find((f) => f.id === "F33")?.effective ?? false;
     const d = resolvePermission(request, bot, f10);
+    // P2c v3：question 未反解时记录原始 name/title 首行（原生工具 question 形态观测面——反解
+    // 扩展的上线验证依据；title 截断防审计膨胀，禁记 input/metadata 正文）。
+    const qTitle = d.isToolCall ? undefined : (request.title ?? "").split(/\r?\n/, 1)[0]?.trim().slice(0, 120) || undefined;
+    // P2c v3：requestId→cls 登记（permission.after 归因 delegated 写置位用；cap 同 permissionAgentByRequest）。
+    if (d.cls === "write" || d.cls === "sensitive") {
+      permissionClsByRequest.set(d.requestId, d.cls);
+      if (permissionClsByRequest.size > 200) {
+        const oldestCls = permissionClsByRequest.keys().next().value;
+        if (oldestCls !== undefined) permissionClsByRequest.delete(oldestCls);
+      }
+    }
     await appendAudit(auditDir, {
       ts: new Date().toISOString(),
       actor: "policyGate",
       action: "permission.before",
-      payload: { botId: bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName, kind: request.kind, cls: d.cls, respond: d.respond },
+      payload: { botId: bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName, kind: request.kind, cls: d.cls, respond: d.respond,
+        ...(qTitle !== undefined ? { qName: request.name, qTitle } : {}) },
     });
     // OMP question-kind 反解命中不计 F10 usage（isToolCall=false）=已知口径：question 面只有反解出的
     // bots-plus read 工具可能 autoAllow（F09 白名单），其放行经 answers 载荷、审计行已足额（cls/respond/tool 全在）。
@@ -493,6 +505,8 @@ export default function contribute(server: PluginServerContext) {
           agentId: agent.id,
           requestId: d.requestId,
           tool: d.tool ?? "unknown",
+          // R2（advisor）：title 第 2 行起的首行（Path/Command）作通知 detail——bash 远程批准知情面。
+          detail: d.isToolCall ? undefined : (request.title ?? "").split(/\r?\n/).slice(1).find((l) => l.trim())?.trim(),
           expiresAt,
         }).then((written) => {
           if (written) {
@@ -528,6 +542,24 @@ export default function contribute(server: PluginServerContext) {
   // 铁律 3 第②层：permission.after allow（且该 agent 有例行 pending）→ 置位 writeOccurred；deny 不置位。
   server.addHook("agent.permission.after", async ({ agent, requestId, resolution }) => {
     await scheduler.resolvePermissionOutcome(agent.id, requestId, resolution?.behavior ?? "");
+    // P2c v3：delegated chat 写审批 allow → asker bot 活动 run 的 writeOccurred 置位（铁律 3 归因补口：
+    // 副作用发生在 delegated chat，例行内委派写的 run 禁 auto-retry）。cls 门防 read 放行误标；
+    // permissionClsByRequest 重启丢失=不置位（bookkeeping fail-open，与 permissionAgentByRequest 同口径）。
+    // M2（advisor）：deny/取消路径同样释放 Map 条目——泄漏会随时间挤压 cap 200 窗口。
+    const cls = permissionClsByRequest.get(requestId);
+    permissionClsByRequest.delete(requestId);
+    if (resolution?.behavior !== "allow") return;
+    if (cls !== "write" && cls !== "sensitive") return;
+    const conn = await sharedConnection();
+    const snap = await conn.api.agents.ref(agent.id).refresh().catch(() => null);
+    // R3（advisor）：归因双 label 铁律（askbot.ts DelegationChains 同口径）——单 asked-by 可被
+    // 非 本插件创建/手工打标的 agent 伪造，会误抑制任意 bot 的 auto-retry（跨 bot 副作用）。
+    const labels = snap?.agent.labels ?? {};
+    const askedBy = labels["bots-plus.asked-by"];
+    const ownerBot = labels["bots-plus.bot"];
+    if (typeof askedBy === "string" && askedBy && typeof ownerBot === "string" && ownerBot) {
+      await scheduler.markWriteOccurredByBot(askedBy);
+    }
   });
 
   server.handle(flagsListRpc, async ({ botId }) => {
@@ -633,6 +665,8 @@ export default function contribute(server: PluginServerContext) {
   // P2c：permission requestId→{agentId,botId} 映射（notify 时登记；重启丢失=fail-closed 不代批——挂起期短+rejected
   // 审计留痕，可接受）。botId 供 respondPermission 的 F33 双查（C2）与 receipt 反查 bot 名。
   const permissionAgentByRequest = new Map<string, { agentId: string; botId: string }>();
+  // P2c v3：requestId→cls（permission.after 归因 delegated 写置位的门；重启丢失=不置位）。
+  const permissionClsByRequest = new Map<string, string>();
   const decisionsState = newDecisionsState();
   void loadNotified(decisionsState, dataRoot).catch(() => {});
   const approvals = new ApprovalService({
