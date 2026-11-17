@@ -22,15 +22,15 @@ export function decisionsConsumedFile(dataRoot: string) {
 }
 
 /** 滚动保留最近 100（advisor P1-6 口径；重启后更早的重放由 card already-decided / permission not-notified 兜底）。 */
-const CONSUMED_CAP = 100;
+const CONSUMED_CAP = 200; // P2-2：对齐 decisions 文件 32KiB 容量（~160 条），cap 200 留余量
 
 export interface DecisionsDeps {
   dataRoot: string;
   auditDir: string;
   /** 代批（approvals.decide 闭包；返回 status 供 receipt/审计）。 */
   decide: (cardId: string, approve: boolean) => Promise<{ applied: boolean; status: "applied" | "rejected" | "already-decided" | "not-found" }>;
-  /** P2c：permission requestId 代批（respondToPermission 闭包）——返回是否成功应答。 */
-  respondPermission: (requestId: string, approve: boolean) => Promise<boolean>;
+  /** P2c：permission requestId 代批（respondToPermission 闭包）——返回 ok+细分 reason（P2-4 审计分列）。 */
+  respondPermission: (requestId: string, approve: boolean) => Promise<{ ok: boolean; reason: string }>;
   /** decision-receipt 回写 outbox（同第一步通知面；失败降级）。 */
   receipt: (input: { ref: string; behavior: "allow" | "deny"; applied: boolean }) => Promise<void>;
   /** botId 反查 bot 名（receipt 用）。 */
@@ -177,11 +177,16 @@ async function handleDecisionEntry(
       action: "decision.received",
       payload: { ref: d.ref, behavior: d.behavior, decisionId: d.decisionId, channelUser: d.channelUser, kind: "permission" },
     });
-    // 代批：P1-4 载荷在 respondPermission 闭包内（permissionAllowResponse）；respond false/抛错=未代批（P2-a
-    // 补 rejected{reason:not-pending} 审计——map 丢/已不 pending/F33 off）。
+    // 代批：P1-4 载荷在 respondPermission 闭包内（permissionAllowResponse）；respond false/抛错=未代批（P2-4
+    // reason 细分审计——not-pending/f33-off/no-approve-option 分列，防「挂起被抢答」与「策略拒绝」混淆）。
     let applied = false;
     try {
-      applied = await deps.respondPermission(d.ref, d.behavior === "allow");
+      const result = await deps.respondPermission(d.ref, d.behavior === "allow");
+      if (!result.ok) {
+        await reject(`permission-${result.reason}`);
+        return;
+      }
+      applied = true;
     } catch {
       applied = false;
     }

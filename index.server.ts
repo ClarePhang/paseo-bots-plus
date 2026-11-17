@@ -304,18 +304,27 @@ export default function contribute(server: PluginServerContext) {
       // 不猜应答落人工）。P2-a：false/抛错由读方统一补 rejected{reason:not-pending} 审计+receipt。
       respondPermission: async (requestId, approve) => {
         const hit = permissionAgentByRequest.get(requestId);
-        if (!hit) return false;
+        if (!hit) return { ok: false, reason: "not-pending" };
         const host = await hostFlags();
         const f33 = computeFlags((await getBot(registryDir, hit.botId, host))?.bot.flags ?? {}, host).find((f) => f.id === "F33")?.effective ?? false;
-        if (!f33) return false;
+        if (!f33) return { ok: false, reason: "f33-off" };
         const conn = await sharedConnection();
-        const snap = await conn.api.agents.ref(hit.agentId).refresh().catch(() => null);
+        const ref = conn.api.agents.ref(hit.agentId);
+        const snap = await ref.refresh().catch(() => null);
         const pending = snap?.agent.pendingPermissions?.find((p) => p.id === requestId);
-        if (!pending) return false;
-        const response = approve ? permissionAllowResponse(pending) : { behavior: "deny" as const };
-        if (response === null) return false;
-        await conn.api.agents.ref(hit.agentId).respondToPermission({ requestId, response });
-        return true;
+        if (pending) {
+          const response = approve ? permissionAllowResponse(pending) : { behavior: "deny" as const };
+          if (response === null) return { ok: false, reason: "no-approve-option" };
+          await ref.respondToPermission({ requestId, response });
+          return { ok: true, reason: "responded" };
+        }
+        // P2c v2（§3.14 增补）：挂起已收（question 超时转 interrupted）+owner 迟到批准 → **resume 联动**
+        // （interrupted 显式重试语义，F19 同源）——ref.send 续跑指令触发 agent 继续；closed/archived → 决策作废。
+        if (snap?.agent.status === "interrupted") {
+          await ref.send(approve ? "远程批准已授权，请继续执行未完成的操作。" : "远程已拒绝该操作，请中止并说明现状。");
+          return { ok: true, reason: "resumed-interrupted" };
+        }
+        return { ok: false, reason: `agent-${snap?.agent.status ?? "gone"}` };
       },
       receipt: async ({ ref, behavior, applied }) => {
         const card = await approvals.findCard(ref);
@@ -471,7 +480,8 @@ export default function contribute(server: PluginServerContext) {
       // 频控+写序在 notifyPermission（P2-b：先落盘后记频控）；P1-3：落盘成功才 recordNotified（decisions 放行依据，同序）。
       // 失败降级不阻塞审批主流程（审批卡仍可宿主 UI 批）。
       if (d.toolResolved && !d.autoAllow && (d.cls === "write" || d.cls === "sensitive") && f33) {
-        const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
+        // P2c v2：expiresAt=24h 长效通知（与 turn 挂起窗解耦——迟到批准走 resume 联动，见 respondPermission）。
+        const expiresAt = new Date(Date.now() + 24 * 3600_000).toISOString();
         permissionAgentByRequest.set(d.requestId, { agentId: agent.id, botId: bot.id });
         if (permissionAgentByRequest.size > 200) {
           const oldest = permissionAgentByRequest.keys().next().value;
