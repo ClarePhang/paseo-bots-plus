@@ -13,7 +13,7 @@ import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { Button, Alert, RowText, SheetFooter } from "../controls/index.ts";
-import { errorText, type Colors } from "../controls/native.ts";
+import { errorText, useHover, type Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
 import type { Bot } from "../../shared/bot-schema.ts";
 import { fmt } from "./form-logic.ts";
@@ -100,7 +100,9 @@ export function useCommitRun(onCommit: BotCommit, onError?: (message: string) =>
 
 // ---------------------------------------------------------------- chip select
 
-/** 单选 chip 行（形状/色板/计划类型/下拉桩选项共用）：选中描边 accent + surface2。 */
+/** 单选 chip 行（形状/色板/计划类型/下拉桩选项共用）：选中描边 accent + surface2。
+ *  V 批：minHeight 32 + hitSlop 6 = 44pt 触控；未选中项 hover surface2（WIG）。
+ *  hover 状态在单项组件内（map 层共享会让整行同亮）。 */
 export function ChipSelect<T extends string | number | null>({ colors, value, options, onChange, disabled }: {
   colors: Colors;
   value: T;
@@ -110,31 +112,49 @@ export function ChipSelect<T extends string | number | null>({ colors, value, op
 }) {
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {options.map((option) => {
-        const selected = option.value === value;
-        const itemDisabled = disabled === true || option.disabled === true;
-        return (
-          <Pressable
-            key={String(option.value)}
-            accessibilityRole="button"
-            accessibilityState={{ selected, disabled: itemDisabled }}
-            disabled={itemDisabled}
-            onPress={() => onChange(option.value)}
-            style={{
-              paddingVertical: 4,
-              paddingHorizontal: 12,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: selected ? colors.accent : colors.border,
-              backgroundColor: selected ? colors.surface2 : "transparent",
-              opacity: itemDisabled ? 0.45 : 1,
-            }}
-          >
-            <Text style={{ fontSize: 13, color: selected ? colors.foreground : colors.foregroundMuted, textDecorationLine: itemDisabled && !selected ? "line-through" : "none" }}>{option.label}</Text>
-          </Pressable>
-        );
-      })}
+      {options.map((option) => (
+        <ChipSelectItem
+          key={String(option.value)}
+          colors={colors}
+          option={option}
+          selected={option.value === value}
+          itemDisabled={disabled === true || option.disabled === true}
+          onPress={() => onChange(option.value)}
+        />
+      ))}
     </View>
+  );
+}
+
+function ChipSelectItem<T extends string | number | null>({ colors, option, selected, itemDisabled, onPress }: {
+  colors: Colors;
+  option: { value: T; label: string };
+  selected: boolean;
+  itemDisabled: boolean;
+  onPress(): void;
+}) {
+  const { hovered, hoverProps } = useHover();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected, disabled: itemDisabled }}
+      disabled={itemDisabled}
+      onPress={onPress}
+      {...hoverProps}
+      style={{
+        minHeight: 32,
+        justifyContent: "center",
+        paddingVertical: 4,
+        paddingHorizontal: 12,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: selected ? colors.accent : colors.border,
+        backgroundColor: selected || hovered ? colors.surface2 : "transparent",
+        opacity: itemDisabled ? 0.45 : 1,
+      }}
+    >
+      <Text style={{ fontSize: 13, color: selected ? colors.foreground : colors.foregroundMuted, textDecorationLine: itemDisabled && !selected ? "line-through" : "none" }}>{option.label}</Text>
+    </Pressable>
   );
 }
 
@@ -176,7 +196,7 @@ export function StringListField({ colors, label, hint, entries, splitCommas = fa
                 accessibilityRole="button"
                 accessibilityLabel={fmt(t("editors.removeA11y"), { value: entry })}
                 disabled={disabled}
-                hitSlop={8}
+                hitSlop={11}
                 onPress={() => onRemove(entry)}
                 style={{ padding: 4 }}
               >

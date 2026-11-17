@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hubFor, type FeedHub, type TimelineSource } from "./feed-hub.ts";
 import { FEED_CAP, FEED_RETRY_MS, isWanted, planFeed, type FeedCandidate } from "./feed-plan.ts";
 import { displayTitle } from "./model.ts";
+import { t } from "../shared/locales.ts";
 
 /**
  * Live attention for the agents a view is showing. The mechanism is
@@ -52,13 +53,12 @@ export interface BotBubble {
   tone: BotBubbleTone;
 }
 
-const KIND_LABEL: Record<string, string> = {
-  tool: "工具",
-  plan: "计划",
-  question: "提问",
-  mode: "模式",
-  other: "其他",
-};
+/** kind 读面：call-time t()（同 approvals-screen kindLabel——不绑定模块求值序；未知 kind 原样回显，fail-open 数据面）。 */
+function kindLabel(kind: string): string {
+  const key = `office.bubble.kind.${kind}`;
+  const value = t(key);
+  return value === key ? kind : value;
+}
 
 /** The bubble an agent's snapshot carries: its pending approvals, metadata only. */
 export function bubbleOf(agent: PaseoAgent): BotBubble | null {
@@ -66,14 +66,14 @@ export function bubbleOf(agent: PaseoAgent): BotBubble | null {
   if (pending.length === 0) return null;
   const kinds = new Map<string, number>();
   for (const request of pending) kinds.set(request.kind, (kinds.get(request.kind) ?? 0) + 1);
-  const kindText = [...kinds].map(([kind, count]) => `${KIND_LABEL[kind] ?? kind} ×${count}`).join("、");
-  const text = pending.length === 1 ? "待审批 1 项" : `待审批 ${pending.length} 项`;
+  const kindText = [...kinds].map(([kind, count]) => `${kindLabel(kind)} ×${count}`).join(t("office.bubble.kindJoin"));
+  const text = pending.length === 1 ? t("office.bubble.pendingOne") : t("office.bubble.pending").replace("{count}", String(pending.length));
   return {
     agentId: agent.id,
     key: pending.map((request) => request.id).sort().join(","),
     count: pending.length,
     text,
-    label: `${displayTitle(agent)} ${text}${kindText ? `：${kindText}` : ""}`,
+    label: `${displayTitle(agent)} ${text}${kindText ? `${t("office.bubble.kindPrefix")}${kindText}` : ""}`,
     tone: "ask",
   };
 }
@@ -387,7 +387,7 @@ export function useFeed(paseo: PaseoApi, candidates: readonly FeedCandidate[], o
               // The source has already released the subscription.
               subscriptions.delete(agentId);
               failed.set(agentId, Date.now());
-              setError(update.event.message ?? "订阅断开");
+              setError(update.event.message ?? t("office.feed.disconnect"));
               sync.current();
               return;
             case "restored":

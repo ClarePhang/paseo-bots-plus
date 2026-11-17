@@ -52,6 +52,7 @@ export function Button({
 }) {
   const tokens = nativeTokens(colors);
   const { hovered, hoverProps } = useHover();
+  const compact = useCompact();
   const inactive = disabled || loading;
   const fill = variant === "default" ? colors.accent : variant === "secondary" ? tokens.surface3 : "transparent";
   const border = variant === "default" ? colors.accent : variant === "secondary" ? tokens.surface3 : variant === "outline" ? tokens.borderAccent : "transparent";
@@ -73,7 +74,8 @@ export function Button({
           borderWidth: 1,
           borderColor: border,
           backgroundColor: fill,
-          minHeight: size === "md" ? 44 : size === "sm" ? 32 : 28,
+          // V 批 44pt：compact（触控面）下 sm/xs 一律 44 高；桌面保持上游 32/28 几何。
+          minHeight: size === "md" ? 44 : compact ? 44 : size === "sm" ? 32 : 28,
           paddingHorizontal: size === "md" ? 16 : 12,
           borderRadius: size === "md" ? 16 : 12,
           opacity: inactive ? 0.5 : pressed ? 0.85 : 1,
@@ -263,7 +265,7 @@ export function SearchField({ colors, value, onChangeText, placeholder, clearLab
         style={{ flex: 1, minWidth: 0, padding: 0, height: 20, fontSize: ui(14), color: colors.foreground, outlineWidth: 0 }}
       />
       {value.length > 0 ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={clearLabel} hitSlop={8} onPress={() => onChangeText("")}>
+        <Pressable accessibilityRole="button" accessibilityLabel={clearLabel} hitSlop={15} onPress={() => onChangeText("")}>
           <Icon name="X" size={14} color={colors.foregroundMuted} />
         </Pressable>
       ) : null}
@@ -466,7 +468,7 @@ export function CardNote({ colors, text, loading }: { colors: Colors; text: stri
 
 // ---------------------------------------------------------------- triggers
 
-/** Paseo's row kebab (MoreVertical 14, padding 4, radius 4, hover surface2, hitSlop 8). */
+/** Paseo's row kebab (MoreVertical 14, padding 4, radius 4, hover surface2). hitSlop 11: 22pt 内容扩到 44pt 触控（V 批）。 */
 export function KebabButton({ colors, label, onOpen }: { colors: Colors; label: string; onOpen(anchor: LayoutRectangle): void }) {
   const ref = useRef<View>(null);
   const { hovered, hoverProps } = useHover();
@@ -475,7 +477,7 @@ export function KebabButton({ colors, label, onOpen }: { colors: Colors; label: 
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      hitSlop={8}
+      hitSlop={11}
       onPressIn={(event) => event.stopPropagation()}
       onPress={() => void measureAnchor(ref).then((anchor) => anchor && onOpen(anchor))}
       {...hoverProps}

@@ -21,7 +21,7 @@ import type { Team } from "../shared/teams-schema.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { Alert, Button, InputField, KebabButton, PressableRow, RowText, SheetActions, SheetFooter, TextAreaField, ui, useMenu } from "./controls/index.ts";
-import { confirmDialog, errorText, type Colors } from "./controls/native.ts";
+import { confirmDialog, errorText, useHover, type Colors } from "./controls/native.ts";
 import { isRevisionConflict } from "./editors/write-queue.ts";
 import { fmt } from "./editors/form-logic.ts";
 import { blankTeamDraft, buildTeamWriteFields, teamFormError, teamIdError, toTeamDraft, type TeamDraft } from "./editors/team-logic.ts";
@@ -235,24 +235,7 @@ export function TeamsSection({ theme, client, bots }: {
                     {chipRows.map((bot) => {
                       const selected = form.draft.memberIds.includes(bot.id);
                       return (
-                        <Pressable
-                          key={bot.id}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected, disabled: busy }}
-                          disabled={busy}
-                          onPress={() => toggleMember(bot.id)}
-                          style={{
-                            paddingVertical: 4,
-                            paddingHorizontal: 12,
-                            borderRadius: 8,
-                            borderWidth: 1,
-                            borderColor: selected ? colors.accent : colors.border,
-                            backgroundColor: selected ? colors.surface2 : "transparent",
-                            opacity: bot.archived ? 0.6 : 1,
-                          }}
-                        >
-                          <Text numberOfLines={1} style={{ fontSize: 13, color: selected ? colors.foreground : colors.foregroundMuted }}>{bot.label}</Text>
-                        </Pressable>
+                        <MemberChip key={bot.id} colors={colors} bot={bot} selected={selected} busy={busy} onToggle={() => toggleMember(bot.id)} />
                       );
                     })}
                   </View>
@@ -291,6 +274,39 @@ export function TeamsSection({ theme, client, bots }: {
         </Modal.Content>
       </Modal>
     </View>
+  );
+}
+
+/** 成员多选单芯片：V 批 minHeight 32 + hitSlop 6 = 44pt 触控；hover surface2（WIG，状态按项隔离）。 */
+function MemberChip({ colors, bot, selected, busy, onToggle }: {
+  colors: Colors;
+  bot: { id: string; label: string; archived: boolean };
+  selected: boolean;
+  busy: boolean;
+  onToggle(): void;
+}) {
+  const { hovered, hoverProps } = useHover();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected, disabled: busy }}
+      disabled={busy}
+      onPress={onToggle}
+      {...hoverProps}
+      style={{
+        minHeight: 32,
+        justifyContent: "center",
+        paddingVertical: 4,
+        paddingHorizontal: 12,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: selected ? colors.accent : colors.border,
+        backgroundColor: selected || hovered ? colors.surface2 : "transparent",
+        opacity: bot.archived ? 0.6 : 1,
+      }}
+    >
+      <Text numberOfLines={1} style={{ fontSize: 13, color: selected ? colors.foreground : colors.foregroundMuted }}>{bot.label}</Text>
+    </Pressable>
   );
 }
 
