@@ -571,3 +571,78 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
   - P1-6 decisions 消费持久化去重（processed 落盘/paseo-im 写方防重，双保险）
 - **补充裁决并入**：C1 deny 回执「未生效」既有小 bug（decideNow rejected→applied 判断）·C2 **F33 kill-switch 缺失**（permission hook 无 F33 门——加门或 §3.14 明示）·C3 通知限 cls∈{write,sensitive}+频控（防 ask 档读工具刷屏）·P2 respond false 补 rejected 审计/respond 抛错不中断整轮·P2 notifyPermission 先写后 add+Set 淘汰·P2 通知文本清洗 botName/tool·P2 outbox schema 双仓手抄→parity 测试
 - **P2c 状态**：**设计完成（§3.14）、实现回滚、按上清单重做后重启立项**——重做预估=接线修正 4 项+健壮性 6 项（advisor 复核口径已给，重做=半天级）
+
+---
+
+## 11-17 复盘（P1 验收窗口复盘日；只读评估+本节落盘，零代码/零配置改动）
+
+> 基线：HEAD `f3919b6`（P2c 回滚后），工作树净；bots-plus running（ERROR 空）；本节全部数字出自控制面实测（runs/usage/audit/registry/flags.json/relay.json）+ 巡检 v2 schedule 历史（68c0f2c5）+ daemon 日志，口径注明，无推断处标 [INFERENCE]。
+
+### 1. 窗口 7 天健康度（逐日）
+
+| 日期(北京) | Day | 窗口 bot 例行 08:50 | 巡检 v2 09:15 | 控制面摘要 | 判定 |
+|---|---|---|---|---|---|
+| 11-10 | 1 | 无 run（bot 17:30Z 才建档，错过当日槽位） | —（v2 未建） | 无 audit 目录=当日零审计动作 | OK(建窗日) |
+| 11-11 | 2 | done（00:50:26Z） | —（v2 11-13 首跑） | flags.set×4/targets-sync×15/permission.before×1；usage enabled 694（reload 快照） | OK |
+| 11-12 | 3 | done | —（手动验收日：hy4 机器层 12/12） | bots.update×10/flags.set×18/targets-sync×21 | OK |
+| 11-13 | 4 | done | succeeded（Day4/7，WARN LP-1） | targets-sync×2；enabled 126 | OK |
+| 11-14 | 5 | **failed×2**（08:50 主跑 14min 后 Connection error → F18 auto-retry → 09:18 二次同因失败） | failed（Connection error） | propose `card-mwfpveds`（F18 同因固化卡，**设计行为产出**） | WARN(网关) |
+| 11-15 | 6 | failed（Connection error，连败 2→3） | failed（Connection error） | 无 audit 写入（零动作日） | WARN(网关) |
+| 11-16 | 7 | failed（Connection error，连败 3→4） | **无 run 记录（缺口，见下）** | audit 100+ 行=LV/P2c 实验密集（逐行可解释）；P2c 回滚执行；decision.rejected×4=P2c 重放实锤被 fail-closed 拒（已入档） | WARN(网关+巡检缺口+实验活动) |
+| 11-17 | 复盘日 | done（00:50:48Z，连败清零 0） | succeeded（Day8/7，WARN LP-1×2 移交本节 §5.4） | 无 audit 写入 | OK |
+
+- **窗口合计**：4 天全绿、3 天 WARN；**0 FATAL、0 熔断**（连败峰值 4 < max 10，未触停用）、**无意外提案卡**（仅 2 张：F18 同因固化卡+P2b 验证卡，均有因）；审计链 163 行 0 坏行、双发检测 0（巡检 LR-5）。
+- **网关故障根因**：11-14~16 三天 08:50 段 `turn-failed:Connection error (custom-gateway/glm-5.3-flash)`，turn 内重试耗尽（00:50→01:04 共 14min）——与遗留项「custom-gateway Connection error 应切 fallback 勿耗尽重试」同源。守护链全程按设计工作：scheduler stopReason 兜底捕获 ✓ → F18 auto-retry ✓ → 同因二次失败产出固化卡 ✓ → 卡 11-16 被批准（audit decide 06:36Z）→ 11-17 自动恢复 done、连败清零 ✓。
+- **巡检 v2 11-16 09:15 缺口**：schedule 历史（runs_count=4：11-13/14/15/17）无 11-16 记录；该时段 daemon 日志已轮转根因不可考，[INFERENCE] 相邻证据（00:50Z 例行在跑、08:14Z 出现新 daemon log）指向 daemon 重启窗口错过 cron 且无补跑。无数据损失（当日 usage/audit 由 LV 批活动覆盖）。
+
+### 2. F15 数据分析（usage 2320 行 0 坏行；W46=1351 / W47=969）
+
+- **口径**：行为数据=event∈{triggered(48), metric(57)} 共 **105 条**；enabled 2207 条=reload/巡检快照噪声（baseline 剔除后不计分母——usage.ts 已实现，本次复算按此口径跑通）。
+- **逐日行为增量**（triggered/metric）：11-11=10/9，11-12=23/27，11-13=2/1，11-14=3/3，11-15=1/1，11-16=8/16，11-17=1/0。
+
+**高频 TOP（行为条数排序；驱动源标注）**：
+
+| # | flag | 条数 | 构成 | 驱动源 |
+|---|---|---|---|---|
+| 1 | F16+F11 | 37+37 | doctor 自检+审计链校验（chainBrokenAt=null 全绿） | 巡检/self-check（`__doctor__`）——**基建遥测，非用户特性** |
+| 2 | F01 | 9 | bot 更新 metrics（probe 5 + lv 验证 4） | 验收/实验 |
+| 3 | F05 | 8 | 例行触发（7 跑+11-14 auto-retry） | 窗口 bot 例行 |
+| 4 | F25 | 4 | askbot_requested/answered×2 轮 | LV 委派实验 |
+| 5 | F17 | 4 | 停因归因尝试，**0/4 成功**（见 §3） | 网关故障窗口 |
+| 6 | F02/F18/F24/F08 | 2/2/1/1 | bot 增删 2、auto-retry+卡签名 2、teams.create 1、审批 applied 1 | 实验/守护链 |
+
+**全部行为样本来自探针/验收/实验活动，无真实日常使用**——单用户窗口固有局限（03 v1.2 分母告示），TOP 排序=可观测性排序而非用户价值排序。
+
+**零行为样本清单**（7 天 0 触发）：默认开 core/guard F03/F04/F06/F07/F09/F10/F12/F13/F14；渠道 F20/F21/F22/F23；智能 F26/F27/F28/F29/F30/F31/F32/F34。→ **P4 裁剪建议：本窗口不裁任何特性**。零样本对默认关 flag=「未启用」（非无用证据），对默认开 flag=「窗口活动未覆盖」（探针场景天然不触）；裁剪应等真实使用期数据。本轮未做实现层死码扫描，不作死码宣称。
+
+**verdict() 复算**（per week，baseline 剔除+MIN_SAMPLES=8+失败前置判定，按 server/usage.ts 逐条复刻）：
+- W46：唯一非 insufficient=F17 **demote**（3 fail）；其余 22 flag insufficient（启用样本最高 F33=3/F24=2）。
+- W47：F17 demote（1 fail）；其余 insufficient（最高 F24/F25/F33=2）。
+- **结论：无任何 flag 达到可判定样本量**（全窗显式启用操作仅 13 次：F33 5/F24 4/F25 3/F19 1）。四档判定在单用户窗口结构性产出 insufficient（与 03 v1.2 预期一致）；P4 周汇总建议改用「行为量+失败证据」双轨呈现，verdict 仅 failures>0→demote 前置档在单用户下有实义。
+- verdict 语义盲区登记：F17 fail=「停因不可得」是桥的负向结果记录，verdict 将其按特性失败降级——方向正确（桥确实未归因成功）但 reason 文案易误读；P4 前建议区分 guard 类记录器语义（仅建议未改）。
+
+### 3. 拍板项数据
+
+- **F26 手动 dream：0 样本（<8 晋级线未达）** → P3b dream 量化批=「等更多样本」；样本需用户手动使用 /dream 产生（当前 F26 off+零运行痕迹，且 C 批已将 dream apply 挂审批卡，无静默写回风险）。
+- **F17 停因桥：4/4 归因失败**（metric fail=停因不可得）。**根因已定位：observatory-export.json generatedAt=2026-11-11T02:03Z 停更 6 天**（stopReasons 最新条目 11-09；agent-observatory 插件 running 但导出未刷新）——bots+ 侧桥逻辑正常（不可得→降级不阻塞，未阻塞任何 run），对端数据面断供。bridgeHealth 新鲜度检查（`e9713e7`）本可发现 >24h stale，但巡检 v2 用例目录无此项 → 6 天未被发现。登记：①observatory 导出停更诊断（对端，超本仓边界）②巡检 v3 增 bridgeHealth 项。
+- **F22 晨报：0 数据**（OFF 未试点）→ 「等更多样本」；接入前提=短窗试点产信噪比评分（P3b 验收条款），当前无试点计划 → F22 排队等试点决策。
+- **F20/F23（补充）**：行为事件 0（渠道自身无埋点），但链路生产实锤：TG 审批闭环 `card-mwimjlo6`（11-16 02:08 propose→02:30 decide via paseo-im→回执实收）+ outbox/decisions 消费链 11-13 起运行。→ P2 渠道拍板建议：**已接入部分（F20/F23）保留**，P2c 重做（P1×6 spec 在档）待用户令后补齐远程写审批。
+
+### 4. 排期建议（不执行，供拍板）
+
+推荐顺序（门控/数据已核）：
+1. **P2c 重做**（半天级；P1×6+补充裁决 spec 已入档，advisor 口径已给）——渠道价值核心（delegated 写审批解锁），无数据门控，最先。
+2. **V 批 UI 专项：P4 前独立跑（不与 P4 合并）**。理由：①V 批含「实机视觉验收问题归集」=发布前条件，P4（v0.1 发布候选）验收链扫 i18n/UI 面，UI 须先定型；②V 批 2-4 人日 < P4 3-5 人日，小批先行降低 P4 变基；③V 批代码级项（office i18n 接线/44pt/主题/compact 走查）无宿主依赖可即做，实机走查与 LV 视觉验收批（宿主恢复触发）合并执行最省。反对合并：P4 验收是发布门禁，混入走查拉长门禁反馈环。
+3. **专用 routine chat 迁移**（窗口已结束，留守理由解除）——P4 前做：迁移改变 F15 归因口径（routine 走专用 chat 归因更准），应在 P4 固化采集口径与周统计连续性之前完成；增量迁移路径已在（C 批③），窗口 bot 补 routineChatId 一次操作+回归验证，半天级。
+4. **P4 固化**：前置「weeklyStats 剔除 baseline」**已在 usage.ts 实现**（docstring+代码在位，本复盘按该口径复算通过）——execution §7 该前置注记已过时（LP-1 同类漂移，留主线修）。P4 时点在 ①②③ 后，发布候选应含三者成果。
+5. **P3b 余量**：dream 量化=等样本（0/8）；proactive/晨报=等试点决策；router/团队包/跨 host/F34=无数据门控但价值未证实，建议 P4 后按用户优先级排，不与本轮排期捆绑。
+
+**待数据项汇总（如实标注「等更多样本」）**：F26 dream（0/8，需用户手动使用）、F22 信噪比（0，需试点）、F20 审批耗时（渠道埋点缺失）、F17 归因成功率（待对端修复后复验）、F23 拦截/误报率（0 事件）。
+
+### 5. 窗口状态遗留（本节只记录，全部超出复盘边界不动，移交主线）
+
+1. **flags.json 现值 F20/F23/F33/F24/F25 全 on**（LV/P2c 实验遗留；11-13 前生产基线仅 F20/F23）——F33 安全敏感（bot 编排权），P2c 已回滚且无 bot 有效使用 relay → 建议主线拍板是否回退 F33/F24/F25=off。
+2. **F33 relay 未随当前 daemon 实例启动**：relay.json 残留（46549，0600），最后 listening=11-16 15:46Z（pid 884465），当前实例无 relay 行；22:02Z 起 provider-snapshot-manager 对 bots-plus MCP server `ECONNREFUSED 127.0.0.1:46549`。**lv4 会话崩溃循环**：OMP RPC exit 1 ×12（最近 11-17 00:07Z，session `2026-11-16T15-46-27` 反复崩）——lv4 chat 固化注入指向 46549 而 relay 不在。登记：relay 未重启根因诊断 + lv4 会话/配置清理（疑似归档未清固化注入）。
+3. **observatory-export.json 停更 6 天**（见 §3 F17 行）。
+4. **LP-1 文档漂移×2**（巡检 11-17 输出）：execution §7 P2b 节缺 ✅ 注记、P2c 无条目；§4.4 的 P4 前置注记同此——本复盘边界只写本文档，均留主线修。
+5. **巡检 v2 11-16 缺口**（§1）——巡检 v3 建议增 bridgeHealth + schedule 自身 run 连续性检查两项。
