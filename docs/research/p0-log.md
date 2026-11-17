@@ -655,3 +655,12 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **写执行 ❌**：手动循环批准 target 挂起（5 个 requestId 逐个批→agent idle）后 **lv-write-test.txt 未出现**（plugin-data workspace/daemon workspace 全搜无）——**三重未明**：①target 133 字符回复内容（delegated chat 消息读取 API 未明——fetchAgentHistory 返回全 agent 列表）②多轮批准后 target 为何未写（写工具被拒/路径不同/任务理解偏差）③TTL 5min vs 人类 2h 延迟的断裂（**P2c v2 需求**：批准到达→resume interrupted agent——现 respondToPermission 后 target 已过挂起窗）
 - **用户体验断裂实锤**：通知 14:42（北京）→ 决策 16:49（**2h 后**）——5min TTL 与人类响应根本不匹配——**远程批准的 TTL 语义需重设计**（长 TTL+挂起保持+批准触发 resume——P2c v2 核心）
 - **决策拒路径审计 ✅**：`decision.rejected{reason:not-notified-permission}`（防线③工作+决策面文件口径）
+
+---
+
+## P2c 端到端复验（lv6；daemon 0.16.0+SDK 0.16 全栈）
+
+- **通知链 ✅**：lv6 委派 → permission.before（ask_bot sensitive）→ **outbox permission-notify（seq=10、ref=omp:permission 形态 requestId、expiresAt=+5min）** → paseo-im watermark=10 → **TG 投递**
+- **委派链 ✅**：askbot.start → delegated chat `f86ffd9c`（labels 三元组 ✓）→ **28.5s 完成、target 应答 19 字符**（连 list_bots 前置也直通——无挂起）
+- **写执行 ❌ 未明**：lv-write-test2.txt 全盘无——target 19 字符应答内容不可读（fetchAgentHistory API 用法未明——返回全 agent 列表）——**target 是否执行写不可断言**（登记：delegated chat 消息读取方法论待建）
+- **审批行为不一致（登记待查）**：lv2 委派 list_bots 走 question 挂起；lv6 同建直通——omp 档位继承/daemon 0.16 行为差异待查（不影响核心链，P2c 通知照发）
