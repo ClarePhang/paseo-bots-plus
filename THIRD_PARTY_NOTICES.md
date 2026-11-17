@@ -4,7 +4,7 @@
 
 ## 1. oliexe/paseo-bots @ 0.2.0（vendor 快照）
 
-- 来源：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希）；解包存档于 `/home/clare/workspace/clare_workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`（**不入库**——薄引用政策，索引见 workspace `reference/README.md`；本仓不重复拷贝，机制移植时按文件引入并在此登记）。
+- 来源：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希）；解包存档于 本地 workspace 解包存档（`reference/paseo-bots@0.2.0/`，不入库——薄引用政策）（**不入库**——薄引用政策，索引见 workspace `reference/README.md`；本仓不重复拷贝，机制移植时按文件引入并在此登记）。
 - 入库口径（2026-11-12 两仓分工拍板）：上游开源可再获取，**默认不入库**（机制按文件移植）；如出现真实需要（上游消失/离线构建/互导测试需要稳定基线），按 §2 agent-lobby 快照惯例冻结到 `third_party/paseo-bots@0.2.0/` 并在本节登记。当前不快照。
 - 许可：MIT。版权与许可全文如下（原样保留自其 LICENSE）：
 
@@ -52,3 +52,10 @@ SOFTWARE.
 ## 3. nanoMuse（思想来源）
 
 - 许可：GPL-3.0+——**只学机制禁拷码**（记忆文件策略、触发器分类）。THIRD_PARTY_NOTICES 注明思想来源，无代码引入。
+
+## 4. 同生态参考项目（非依赖，设计参考）
+
+| 项目 | 许可证 | 使用方式 |
+| --- | --- | --- |
+| [paseo-im](https://github.com/ClarePhang/paseo-im) | MIT | 同作者姊妹插件：双插件契约文件通信协议（`bots-contract.ts` 单源）与 `server/daemon.ts` 直连先例；本插件消费其审批卡片/通知链 |
+| Paseo 宿主（[getpaseo/cli](https://www.npmjs.com/package/@getpaseo/cli)） | 见其许可 | 运行时宿主：plugin API（manifest/client/server 布局、`@getpaseo/client` DaemonClient）与本插件 SDK 0.16.0 语义对齐的来源 |

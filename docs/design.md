@@ -117,7 +117,7 @@ channels: { telegram: { target: "@clare" } }  # ← F20 开时生效
 
 **身份模型（v1.2，修正 D3 表述；v1.4 路径随存储边界更新）**：**bot = 配置记录**（`registry/<botId>.json`），不是 agent；每 bot 一个**专属 workspace**；每个 **chat = 一个带 `bots-plus.bot=<id>` label 的 agent**；`primaryChatId` 指向主聊天，多聊天（如 routine 结果线程）并存。~~README/01 中"bot=agent"为简写~~（**v1.3 起已废弃**：README D3 行与 01 证据表均已同步修正为"bot=配置记录"）。此模型支撑 F02（工作区）、F25（委派找 chat）、F26/F34（history 归属）。
 
-**存储布局（D5：每 bot 一目录；`$PASEO_HOME` = `/home/clare/.paseo`）**：
+**存储布局（D5：每 bot 一目录；`$PASEO_HOME` = `~/.paseo`）**：
 
 ```text
 $PASEO_HOME/plugin-data/bots-plus/
@@ -304,7 +304,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 ### 3.7 工程结构与规范（D9）
 
 > **落盘位置（v1.2 补充决策）：独立 repo**，下文以 `$BOTS_PLUS_DIR` 指代：
-> `BOTS_PLUS_DIR=/home/clare/clare_oss/paseo/paseo-bots-plus`
+> `BOTS_PLUS_DIR=~/paseo/paseo-bots-plus`
 > 独立 repo 自带 git 历史/发布/回滚（回应 advisor"实验分支无策略"的欠设计点）；工程约定沿用 paseo-plugins 系（不是其子目录）。
 
 ```text
@@ -332,7 +332,7 @@ $BOTS_PLUS_DIR/
 **v1.2 移植成本注记**：① 上游 21 个测试文件是 **vitest**，D9 要求 node:test——移植需转换（估算已含在 P1）；② 插件**运行时翻译**（defineTranslations）在官方文档标 "Unreleased API"——`npm run check:i18n` 先用自管 locales 方案（沿 paseo-im/observatory 的 `shared/locales` 模式），0.15.3 实测通过后才考虑平台翻译 API；③ 上游测试栈与自家门禁差异在 P1 排期。
 
 **环境前置**（已实测存在）：daemon 0.15.3（`paseo daemon status`）、node v24.14.1、paseo CLI、`paseo plugin ls` 可用。
-**授权边界（v1.2 更新）**：实施落在独立 repo `$BOTS_PLUS_DIR`（=`/home/clare/clare_oss/paseo/paseo-bots-plus`，本 workspace 之外；P0 步骤 1 `git init` 创建），P0 启动前需用户授权在该路径创建仓库；运行期数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单）。
+**授权边界（v1.2 更新）**：实施落在独立 repo `$BOTS_PLUS_DIR`（=`~/paseo/paseo-bots-plus`，本 workspace 之外；P0 步骤 1 `git init` 创建），P0 启动前需用户授权在该路径创建仓库；运行期数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单）。
 
 **上游快照 vendor（R9 教训；v1.2 改 npm pack）**：上游无 Releases/tags（landscape §2 / sources/scout-1），**放弃 git clone+找 commit**。程序：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希，可复现）→ 快照现入库于 `third_party/paseo-bots@0.2.0/`（2026-11-13 自研究仓迁入；MIT，保留 LICENSE 与版权声明；原始解包位置=研究仓 `reference/`，已退役）。旁证：本机已装副本源码完整在盘（`~/.paseo/plugins/paseo-bots/…/node_modules/@oliexe/paseo-bots`，advisor 审查已核实——更正 local-baseline 此前"安装目录为空"的误判）。
 

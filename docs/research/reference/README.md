@@ -9,4 +9,4 @@
 
 规则：新增参考/依赖 = 主仓 `third_party/<name>@<version>/` 快照入库 + 登记（`third_party/README.md` 表行 + `THIRD_PARTY_NOTICES.md`）；本索引只记位置与用途。
 
-两仓分工（迁移后修订）：研究仓已退役并全量迁入主仓 `docs/research/`；主仓（`/home/clare/clare_oss/paseo/paseo-bots-plus`）=设计/规划/文档/代码/落地单一场所，第三方依赖冻结按 `third_party/<name>@<version>/` 惯例入库并登记。
+两仓分工（迁移后修订）：研究仓已退役并全量迁入主仓 `docs/research/`；主仓（`~/paseo/paseo-bots-plus`）=设计/规划/文档/代码/落地单一场所，第三方依赖冻结按 `third_party/<name>@<version>/` 惯例入库并登记。

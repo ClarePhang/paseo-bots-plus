@@ -4,11 +4,11 @@
 
 ## 对象与路径
 
-- 代码：`/home/clare/clare_oss/paseo/paseo-bots-plus`（P2 commit 423dc22；P0/P1 在先期 commits cb0aa98/0f3fde6/71ddd62）
-- paseo-im：`/home/clare/clare_oss/paseo/paseo-im`（契约 commit 75462d7）
-- agent-observatory：`/home/clare/clare_oss/paseo/paseo-plugins/agent-observatory`（契约 commit c613d0e）
-- 设计文档（权威）：`/home/clare/workspace/clare_workspace/research/paseo-bots-plus/`（02-design §3.1-3.8 / 03-flags-matrix / 04-execution §7 / p0-log）
-- 上游 vendor 参照：`/home/clare/workspace/clare_workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`
+- 代码：`~/paseo/paseo-bots-plus`（P2 commit 423dc22；P0/P1 在先期 commits cb0aa98/0f3fde6/71ddd62）
+- paseo-im：`~/paseo/paseo-im`（契约 commit 75462d7）
+- agent-observatory：`~/paseo/paseo-plugins/agent-observatory`（契约 commit c613d0e）
+- 设计文档（权威）：`~/workspace/research/paseo-bots-plus/`（02-design §3.1-3.8 / 03-flags-matrix / 04-execution §7 / p0-log）
+- 上游 vendor 参照：`~/workspace/research/paseo-bots-plus/reference/paseo-bots@0.2.0/`
 - 活体状态：`~/.paseo/plugin-data/bots-plus/`、`~/.paseo/plugin-data/bots-contract/`
 - 约束背景：P1 7 天验收窗口运行中（11-10 启动），插件带生产流量，11-11 08:50 首跑已 done
 

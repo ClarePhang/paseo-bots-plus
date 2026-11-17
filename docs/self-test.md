@@ -147,7 +147,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 ### 9.1 LV-A 实机验收执行（2026-11-12，paseo web app.paseo.sh + 浏览器自动化）
 
-> 通道：browser 驱动 app.paseo.sh（已登录 srv_8cYWGip_vLrO）；证据=截图判读+DOM snapshot。执行时生产基线=`dbc79f0`。
+> 通道：browser 驱动 app.paseo.sh（已登录 <host-id>）；证据=截图判读+DOM snapshot。执行时生产基线=`dbc79f0`。
 
 | 用例 | 结果 | 证据/明细 |
 |---|---|---|
@@ -231,7 +231,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 ### 9.5 LV-A F25 ask_bot 自测/自验收（2026-11-12，浏览器宿主恢复触发；只读）
 
-> 触发：移交节「LV 视觉验收批（浏览器宿主恢复）」+ 用户「继续」指令。基线 HEAD `d9dba7a`（`321cd9c` F25 + `d9dba7a` rpc-smoke script），工作树净，生产 19 RPC running、F33 off=零端口。通道=paseo web `app.paseo.sh`（host `srv_8cYWGip_vLrO`）+ browser automation MCP；载体=截图判读+DOM snapshot 双证（规则 12）+ RPC/文件系统交叉。
+> 触发：移交节「LV 视觉验收批（浏览器宿主恢复）」+ 用户「继续」指令。基线 HEAD `d9dba7a`（`321cd9c` F25 + `d9dba7a` rpc-smoke script），工作树净，生产 19 RPC running、F33 off=零端口。通道=paseo web `app.paseo.sh`（host `<host-id>`）+ browser automation MCP；载体=截图判读+DOM snapshot 双证（规则 12）+ RPC/文件系统交叉。
 > **上下文吸收**：impl 2 `86cbc52b` 会话（F25 全量实现 `59bef90d` → advisor-2 NO-GO(1 P0+2 P1+8 P2) → 修复 → GO(G1..G4) → 复核闭环 `321cd9c`）+ design §3.10 三态门/委派机制 + execution §7 P3 验收条款 + self-test §9.4 待补清单。
 > **范围**：F25 的 UI 门控/安全面（**只读 LV-A**）。「实机 ask_bot 全链路」=开工项（需改生产 flags+reload+真实委派），触及红线，本轮不执行、待用户单独授权。
 

@@ -5,9 +5,9 @@
 ## 守护进程
 
 ```
-home: /home/clare/.paseo   pid: 652   listen: 127.0.0.1:6767   serverId: srv_8cYWGip_vLrO
-hostname: LAPTOP-FNUBRU2L   daemonVersion: 0.15.3
-daemonNode: /home/clare/.nvm/versions/node/v24.14.1/bin/node   startedAt: 2026-11-09T10:51:43Z
+home: ~/.paseo   pid: 652   listen: 127.0.0.1:6767   serverId: <host-id>
+hostname: <hostname>   daemonVersion: 0.15.3
+daemonNode: ~/.nvm/versions/node/v24.14.1/bin/node   startedAt: 2026-11-09T10:51:43Z
 providers（节选）: pi available=true / omp available=true
 ```
 
@@ -19,9 +19,9 @@ providers（节选）: pi available=true / omp available=true
 |---|---|---|---|
 | **paseo-bots** | **disabled** | npm:@oliexe/paseo-bots **0.2.0** | `~/.paseo/plugins/paseo-bots/6d75409e-a85d-462b-9343-55a52c1ae673/node_modules/@oliexe/paseo-bots`（**v1.2 更正：源码完整在盘**——LICENSE/client/server/shared/index.* 等；早期本档"安装目录为空"系 find 过滤器 `-not -path '*/node_modules/*'` 误排除了包本体，advisor 审查已核实并据此给出文件：行号级引用） |
 | **lobby**（=linmh8/agent-lobby） | **running** | plugins.paseo.sh/linmh8/agent-lobby @ e23536c1 | `~/.paseo/plugins/lobby/a3d7201d-be0b-42df-a5cd-be0f6e06ff20/checkout`（**上游已删库，此为唯一完整副本**） |
-| agent-observatory（自研） | running | 本地源码 | `/home/clare/clare_oss/paseo/paseo-plugins/agent-observatory` |
-| paseo-im（自研） | running | 本地源码 | `/home/clare/clare_oss/paseo/paseo-im` |
-| paseo-prompt-kit（自研） | running | 本地源码 | `/home/clare/clare_oss/paseo/paseo-prompt-kit` |
+| agent-observatory（自研） | running | 本地源码 | `~/paseo/paseo-plugins/agent-observatory` |
+| paseo-im（自研） | running | 本地源码 | `~/paseo/paseo-im` |
+| paseo-prompt-kit（自研） | running | 本地源码 | `~/paseo/paseo-prompt-kit` |
 | vivid-activity（自研） | running | `~/.paseo/vivid-activity-install`（源码 `…/paseo-plugins/vivid-activity`） | — |
 
 复现：`paseo plugin ls`
@@ -36,7 +36,7 @@ providers（节选）: pi available=true / omp available=true
 - 规模（wc -l TOP）：office-model.ts 1200 / pixel.test.ts 1059 / office.tsx 1041 / office-model.test.ts 876 / pixel/props.ts 770 / exchanges.ts 630 / crew-view.tsx 560 …；`tests/` 含 pixel/office-model/scene-model/chat-model/exchanges/feed-hub 六个测试文件
 - 资源治理：每连接至多 8 个 timeline 订阅、多视图共享、隐藏页零定时器/订阅/请求；要求 Paseo ≥0.11.2
 
-### paseo-im（`/home/clare/clare_oss/paseo/paseo-im`，MIT）
+### paseo-im（`~/paseo/paseo-im`，MIT）
 
 - 定位（README 原文要点）："把 12 个 IM 渠道接入 Paseo agent：飞书、微信、钉钉、企业微信智能机器人、企业微信自建应用、QQ、Slack、Telegram、Discord、WhatsApp、iMessage、Matrix。IM 消息进来 → 桥接到绑定的 Paseo agent → 回复以渠道原生形态送回"
 - 实机状态：QQ/Telegram/微信 ✅ 实机验收；其余 9 渠道适配器+单测齐备

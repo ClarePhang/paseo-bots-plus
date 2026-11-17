@@ -1,0 +1,30 @@
+# 贡献指南（CONTRIBUTING）
+
+感谢参与 paseo-bots-plus 共建。本项目是 [Paseo](https://paseo.sh) 的多 agent 批量编排插件：把 Paseo agent 当作一等 bot 资源，提供批量创建/委派/审批/例行任务与审计链。人类与 agent 贡献者同样欢迎（agent 约定见 [AGENTS.md](./AGENTS.md)）。
+
+## 环境搭建
+
+- Node ≥ 22.18（项目使用 strip-only 直跑 TS）
+- `npm install`
+- 本地 Paseo daemon（`paseo daemon status` 可达）；0.16.0 语义对齐（见 THIRD_PARTY_NOTICES 上游快照节）
+
+## 门禁（每个 PR 必须全绿）
+
+```sh
+npm run typecheck                    # 双侧 tsc（server + client）
+npm test                             # 全量测试（node --test，基线 331+）
+npm run design-check                 # 设计断言（红线自检）
+node scripts/check-i18n.mjs          # i18n 键集一致（zh-CN ⇄ en）
+node scripts/check-redaction.mjs     # 脱敏守卫（真实 ID/本机路径/内部名零命中）
+```
+
+## 工程约定
+
+- **契约单源**：`shared/bots-contract.ts` 是双插件（bots-plus ⇄ paseo-im）通信契约的唯一事实来源；改契约必须双侧同步并在 PR 说明。
+- **审计先于动作**：所有 mutation 先写审计行再执行（`server/audit.ts` 哈希链）。
+- **flag 门禁**：新能力一律带 flag（`shared/flags.ts` 矩阵），默认关闭灰度。
+- 文档：行为变更同步 `docs/design.md`；踩坑沉淀 `docs/research/p0-log.md` 对应节。
+
+## 提交规范
+
+Conventional Commits（`feat:`/`fix:`/`test:`/`chore:`/`docs:`）；实机 bug 修复三件套：代码 + 回归测试 + p0-log 沉淀。

@@ -10,7 +10,7 @@
 
 ## 步骤 1 · 建独立 repo + 骨架 ✅（2026-11-10）
 
-- `$BOTS_PLUS_DIR` = /home/clare/clare_oss/paseo/paseo-bots-plus：`git init -b main` + MIT LICENSE + .gitignore
+- `$BOTS_PLUS_DIR` = ~/paseo/paseo-bots-plus：`git init -b main` + MIT LICENSE + .gitignore
 - 骨架：双入口 stub（index.server.ts / index.client.tsx，contribute→cleanup）、双 tsconfig（NodeNext/ES2023/allowImportingTsExtensions，沿 paseo-im 模板）、package.json（devDeps 对齐 paseo-im：@getpaseo/plugin|client 0.15.2、ts ^5.9.3、zod ^4.4.3）、`docs/flags.md`（母本=03，34 行）、目录 server/client/shared/tests/docs/locales
 - 验证证据：
   - `npm install`：318 packages
@@ -43,7 +43,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - 新增：server/executor.ts（provisionPrimaryChat：workspaces.create(directory source)→agents.create(合成 provider/model+labels+bots-plus.bot)）、server/policy-gate.ts（classify/whitelisted/decision）、server/daemon-client.ts（直连+sharedConnection）、shared/contracts 增 `bots.send`（skeleton 第 12 法）
 - index.server：bots.create 幂等建主聊天、bots.send（provision→send）、agent.permission.before 钩子（分类→审计→白名单 read 自动 allow，respondToPermission 经 sharedConnection）
 - 实机证据（scripts/spike-2-daemon.ts）：
-  - `[spike②] daemon 直连成功 serverId: srv_8cYWGip_vLrO`
+  - `[spike②] daemon 直连成功 serverId: <host-id>`
   - `[skeleton] workspaceId: wks_32c1c78658706bb6` / `primaryChatId: 12777535-ecaa-4b54-91b1-c46baf1a00b1`
   - `[spike⑤] label 枚举到 bot chats: ['12777535-…']`（agents.list filter.labels）
   - `[spike②⑤] prompt 已投递`（omp/custom-gateway/glm-5.3-flash；往返在 agent timeline 可见）
@@ -455,7 +455,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 
 > 用户「继续」指令：总结吸收 impl 2 `86cbc52b` 上下文，用 paseo web `app.paseo.sh` browser 自测/自验收 F25 ask_bot。接手基线不变：HEAD `d9dba7a`、生产 19 RPC running、F33 off=零端口。
 
-- **宿主恢复实证**：browser automation host 本次会话在线（new_tab/snapshot/screenshot/click 均成功，URL 落 `srv_8cYWGip_vLrO`）——此前「hosts=0」指 fleet destination hosts，与浏览器 automation host 非同一概念。**但稳定性仍差**：4 次二次断连（截图/DOM 时刻失联），new_tab 重建即恢复、登录态在 profile；= self-test §9.1/§9.4 V 批第 6 项再实证。
+- **宿主恢复实证**：browser automation host 本次会话在线（new_tab/snapshot/screenshot/click 均成功，URL 落 `<host-id>`）——此前「hosts=0」指 fleet destination hosts，与浏览器 automation host 非同一概念。**但稳定性仍差**：4 次二次断连（截图/DOM 时刻失联），new_tab 重建即恢复、登录态在 profile；= self-test §9.1/§9.4 V 批第 6 项再实证。
 - **上下文吸收**：impl 2 `86cbc52b` 会话——F25 全量实现 `59bef90d`（askbot.ts/executor/policy-gate/relay，267→269 tests）→ advisor-2 NO-GO(1 P0+2 P1+8 P2) → 修复 → GO(G1..G4，agentId 派生 v4/协议 schema 实证) → 复核闭环 `321cd9c`；验收条款=execution §7 P3（delegated 写审计 `botId=target`+`writeOccurred`、三 provider 各一次）。三态门口径=design §3.10。
 - **只读 LV-A 结果（4/4 PASS + 1 SKIP，0 缺陷，详见 self-test §9.5）**：
   - 三态门 UI 门控 ✅——Flags 设置页 F24「依赖未满足: F33」/ F25「依赖未满足: F24」锁定灰显 + fail-closed 文案；RPC `flags.list` 逐行印证 F33/F24/F25 全 false（生产 `flags.json` 仅 `F20/F23=true`）。

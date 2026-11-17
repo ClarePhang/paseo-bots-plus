@@ -267,7 +267,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 
 **成本注记**：上游测试 vitest→node:test 转换、i18n Unreleased API、`build` 字段（沿 paseo-im npm ci 模式）已记入 §3.7。
 
-**v1.2 补充决策（同日，用户拍板）**：插件落盘**独立 repo** `$BOTS_PLUS_DIR`=/home/clare/clare_oss/paseo/paseo-bots-plus（非 paseo-plugins 单仓子目录）。理由：独立 git 历史/发布/回滚（顺带回应 advisor"实验分支无策略"欠设计点）；工程约定仍沿 paseo-plugins 系（node:test、i18n、双 tsconfig）。P0 步骤 1 改为 `git init` 建仓；授权边界与 README D9/下一步同步更新。
+**v1.2 补充决策（同日，用户拍板）**：插件落盘**独立 repo** `$BOTS_PLUS_DIR`=~/paseo/paseo-bots-plus（非 paseo-plugins 单仓子目录）。理由：独立 git 历史/发布/回滚（顺带回应 advisor"实验分支无策略"欠设计点）；工程约定仍沿 paseo-plugins 系（node:test、i18n、双 tsconfig）。P0 步骤 1 改为 `git init` 建仓；授权边界与 README D9/下一步同步更新。
 
 ---
 

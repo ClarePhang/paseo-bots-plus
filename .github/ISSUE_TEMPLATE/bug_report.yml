@@ -1,0 +1,45 @@
+name: Bug 报告
+description: 报告 paseo-bots-plus 的缺陷或异常行为
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢报告。请先确认：已跑最新 main、`npm run typecheck && npm test` 全绿环境下仍可复现。
+        **脱敏提醒**：不要粘贴真实 chatId / 卡片 id / daemon serverId / 本机绝对路径。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 期望行为 vs 实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 配置 …
+        2. 触发 …
+        3. 观察 …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响面
+      options:
+        - scheduler / 例行任务
+        - 审批链（approvals / decisions）
+        - 委派链（delegated chat）
+        - 审计链（audit / doctor）
+        - webhook（F21）
+        - client 设置页 / office 视图
+        - 其它
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 证据
+      description: 审计行（脱敏后）/ 测试输出 / 截图
