@@ -121,7 +121,7 @@ graph LR
 
 **回退检查点（v1.2 重定义）**：spike ①或② fail → 回退 **"fork + 0.15 移植"**（升 SDK、修 timeline、换 node:test，另估 3–5 人日，非"先跑"；fork 的真实理由是无 flag 体系/单文档存储/无 CI——兼容理由已被旧钩子 alias 存续削弱）。
 
-### P1（6–9 人日）——核心环 ✅ 实施完成，经 A/B/C/D 修复批（顾问审查 pipeline）收敛；窗口 Day 4+ 验证中（至 11-17 复盘）
+### P1（6–9 人日）——核心环 ✅ 实施完成，经 A/B/C/D 修复批（顾问审查 pipeline）收敛；窗口 11-17 复盘完成：4 天全绿+3 天网关 WARN（异常期标注），连败清零自动恢复——守护链全程按设计工作
 
 scheduler（铁律 1–5 + 熔断）→ memory（MEMORY.md ≤200 行 + 聊天日志 + **undo journal `journal/<botId>.ndjson` KEEP=200**（v1.4 起在控制面，bot cwd 外））→ approvals/policyGate（**按 v1.3 时序实现：插件只应答权限**）→ audit → library（SHA 评审门）→ `/learn`。**终审约束（v1.4）**：turn.after/R13 对账的写类扫描**复用 policyGate 同一分类表且覆盖整个 turn**（SDK history 分页取全）。
 **验收**：daily routine 连跑 7 天零堆积；人工触发熔断（连败 10 次）自动停用+提案卡；审计 JSONL 可回放一次完整动作链；`/learn` 产出的技能默认关、评审后可开；**"先写后失败"用例→不自动重试（writeOccurred 置位），含三个变体：未经预批的写工具（permission.before 置位）、F09 预批写工具（permission.after/history 兜底置位）、静默丢 turn.after（R13 对账兜底置位）**；**每个默认开 flag 的采集器存在且能写出 metric 事件**。
@@ -167,7 +167,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 7. 实机视觉验收问题清单归集（用户 App 验收反馈统一入口）
 **预估**：2-4 人日（清单级联合并后定）。**红线九条+⑩ 全程适用。**
 
-### P3（v1.6 拆分 P3a/P3b；来源：proposals-p3.md 排期节，advisor 裁定）——智能环（全部默认关）—— **P3a ✅ 三线闭环（F33 spike `9abea96` + F25 ask_bot `321cd9c` + F24 teams `aea891c` + F24-UI 编辑卡 `95bda0a`：生产 23 RPC 注册、F33 off=零端口、advisor-2 各轮 GO）；P3b 前置件批 ✅（`fb91906`：routines.status/runs.tail RPC+稿二 A 道具状态+C 公告板，2026-11-13）；P3b 余量（dream 量化/晨报/router/团队包/跨 host/F34）数据门控=11-17 复盘**
+### P3（v1.6 拆分 P3a/P3b；来源：proposals-p3.md 排期节，advisor 裁定）——智能环（全部默认关）—— **P3a ✅ 三线闭环+编辑卡（`9abea96`/`321cd9c`/`aea891c`/`95bda0a`）+设置页 UX §3.12（`4409a98`+`b10fd17`）；P3b 前置件批 ✅（`fb91906`）；**P2b ✅ 两步全交付**（第一步 outbox 通知 `dd2fabf`/第二步 decisions 远程审批 `d3f07ab`+`5ad3318`+第 24 RPC `1358ed0`+pairing `857be33`——TG 端到端实收+审计三行实锤）；**P2c ⏸️ 设计完成实现回滚**（§3.14+P1×6 重做 spec 在档 `f3919b6`，advisor 终裁 NO-GO/回滚已执行——重做待重启立项）；P3b 余量=dream 量化/晨报等数据门控项（11-17 复盘：F26 0/8、F22 0 试点——等样本/试点决策）**
 
 **P3a（7-10 人日，无数据前置，可先做）**：F33 relay 子系统（streamable HTTP MCP server+每 chat HMAC token+端口持久化，2-3d）+ 三 provider 真实工具调用 spike + OMP ask 档审批语义 spike（go/no-go）→ F24（teams 存储/RPC/roster + F24 team room 办公室映射——**新设计项**，bot 级办公室已于加速计划落地；design §3.9.2 修正记录）→ F25（ask_bot/check_chat 工具+toolPolicy 预批+显式分类表+运行期归属 Map+多轮续聊+office role 扩展；设计=design §3.10）+ 稿二方案 A（道具状态扩展 0.5d，前置 `routines.status`）。
 **P3b（6-8 人日，数据门控=等 11-17 复盘 F15/F26 样本）**：dream（4 阶段+90 天+量化对比：固化前后 15 任务对照，沿 opendreams eval 方法）→ proactive（triage+晨报，跨设备去重）→ router → 团队包 → 跨 host → **F34 /nightmare（手动）**+ 稿二方案 C（公告板 1-2d，前置 `runs.tail`=第 17 RPC）。**F26 按 D-1 选项 1 检查 F15 手动样本（≥8 次）后晋级默认开**。
@@ -188,7 +188,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 **推荐顺序**：F33 spike（OMP 审批语义 go/no-go + relay 三 provider 实证）→ F24 → F25 → 稿二 A → P2b（授权设计先行）→ 稿二 C。
 **批注待办（v1.6）→ ✅ 已落**：`docs/flags.md` 随 F25 `321cd9c` 更新——F25 行 metrics=askbot_requested/answered/timeout/perm-wait；F24/F25/F33 关闭后行为列在位（2026-11-12 验收轮 grep 核验）。
 
-### P4（3–5 人日）——固化—— 未启动；前置：weeklyStats 剔除 baseline（advisor 记录的基线膨胀）；收口清单含 i18n 完整性、client 纯函数测试、44pt 触控；**timeline 路线已实测 NO-GO 关闭（2026-11-11 spike，design §3.9 v1.5.2）——不再占 P4 工时**；UI 吸收已拆 U 批（不在此批）
+### P4（3–5 人日）——固化—— 未启动；前置「weeklyStats 剔除 baseline」✅ 已实现（11-17 复盘复算按该口径跑通——execution 本注记原过时已修）；收口清单含 i18n 完整性、client 纯函数测试、44pt 触控；**timeline 路线已实测 NO-GO 关闭（2026-11-11 spike，design §3.9 v1.5.2）——不再占 P4 工时**；UI 吸收已拆 U 批（不在此批）
 
 用量数据（F15）周汇总 → 晋级/降级/裁剪清单提案卡 → 文档（OVERVIEW.md 按 paseo 插件发布契约）→ i18n 完整性 → v0.1 发布候选（npm + registry，requirements 按 §3.7 的 `paseo-plugin.json`）。
 **验收**：TOP 高频特性清单 + 裁剪清单成形；`npm run typecheck && npm test && paseo plugin ls` 全绿。
