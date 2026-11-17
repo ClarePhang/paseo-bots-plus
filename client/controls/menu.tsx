@@ -188,7 +188,8 @@ function MenuRow({ colors, entry, compact, onClose }: { colors: Colors; entry: E
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: compact ? 40 : 28,
+        // V 批 44pt：compact=触控面（底 sheet），行高 40→44。
+        minHeight: compact ? 44 : 28,
         marginHorizontal: 4,
         paddingHorizontal: 8,
         paddingVertical: 4,

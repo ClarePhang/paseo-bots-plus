@@ -14,7 +14,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Modal, SettingsCard } from "@getpaseo/plugin/client/ui";
 import { Button, InputField, KebabButton, PressableRow, SectionMeta, SheetActions, SheetFooter, StatusBadge, TextAreaField, ui, useMenu } from "../controls/index.ts";
-import { confirmDialog, type Colors } from "../controls/native.ts";
+import { confirmDialog, useHover, type Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
 import {
   ROUTINES_MAX,
@@ -214,7 +214,8 @@ function ScheduleForm({ colors, draft, onDraft }: { colors: Colors; draft: Routi
   );
 }
 
-/** 多选生效日 chips（daily.weekdays；空=永不触发，列表行描述会显示为无日）。 */
+/** 多选生效日 chips（daily.weekdays；空=永不触发，列表行描述会显示为无日）。
+ *  V 批：minHeight 32 + hitSlop 6 = 44pt 触控；hover surface2（WIG，状态按项隔离）。 */
 function WeekdayChips({ colors, selected, options, onToggle }: {
   colors: Colors;
   selected: readonly number[];
@@ -223,29 +224,40 @@ function WeekdayChips({ colors, selected, options, onToggle }: {
 }) {
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {options.map((option) => {
-        const active = selected.includes(option.value);
-        return (
-          <Pressable
-            key={option.value}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-            onPress={() => onToggle(option.value)}
-            style={{
-              width: 36,
-              alignItems: "center",
-              paddingVertical: 4,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: active ? colors.accent : colors.border,
-              backgroundColor: active ? colors.surface2 : "transparent",
-            }}
-          >
-            <Text style={{ fontSize: 13, color: active ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
-          </Pressable>
-        );
-      })}
+      {options.map((option) => (
+        <WeekdayChip key={option.value} colors={colors} option={option} active={selected.includes(option.value)} onToggle={onToggle} />
+      ))}
     </View>
+  );
+}
+
+function WeekdayChip({ colors, option, active, onToggle }: {
+  colors: Colors;
+  option: { value: number; label: string };
+  active: boolean;
+  onToggle(day: number): void;
+}) {
+  const { hovered, hoverProps } = useHover();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      onPress={() => onToggle(option.value)}
+      {...hoverProps}
+      style={{
+        width: 36,
+        minHeight: 32,
+        justifyContent: "center",
+        alignItems: "center",
+        paddingVertical: 4,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: active ? colors.accent : colors.border,
+        backgroundColor: active || hovered ? colors.surface2 : "transparent",
+      }}
+    >
+      <Text style={{ fontSize: 13, color: active ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
+    </Pressable>
   );
 }
 

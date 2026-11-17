@@ -742,7 +742,8 @@ function Board({
                 (entry.circuit ? t("office.a11y.join") + fmt(t("office.board.circuit"), { count: entry.failures }) : "")
               }
               onPress={() => onOpen({ botId: entry.botId, routineId: entry.routineId, name: `${nameOf(entry.botId)} · ${entry.routineId}` })}
-              style={{ minHeight: 36, justifyContent: "center" }}
+              // V 批 44pt：贴条触控行 36→44（同列表行口径）。
+              style={{ minHeight: 44, justifyContent: "center" }}
             >
               <View
                 style={{

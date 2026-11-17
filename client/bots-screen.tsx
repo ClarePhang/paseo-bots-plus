@@ -35,10 +35,13 @@ import {
 import { Avatar } from "./avatar.tsx";
 import { TeamsSection } from "./teams-editor.tsx";
 import { Button, InputField, MenuProvider, SearchField, StatusBadge } from "./controls/index.ts";
-import { nativeTokens } from "./controls/native.ts";
+import { nativeTokens, useHover } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 const pollMs = 5_000;
+
+/** bots.list 行投影（SDK z.input 侧）——卡片只消费列表行字段（teams-editor BotRow 同法）。 */
+type BotListRow = RpcOutput<typeof botsListRpc>["bots"][number];
 
 /** R 批 ③：等 daemon 懒发现完成的上限；超时按已得数据落定（字段退自由文本）。 */
 const CATALOG_WAIT_TIMEOUT_MS = 15_000;
@@ -102,21 +105,58 @@ interface SectionSpec {
 }
 
 function Chip({ theme, label, selected, onPress }: { theme: PluginScreenProps["theme"]; label: string; selected: boolean; onPress(): void }) {
+  // V 批：hitSlop 9（26pt 内容→44pt 触控）+ hover surface1（WIG）。
+  const { hovered, hoverProps } = useHover();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
+      {...hoverProps}
+      hitSlop={9}
       style={{
         borderRadius: 999,
         borderWidth: 1,
         borderColor: selected ? theme.colors.accent : theme.colors.border,
-        backgroundColor: selected ? theme.colors.accent : "transparent",
+        backgroundColor: selected ? theme.colors.accent : hovered ? theme.colors.surface1 : "transparent",
         paddingVertical: 4,
         paddingHorizontal: 10,
       }}
     >
       <Text style={{ color: selected ? theme.colors.accentForeground : theme.colors.foregroundMuted, fontSize: 12 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** 头部入口行（审批/Doctor）：V 批 minHeight 44 触控 + hover/pressed surface1（WIG）。 */
+function EntryRow({ theme, icon, tint, label, onPress, active }: {
+  theme: PluginScreenProps["theme"];
+  icon: string;
+  tint: string;
+  label: string;
+  onPress(): void;
+  /** 常亮底（待审批 >0 的 surface1）。 */
+  active?: boolean;
+}) {
+  const { hovered, hoverProps } = useHover();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      {...hoverProps}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        backgroundColor: active || hovered || pressed ? theme.colors.surface1 : "transparent",
+        borderRadius: 10,
+        padding: 10,
+        minHeight: 44,
+      })}
+    >
+      <Icon name={icon} size={16} color={tint} />
+      <Text style={{ color: tint, fontSize: 14 }}>{label}</Text>
     </Pressable>
   );
 }
@@ -195,24 +235,21 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
   return (
     <MenuProvider colors={theme.colors} compact={layout.compact}>
       <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
-      <Pressable
-        accessibilityRole="button"
+      <EntryRow
+        theme={theme}
+        icon="ShieldCheck"
+        tint={pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted}
+        label={pendingCount > 0 ? fmt(t("bots.pending.count"), { count: pendingCount }) : t("bots.pending.none")}
+        active={pendingCount > 0}
         onPress={() => client.openScreen({ screenId: "approvals" })}
-        style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: pendingCount > 0 ? theme.colors.surface1 : "transparent", borderRadius: 10, padding: 10 }}
-      >
-        <Icon name="ShieldCheck" size={16} color={pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted} />
-        <Text style={{ color: pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 14 }}>
-          {pendingCount > 0 ? fmt(t("bots.pending.count"), { count: pendingCount }) : t("bots.pending.none")}
-        </Text>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
+      />
+      <EntryRow
+        theme={theme}
+        icon="Stethoscope"
+        tint={theme.colors.foregroundMuted}
+        label={t("bots.doctorEntry")}
         onPress={() => client.openScreen({ screenId: "doctor" })}
-        style={{ flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 10, padding: 10 }}
-      >
-        <Icon name="Stethoscope" size={16} color={theme.colors.foregroundMuted} />
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{t("bots.doctorEntry")}</Text>
-      </Pressable>
+      />
       {f24On ? <TeamsSection theme={theme} client={client} bots={sorted} /> : null}
       {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
       {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
@@ -221,31 +258,15 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
         const flagsOn = Object.values(bot.effectiveFlags).filter(Boolean).length;
         const unmet = Object.keys(bot.unmetRequires);
         return (
-          <Pressable
+          <BotCard
             key={bot.id}
-            accessibilityRole="button"
+            theme={theme}
+            bot={bot}
+            flagsOn={flagsOn}
+            flagsLine={fmt(t("bots.flagsOn"), { on: flagsOn, total: FLAGS.length })}
+            unmetLine={unmet.length > 0 ? fmt(t("bots.missingRequires"), { count: unmet.length }) : null}
             onPress={() => client.openScreen({ screenId: "bot-detail", params: { botId: bot.id } })}
-            style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 4 }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              {/* U 批 ⑦：bot 卡片头像渲染器（确定性 seed→sprite；imageUrl 优先）。
-                  R 批 ④a：dark 由主题明暗判定（nativeTokens 的 surface0 亮度，缓存）。 */}
-              <Avatar avatar={bot.avatar} size={40} dark={nativeTokens(theme.colors).dark} />
-              <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600", flexShrink: 1 }}>{bot.title || bot.name}</Text>
-              {bot.archived ? (
-                <Text style={{ color: theme.colors.statusDanger, fontSize: 11, borderWidth: 1, borderColor: theme.colors.statusDanger, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>{t("bots.archivedBadge")}</Text>
-              ) : null}
-            </View>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{bot.id} · {bot.name}</Text>
-            <View style={{ flexDirection: "row", gap: 14, marginTop: 2 }}>
-              <Text style={{ color: flagsOn > 0 ? theme.colors.statusSuccess : theme.colors.foregroundMuted, fontSize: 12 }}>
-                {fmt(t("bots.flagsOn"), { on: flagsOn, total: FLAGS.length })}
-              </Text>
-              {unmet.length > 0 ? (
-                <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.missingRequires"), { count: unmet.length })}</Text>
-              ) : null}
-            </View>
-          </Pressable>
+          />
         );
       })}
       {!bots.loading && sorted.length === 0 && !bots.error ? (
@@ -253,6 +274,47 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
       ) : null}
       </ScrollView>
     </MenuProvider>
+  );
+}
+
+/** bot 卡片（列表行）：V 批 hover/pressed surface2 + 无障碍名=显示名（WIG）；
+ *  触控面由内容高度（avatar 40 + padding 12）自然 ≥44pt。 */
+function BotCard({ theme, bot, flagsOn, flagsLine, unmetLine, onPress }: {
+  theme: PluginScreenProps["theme"];
+  bot: BotListRow;
+  flagsOn: number;
+  flagsLine: string;
+  unmetLine: string | null;
+  onPress(): void;
+}) {
+  const { hovered, hoverProps } = useHover();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={bot.title || bot.name}
+      onPress={onPress}
+      {...hoverProps}
+      style={({ pressed }) => ({ backgroundColor: hovered || pressed ? theme.colors.surface2 : theme.colors.surface1, borderRadius: 10, padding: 12, gap: 4 })}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {/* U 批 ⑦：bot 卡片头像渲染器（确定性 seed→sprite；imageUrl 优先）。
+            R 批 ④a：dark 由主题明暗判定（nativeTokens 的 surface0 亮度，缓存）。 */}
+        <Avatar avatar={bot.avatar} size={40} dark={nativeTokens(theme.colors).dark} />
+        <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600", flexShrink: 1 }}>{bot.title || bot.name}</Text>
+        {bot.archived ? (
+          <Text style={{ color: theme.colors.statusDanger, fontSize: 11, borderWidth: 1, borderColor: theme.colors.statusDanger, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>{t("bots.archivedBadge")}</Text>
+        ) : null}
+      </View>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{bot.id} · {bot.name}</Text>
+      <View style={{ flexDirection: "row", gap: 14, marginTop: 2 }}>
+        <Text style={{ color: flagsOn > 0 ? theme.colors.statusSuccess : theme.colors.foregroundMuted, fontSize: 12 }}>
+          {flagsLine}
+        </Text>
+        {unmetLine !== null ? (
+          <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{unmetLine}</Text>
+        ) : null}
+      </View>
+    </Pressable>
   );
 }
 
@@ -292,27 +354,61 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
               const unmet = f.requiresUnmet;
               const locked = unmet.length > 0 && !f.effective;
               return (
-                <Pressable
+                <FlagRow
                   key={f.id}
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: f.effective, disabled: locked }}
-                  disabled={busy || locked}
-                  onPress={() => void toggle(f.id, f.effective)}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, opacity: locked ? 0.5 : 1 }}
-                >
-                  <Icon name={f.effective ? "ToggleRight" : "ToggleLeft"} size={20} color={f.effective ? theme.colors.statusSuccess : theme.colors.foregroundMuted} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{f.id} {FLAGS.find((d) => d.id === f.id)?.title ?? f.id}</Text>
-                    <Text style={{ color: unmet.length > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
-                      {unmet.length > 0 ? fmt(t("flags.requiresFirst"), { deps: unmet.join("、") }) : fmt(t("flags.sourceHint"), { source: t(`common.source.${f.source}`) })}
-                    </Text>
-                  </View>
-                </Pressable>
+                  theme={theme}
+                  titleText={`${f.id} ${FLAGS.find((d) => d.id === f.id)?.title ?? f.id}`}
+                  hintText={unmet.length > 0 ? fmt(t("flags.requiresFirst"), { deps: unmet.join("、") }) : fmt(t("flags.sourceHint"), { source: t(`common.source.${f.source}`) })}
+                  hintWarn={unmet.length > 0}
+                  on={f.effective}
+                  locked={locked}
+                  busy={busy}
+                  onToggle={() => void toggle(f.id, f.effective)}
+                />
               );
             })}
         </Card>
       ))}
     </>
+  );
+}
+
+/** flag 开关行：V 批 hover surface2（WIG；状态行内隔离）。行高（两行文本+20 padding）≥44pt。 */
+function FlagRow({ theme, titleText, hintText, hintWarn, on, locked, busy, onToggle }: {
+  theme: PluginScreenProps["theme"];
+  titleText: string;
+  hintText: string;
+  hintWarn: boolean;
+  on: boolean;
+  locked: boolean;
+  busy: boolean;
+  onToggle(): void;
+}) {
+  const { hovered, hoverProps } = useHover();
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: on, disabled: locked }}
+      disabled={busy || locked}
+      onPress={onToggle}
+      {...hoverProps}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingVertical: 10,
+        paddingHorizontal: 4,
+        borderRadius: 8,
+        backgroundColor: hovered || pressed ? theme.colors.surface2 : "transparent",
+        opacity: locked ? 0.5 : 1,
+      })}
+    >
+      <Icon name={on ? "ToggleRight" : "ToggleLeft"} size={20} color={on ? theme.colors.statusSuccess : theme.colors.foregroundMuted} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{titleText}</Text>
+        <Text style={{ color: hintWarn ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>{hintText}</Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -456,11 +552,23 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
   const auditLines = useMemo(() => (botId === "" ? [] : (audit.data?.lines ?? []).filter((line) => line.includes(botId))), [audit.data, botId]);
 
   function ChatLink({ label, agentId }: { label: string; agentId: string }) {
+    // V 批：hitSlop 5（34pt 内容→44pt 触控）+ hover surface1（WIG）。
+    const { hovered, hoverProps } = useHover();
     return (
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={label}
         onPress={() => navigation?.openAgent({ agentId })}
-        style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 }}
+        hitSlop={5}
+        {...hoverProps}
+        style={({ pressed }) => ({
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          borderRadius: 8,
+          paddingVertical: 8,
+          paddingHorizontal: 12,
+          backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
+        })}
       >
         <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{label}</Text>
       </Pressable>

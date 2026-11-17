@@ -130,7 +130,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
                 accessibilityLabel={fmt(t(write ? "approvals.a11y.approveWrite" : "approvals.a11y.confirm"), { title: card.title })}
                 disabled={busy}
                 onPress={() => void decideAndApply(card.cardId, card.botId, true, write)}
-                style={{ flex: 1, backgroundColor: theme.colors.accent, borderRadius: 8, paddingVertical: 10, opacity: busy ? 0.5 : 1 }}
+                style={({ pressed }) => ({ flex: 1, minHeight: 44, justifyContent: "center", backgroundColor: theme.colors.accent, borderRadius: 8, paddingVertical: 10, opacity: busy ? 0.5 : pressed ? 0.85 : 1 })}
               >
                 <Text style={{ color: theme.colors.accentForeground, textAlign: "center", fontSize: 14, fontWeight: "600" }}>
                   {busyCard === card.cardId ? t("common.processing") : write ? t("approvals.approveWrite") : t("approvals.confirm")}
@@ -141,7 +141,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
                 accessibilityLabel={fmt(t(write ? "approvals.a11y.reject" : "approvals.a11y.close"), { title: card.title })}
                 disabled={busy}
                 onPress={() => void decideAndApply(card.cardId, card.botId, false, write)}
-                style={{ flex: 1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, paddingVertical: 10, opacity: busy ? 0.5 : 1 }}
+                style={({ pressed }) => ({ flex: 1, minHeight: 44, justifyContent: "center", borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, paddingVertical: 10, opacity: busy ? 0.5 : pressed ? 0.85 : 1 })}
               >
                 <Text style={{ color: theme.colors.foreground, textAlign: "center", fontSize: 14 }}>{write ? t("approvals.reject") : t("approvals.close")}</Text>
               </Pressable>
@@ -160,7 +160,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
               accessibilityLabel={fmt(t("approvals.a11y.retry"), { cardId })}
               disabled={busyCard !== null}
               onPress={() => void retryApply(cardId, botId)}
-              style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingVertical: 10, marginTop: 4, opacity: busyCard !== null ? 0.5 : 1 }}
+              style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", backgroundColor: theme.colors.accent, borderRadius: 8, paddingVertical: 10, marginTop: 4, opacity: busyCard !== null ? 0.5 : pressed ? 0.85 : 1 })}
             >
               <Text style={{ color: theme.colors.accentForeground, textAlign: "center", fontSize: 14, fontWeight: "600" }}>
                 {busyCard === cardId ? t("common.processing") : t("approvals.retry")}

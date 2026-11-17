@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, Text, View } from "react-native";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
-import type { Colors } from "../controls/native.ts";
+import { useHover, type Colors } from "../controls/native.ts";
 import { ChipSelect } from "./common.tsx";
 import { fmt } from "./form-logic.ts";
 import { buildPickerRows, type PickerOption, type PickerRow } from "./search-picker-logic.ts";
@@ -52,7 +52,8 @@ export interface SearchPickerProps {
   recentIds?: readonly string[];
 }
 
-/** 触发器行 chip：外观与 ChipSelect 的 chip 一致（选中描边 accent + surface2）。 */
+/** 触发器行 chip：外观与 ChipSelect 的 chip 一致（选中描边 accent + surface2）。
+ *  V 批：minHeight 32 + hitSlop 6 = 44pt 触控；hover surface2（WIG）。 */
 function PickerChip({ colors, label, selected, disabled, onPress }: {
   colors: Colors;
   label: string;
@@ -60,19 +61,23 @@ function PickerChip({ colors, label, selected, disabled, onPress }: {
   disabled?: boolean;
   onPress(): void;
 }) {
+  const { hovered, hoverProps } = useHover();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected, disabled: disabled === true }}
       disabled={disabled}
       onPress={onPress}
+      {...hoverProps}
       style={{
+        minHeight: 32,
+        justifyContent: "center",
         paddingVertical: 4,
         paddingHorizontal: 12,
         borderRadius: 8,
         borderWidth: 1,
         borderColor: selected ? colors.accent : colors.border,
-        backgroundColor: selected ? colors.surface2 : "transparent",
+        backgroundColor: selected || hovered ? colors.surface2 : "transparent",
       }}
     >
       <Text numberOfLines={1} style={{ fontSize: 13, color: selected ? colors.foreground : colors.foregroundMuted }}>{label}</Text>
@@ -95,6 +100,7 @@ function PickerRowItem({ colors, row, selected, highlighted, familyActive, famil
   onPick(value: string): void;
   onPickFamily(family: string): void;
 }) {
+  const { hovered, hoverProps } = useHover();
   if (row.kind === "header") {
     return (
       <Pressable
@@ -102,11 +108,13 @@ function PickerRowItem({ colors, row, selected, highlighted, familyActive, famil
         accessibilityState={{ selected: familyActive }}
         accessibilityLabel={familyLabel ?? row.label}
         onPress={() => onPickFamily(row.label)}
+        hitSlop={8}
+        {...hoverProps}
         style={({ pressed }) => ({
           paddingVertical: 6,
           paddingHorizontal: 8,
           borderRadius: 6,
-          backgroundColor: highlighted || pressed ? colors.surface2 : "transparent",
+          backgroundColor: highlighted || pressed || hovered ? colors.surface2 : "transparent",
         })}
       >
         <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: highlighted ? colors.accent : colors.foregroundMuted }}>
@@ -123,6 +131,8 @@ function PickerRowItem({ colors, row, selected, highlighted, familyActive, famil
       accessibilityState={{ selected }}
       accessibilityLabel={note !== undefined ? `${row.label}，${note}` : row.label}
       onPress={() => onPick(value)}
+      hitSlop={4}
+      {...hoverProps}
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
@@ -130,7 +140,7 @@ function PickerRowItem({ colors, row, selected, highlighted, familyActive, famil
         paddingVertical: 8,
         paddingHorizontal: 8,
         borderRadius: 8,
-        backgroundColor: highlighted ? colors.surface2 : pressed ? colors.surface2 : "transparent",
+        backgroundColor: highlighted || pressed || hovered ? colors.surface2 : "transparent",
       })}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -145,6 +155,8 @@ function PickerRowItem({ colors, row, selected, highlighted, familyActive, famil
 }
 
 export function SearchPicker({ colors, value, options, onChange, disabled, texts, recentIds }: SearchPickerProps) {
+  // 自定义 id 兜底行的 hover 面（WIG）；行/chip 级 hover 在各自组件内。
+  const { hovered, hoverProps } = useHover();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(-1);
@@ -245,7 +257,7 @@ export function SearchPicker({ colors, value, options, onChange, disabled, texts
                 style={{ flex: 1, minWidth: 0, padding: 0, height: 20, fontSize: 14, color: colors.foreground }}
               />
               {query.length > 0 ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={texts.clear} hitSlop={8} onPress={() => setQuery("")}>
+                <Pressable accessibilityRole="button" accessibilityLabel={texts.clear} hitSlop={15} onPress={() => setQuery("")}>
                   <Icon name="X" size={14} color={colors.foregroundMuted} />
                 </Pressable>
               ) : null}
@@ -253,8 +265,10 @@ export function SearchPicker({ colors, value, options, onChange, disabled, texts
             {noMatches ? (
               <Pressable
                 accessibilityRole="button"
+                hitSlop={5}
+                {...hoverProps}
                 onPress={() => pick(query.trim())}
-                style={({ pressed }) => ({ paddingVertical: 8, paddingHorizontal: 8, borderRadius: 8, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                style={({ pressed }) => ({ paddingVertical: 8, paddingHorizontal: 8, borderRadius: 8, backgroundColor: pressed || hovered ? colors.surface2 : "transparent" })}
               >
                 <Text numberOfLines={1} style={{ fontSize: 13, color: colors.foreground }}>{fmt(texts.custom, { query: query.trim() })}</Text>
               </Pressable>
