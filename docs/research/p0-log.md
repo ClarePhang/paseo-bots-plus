@@ -688,3 +688,43 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 **根因（forensic 实锤）**：agent-observatory 独立仓当前分支 `fix/live-rate-whole-turn`（HEAD=bafcdb4 merge origin/main）**不含 c613d0e**（bots-contract/v1 export 实现，11-11 01:38 提交于旧单仓路径结构）——`server/bots-contract-export.ts` 文件+`index.server.ts` 接线+`shared/bots-contract.ts` 全部缺失。11-16 daemon 重启加载了无导出的工作树→循环消失。**教训：多插件拆独立仓时，旧单仓 commit 的路径前缀（`agent-observatory/`）会让「git show <commit> --name-only」看起来存在但工作树 Checkout 后文件缺失——拆仓后必须按文件逐一核对关键 runtime 产物。**
 
 **恢复**：`git show c613d0e:agent-observatory/<path>` 提取 3 文件（export 模块/契约文件/测试 105 行）+index.server 接线 3 处（import/contribute start/close stop）照原样回插（锚点行 11 天未漂移，全部命中）。
+
+---
+
+## C 批收尾：compat v2 考古 + 低危扫尾（2026-11-18；实施线 staged 未 reload；零 commit 遵守红线）
+
+> 范围=execution §7 C 批第 9 项（compat v2 包，登记「P4：compat v2 包」）+第 10 项（低危扫尾）的收官。逐项处置+证据如下；评估类批注落 docs/design.md 对应节（§3.1/§3.2/§3.3/§3.5）。
+
+### 任务一 · compat v2 包：**不做（考古结论：需求已消费，无 registry v1→v2 迁移问题存在）**
+
+- **登记溯源**：「P4：compat v2 包」唯一出处=advisor 11-11 审查修复顺序第 9 条「F-1 compat v2 文件包：按上游 ExportV2Schema/parseExport 实现（skills/MCP/files、routines paused、redaction）——P4 迁移功能，运行时零收益不应占窗口」（sources/advisor-review-code-audit-2026-11-11.md:89）→ 排入 C 批第 ⑨ 项（p0-log 批次清单 :127）→ **C⑨ 已实现并闭环**（:144；commit `a578479`：compat.ts +201 行 v2 信封双向、RPC 单次编码、cron 子集校验、import modeId clamp、golden fixture 换真实 v2 导出、RPC 级往返测试）。
+- **现状证据**：server/compat.ts:1-6 头注「D10 兼容层 v2（C⑨）：上游 0.2.0 bots.export 文件包双向」；tests/registry-compat.test.ts 五组（import 映射/export 信封/RPC 单次编码往返/interval<15min 铁律 2 拒绝）；tests/fixtures/upstream-bot.json 真实 v2 形态。**任务书中「registry 跨版本兼容导入包（v1→v2 结构迁移）」在全部台账（advisor 审查/批次清单/11-17 复盘推荐顺序/execution §7 P4 收口清单）均无登记**。
+- **v1 结构考古（生产只读实测）**：`$PASEO_HOME/plugin-data/bots-plus/` 下 registry/ 持 9 个 `<botId>.json`，**全库无任何 `bots/<id>/bot.json` 遗留**（find 实证）；存储布局自 P0 步骤 2-3（`8c4a346`）即按 v1.4 控制面布局实现，首个生产 bot 建档（最早 2026-11-10T16:19:17Z）晚于布局定稿（16:08Z）——**v1 结构从未在生产存在过，无迁移对象**。schemaVersion 恒 1（registry 读侧 botSchema.safeParse 无 v2 分支需求）；字段兼容面由 zod default 吸收（读侧 botSchema.safeParse 无 v2 分支需求）。（11-18 advisor 精度更正：原引 execution §4.4 R17 系旧历史数据口径，不直接支持 registry 结构论证，换此旁证。）
+- **结论**：为不存在的问题写代码=违反最小变更纪律。「不做」即完成；若未来 botSchema 出现 v2（真 schema 演进），迁移函数应随该演进批落地（届时 load 侧按 schemaVersion 分支+审计 import 行）。
+
+### 任务二 · 低危扫尾处置表（advisor 11-11「低危（择要）」7 条 + C⑩ 清单 + B 批遗留）
+
+| # | 项 | 处置 | 证据/落点 |
+|---|---|---|---|
+| 1 | webhook body 只做 HMAC 不进 prompt | **实装**（上游 runPrompt 同构：UNTRUSTED 标注块+48k 截断+防指令跟随尾注；空 body 不透传；事件不进 scheduleSignature=熔断闩不被外部内容污染） | server/scheduler.ts runPrompt/WEBHOOK_TEXT_MAX+runNow(event) 穿透 4 层；server/webhook.ts handler 传 HMAC 后 body；tests +4（标注块/闩签名不受污染/空 body/纯函数截断） |
+| 2 | observatory 两侧 strict 对称 | **已闭合（C⑩）**——targets 内层 strict 对齐 `a578479` 后双侧对称；future 字段演进走契约版本纪律（bots-contract/v1+发布顺序）；读侧坏文件保旧缓存+bridgeHealth 新鲜度兜底 | shared/bots-contract.ts 双 schema .strict()；server/bridges/observatory.ts 降级路径 |
+| 3 | doctor botFlags:{} | **评估批注**（§3.2）——完整修复需 RPC 加参+UI 消费；生产 8/9 bot 有 bot 级覆盖（值与 host 生效一致→零偏差仍成立），首个实际差异覆盖即触发；bridgeHealth 半边已随 `e9713e7` 闭合 | design §3.2 批注（成本/收益/触发条件） |
+| 4 | cleanup 不关 sharedConnection | **实装**——closeSharedConnection()（close+置空 shared，防复用已关闭连接；失败重连路径只覆盖连接失败不覆盖主动关闭）挂 contribute teardown 尾部（webhook/scheduler/relay 之后） | server/daemon-client.ts:82-94；index.server.ts:950-956；无独立单测（daemon-client 连接需活体 daemon，typecheck+全量覆盖——如实记录） |
+| 5 | botId/routineId/cardId 直接拼路径，RPC 边界无 SAFE_ID | **实装（防御纵深）**——paths.ts 导出 SAFE_ID/assertSafeId；registry 六入口（get/create/update/archive/readRaw/writeRaw）+approvals.propose 入口消毒；dream.run botId 补 dream.apply 同款 regex（契约对称）；cardId 既有 regex（approvals.decide/dream.apply）+tailRuns SAFE_PATH_SEG+relay HTTP 正则+library/teams 各自守卫不动（范围铁律） | server/paths.ts:25-31；server/registry.ts 六处；server/approvals.ts:58-60；shared/contracts.ts dreamRunRpc；tests +3（registry 穿越拒绝+零落盘/createdAt/approvals 拒绝+零审计） |
+| 6 | bots.update patch 可覆盖 createdAt | **实装**——updateBot merge 后强制 `createdAt: current.createdAt`（服务端字段回写，registry 层封口而非仅 RPC 剥离——updateBot 导出面同护） | server/registry.ts:108-109；tests +1 |
+| 7 | syncImTargets 时序（create provision 前同步） | **已闭合（C 批）**——bots.create/update/archive、flags.set、compat.import 后全量下发（F20/F23 批注 :93）；现码 create 流=provision 成功后 syncImTargetsSafe（失败分支亦 sync） | index.server.ts:238/243 |
+| 8 | L9 paseo-im targets[0] 兜底 | **评估批注（§3.5，跨仓）**——守卫点在 paseo-im routing.ts resolveTarget 第三级，bots+ 单侧不可修；成本/收益/触发条件已落档；缓解=审批会话显式绑定+生产 bot 全绑定 | design §3.5 批注 |
+| 9 | L10 dream 归档卡永远 apply 不了 | **已闭合（C⑦）**——archived-only 卡路径（nextIndexLines=null 且有 prune 建议→只归档） | server/dream.ts:306-332（注释「C⑦ L10 修复」） |
+| 10 | 孤儿清理 | **评估批注（§3.1）**——正常路径不产孤儿（幂等键）；自动删除=破坏性动作须审批面；触发条件=doctor 清点非零+用户要求 | design §3.1 批注 |
+| 11 | turn 归属 per-agent 残余（任务书点名评估类） | **评估批注（§3.3）**——残余=用户 turn 恰在 dispatch 后立刻结束的极窄竞态；根治=专用 chat 迁移（11-17 复盘已排 P4 前）；迁移本身非低危扫尾范围 | design §3.3 批注 |
+
+### R1（标题伪造授权洗白）缓解核验：**已随 R2 detail 行落地，无缺口**
+
+- **反解面**（标题伪造不可洗白分类）：① MCP 工具=resolveOmpQuestionTool——name 门（OMP select/omp.select 二元集）+title 首行与 `Allow tool: <bridgeName>` **精确等值**（候选集=BOT_TOOL_CLASSES 有界三键；禁扫 input/metadata 全文）② 原生工具=resolveOmpNativeQuestionTool——同 name 门+`^Allow tool: ([a-z_-]+)$` 锚定+**显式 allowlist {write,edit,bash}**（全 write 类——伪造只能膨胀限制不能降级；read 类不收）③ **native autoAllow 恒 false/respond 恒 ask**（server 未限定=F09 不可达）④ MCP question autoAllow 三重限定（F09 白名单+仅 read+必须 answers 载荷，§3.4 v1.7）。伪造 `Allow tool: list_bots`/`Allow tool: read` → allowlist 未命中 → null 落宿主 UI。
+- **观测面**（R2 detail 行）：permission.before 审计行增 `qName/qTitle`（question 未反解时记原始 name+title 首行，120 截断，禁 input/metadata 正文）——伪造/形态漂移事后可检出。代码=index.server.ts:457/470-471；文档=design §3.14 v3 增补「审计观测面」+§3.4 v1.7 注记。
+- **判定**：代码+文档双侧在位，无缺口。
+
+### 门禁（本线自跑）
+
+- `npm run typecheck`：0 error（双 tsconfig）；`npm test`：**339/339**（基线 332+7：registry 2+approvals 1+scheduler 3+webhook 1）；`node scripts/check-redaction.mjs`：通过。
+- **file:line 清单**：server/paths.ts:25-31（SAFE_ID/assertSafeId）· server/registry.ts:8,76,82,98,108-109,114,123,128（守卫+createdAt 固化）· server/approvals.ts:5,56-59（propose 消毒）· server/daemon-client.ts:82-94（closeSharedConnection）· server/scheduler.ts:15-41（WebhookEvent/runPrompt/WEBHOOK_TEXT_MAX）,354,364,407-425,432-449,460-479（event 穿透）· server/webhook.ts:8-9,16,18-24,292-299（event 透传）· shared/contracts.ts:259-264（dream.run botId regex）· index.server.ts:49,950-956（cleanup 释放直连）· tests/registry.test.ts:82-101 · tests/approvals.test.ts:134-149 · tests/scheduler.test.ts:557-607 · tests/webhook.test.ts:88-115 · docs/design.md §3.1/§3.2/§3.3/§3.5 四批注+webhook 行实装注记。

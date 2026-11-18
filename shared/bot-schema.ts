@@ -27,9 +27,16 @@ export type RoutineSchedule = z.output<typeof scheduleSchema>;
 export const circuitBreakerSchema = z.object({ maxConsecutiveFailures: z.number().int().min(1).default(10) }).strict();
 export const leaseSchema = z.object({ interruptPolicy: z.literal("manualRetry") }).strict();
 
+/** 安全 id 形态（advisor 11-18 同批补丁：botId/routineId 都会拼进存储路径段——id 即路径段的
+ *  边界校验，同 UID 模型下非安全边界，只防穿越/误写。首字符字母数字，其余字母数字/点/连字符/下划线，≤128。
+ *  单源：server/paths.ts 的 SAFE_ID 由此 re-export；registry 六入口与 routineSchema 共用。 */
+export const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
 export const routineSchema = z
   .object({
-    id: z.string(),
+    // 同批补丁：routineId 直拼 runs/<botId>/<routineId>/state.json 路径——含 ../ 的 id 可在
+    // dataRoot 外建目录写文件（compat 导入为不可信面）。复用 SAFE_ID 收口。
+    id: z.string().regex(SAFE_ID, "routine id 需为安全路径段（字母数字开头，字母数字/点/连字符/下划线，≤128）"),
     name: z.string(),
     prompt: z.string(),
     enabled: z.boolean().default(true),

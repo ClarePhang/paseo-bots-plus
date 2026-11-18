@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createBot, listBots, updateBot } from "../server/registry.ts";
+import { createBot, listBots, updateBot, getBot } from "../server/registry.ts";
 import { botSchemaWithIronLaws } from "../shared/bot-schema.ts";
 
 function tmpRoot() {
@@ -77,4 +77,38 @@ test("B·复核 B3：cron 闰年全年枚举闭合 dom/month 绕过（advisor �
   assert.equal(sparse.success, true, "月度稀疏合法放行");
   const never = botSchemaWithIronLaws.safeParse(botInput({ routines: [{ id: "n", name: "永不", prompt: "p", schedule: { cron: { expr: "0 0 30 2 *" } } }] }) as never);
   assert.equal(never.success, false, "2 月 30 日永不触发 → 拒绝静默死 routine");
+});
+
+test("路径消毒：id 即路径段——穿越形态在 registry 各入口被拒（advisor 11-11 低危·防御纵深）", async () => {
+  const dir = await tmpRoot();
+  for (const bad of ["../evil", "a/b", "..", ".hidden"]) {
+    await assert.rejects(() => createBot(dir, botInput({ id: bad }) as never), /非法 bot id/, `createBot 拒绝 ${bad}`);
+    await assert.rejects(() => getBot(dir, bad, {}), /非法 bot id/, `getBot 拒绝 ${bad}`);
+    await assert.rejects(() => updateBot(dir, { id: bad } as never, 0), /非法 bot id/, `updateBot 拒绝 ${bad}`);
+  }
+  // 目录外无文件被写出
+  const files = await fs.readdir(dir);
+  assert.deepEqual(files, []);
+});
+
+test("createdAt 建档后不可变：patch 携带 createdAt 不覆盖（advisor 11-11 低危）", async () => {
+  const dir = await tmpRoot();
+  const bot = await createBot(dir, botInput({}));
+  const updated = await updateBot(dir, { id: bot.id, name: "改名", createdAt: "1999-01-01T00:00:00.000Z" } as never, bot.revision);
+  assert.equal(updated.createdAt, bot.createdAt);
+  assert.equal(updated.name, "改名");
+  assert.notEqual(updated.revision, bot.revision);
+});
+
+test("routineId 路径段消毒：穿越 id 被 schema 拒绝（advisor 11-18 同批补丁）", async () => {
+  const { routineSchema } = await import("../shared/bot-schema.ts");
+  const schedule = { daily: { time: "08:50", weekdays: [1, 2, 3, 4, 5] } };
+  for (const evil of ["../../escape", "../bots-contract", "a/../b", "."]) {
+    const r = routineSchema.safeParse({ id: evil, name: "x", prompt: "y", schedule });
+    assert.equal(r.success, false, `穿越 id 应被拒：${evil}`);
+  }
+  for (const good of ["routine_daily_ok", "daily-1", "x.y_z-9"]) {
+    const r = routineSchema.safeParse({ id: good, name: "x", prompt: "y", schedule });
+    assert.equal(r.success, true, `合法 id 应通过：${good}`);
+  }
 });

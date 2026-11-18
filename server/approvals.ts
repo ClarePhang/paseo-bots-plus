@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { ProposalInput, ProposalCard } from "../shared/ports.ts";
-import { dataRoot } from "./paths.ts";
+import { dataRoot, assertSafeId } from "./paths.ts";
 import { readJson, writeJsonAtomic } from "./storage.ts";
 import { appendAudit } from "./audit.ts";
 import { nowIso } from "./time.ts";
@@ -53,8 +53,10 @@ export class ApprovalService {
     return ts;
   }
 
-  /** 提案卡：状态 pending 落控制面；timelineAppend 缺省跳过；审计行先于动作（F11）。 */
+  /** 提案卡：状态 pending 落控制面；timelineAppend 缺省跳过；审计行先于动作（F11）。
+   *  botId 即路径段（approvals/<botId>/<cardId>.json）——入口消毒（advisor 11-11 低危·防御纵深）。 */
   async propose(input: ProposalInput): Promise<ProposalCard> {
+    assertSafeId(input.botId, "botId");
     const cardId = `card-${this.nextCardTs().toString(36)}`;
     const createdAt = nowIso();
     await appendAudit(this.deps.auditDir, {

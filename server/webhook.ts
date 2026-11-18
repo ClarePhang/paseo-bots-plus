@@ -5,6 +5,8 @@
  *  - 请求头 X-Bots-Signature = HMAC-SHA256(secret, rawBody) hex（兼容 "sha256=" 前缀），验证失败 401；
  *  - 限流 10 次/分钟/hook（固定分钟窗，拒绝不占预算）；未完成并发 ≤3；超限 429；
  *  - body >256KB（字节）或解码后文本 >48k（UTF-16 单元）→ 413；
+ *  - body 文本（HMAC 验证后）以 UNTRUSTED 标注块透传进 routine prompt（C⑩ 低危收尾，上游 runPrompt 同构）；
+ *    正文永不进 breadcrumb；
  *  - 校验顺序：404 未知 hook → 413 字节（边收边断）→ 401 签名 → 429 限流 → 413 文本 → 429 并发 → 触发；
  *  - 日志脱敏：breadcrumb 只记 hookId/字节长度/结果，永不落 body 原文或 secret；
  *  - 降级：secret 文件缺失/坏 JSON = 空结果 + breadcrumb，不阻塞核心环。 */
@@ -13,11 +15,17 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { readJson, writeJsonAtomic } from "./storage.ts";
+import { WEBHOOK_TEXT_MAX } from "./scheduler.ts";
+import type { WebhookEvent } from "./scheduler.ts";
+
+export type { WebhookEvent };
 
 export interface WebhookScheduler {
   /** server/scheduler.ts 的最小公开入口（扫尾 S3）：ok=false=不可运行（未启用/paused/非 webhook/熔断闩/持租约）；
-   *  ok=true+triggered=false+reason="agent-busy"=接收但被 per-agent 单飞跳过。 */
-  runNow(botId: string, routineId: string): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }>;
+   *  ok=true+triggered=false+reason="agent-busy"=接收但被 per-agent 单飞跳过。
+   *  event（C⑩ 低危收尾）：HMAC 验证后的 body 以 UNTRUSTED 标注块透传进 prompt（上游 runPrompt 同构）；
+   *  空 body 不传（prompt 原样，无标注块噪声）。 */
+  runNow(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }>;
 }
 
 export interface HookSecretRecord {
@@ -41,7 +49,7 @@ const RATE_LIMIT_PER_MINUTE = 10;
 const RATE_WINDOW_MS = 60_000;
 const MAX_INFLIGHT = 3;
 const MAX_BODY_BYTES = 256 * 1024;
-const MAX_TEXT_CHARS = 48_000;
+const MAX_TEXT_CHARS = WEBHOOK_TEXT_MAX; // 单源（advisor：webhook 413 与 runPrompt 截断共享上限，防单侧放宽静默截断）
 const SIG_HEADER = "x-bots-signature";
 const SIG_PREFIX = "sha256=";
 
@@ -288,7 +296,12 @@ export class WebhookServer {
     }
     this.inflight++; // 与上一检查间无 await，事件循环内原子
     try {
-      const rn = await this.scheduler.runNow(record.botId, record.routineId);
+      // C⑩ 低危收尾：HMAC 验证后的 body 以 UNTRUSTED 标注块进 prompt（上游 runPrompt 同构）；
+      // 空 body 不传（prompt 原样）；contentType 仅记录 header 值，正文永不进 breadcrumb。
+      const event: WebhookEvent | undefined = body.text.length > 0
+        ? { body: body.text, contentType: (req.headers["content-type"] as string | undefined) ?? null, receivedAt: new Date().toISOString() }
+        : undefined;
+      const rn = await this.scheduler.runNow(record.botId, record.routineId, event);
       breadcrumb(`POST /hooks/${hookId} bytes=${body.bytes} result=${rn.ok ? (rn.triggered ? "triggered" : `200-skipped-${rn.reason}`) : "409-not-runnable"}`);
       respond(
         res,

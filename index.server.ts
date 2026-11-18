@@ -46,7 +46,7 @@ import { captureBotSnapshot, historyDir } from "./server/history.ts";
 import { exportUpstream, importUpstream } from "./server/compat.ts";
 import { collectDoctor } from "./server/doctor.ts";
 import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
-import { sharedConnection } from "./server/daemon-client.ts";
+import { sharedConnection, closeSharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
 import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
@@ -948,9 +948,15 @@ export default function contribute(server: PluginServerContext) {
   scheduler.start();
 
   return async () => {
+    // M3b（advisor 11-18）：先停 decisions 轮询定时器再释放连接——否则 unload 后 ≤30s 内回调
+    // 照跑，decisions 文件有变即经 sharedConnection() 重建一条永不关闭的连接（每次 reload 泄漏
+    // 一条 socket + 新旧两个消费者并发）。
+    clearInterval(decisionsTimer);
     await webhook.close();
     await scheduler.stop();
     await relay.close();
+    // 共享 daemon 直连最后释放（advisor 11-11 低危）：close+置空，防 cleanup 后复用已关闭连接
+    await closeSharedConnection();
   };
 }
 

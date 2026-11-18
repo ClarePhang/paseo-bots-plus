@@ -130,3 +130,20 @@ test("同毫秒连续 propose 不撞 cardId", async () => {
   const second = await svc.propose(input());
   assert.notEqual(first.cardId, second.cardId);
 });
+
+test("propose：botId 即路径段——穿越形态被拒且零审计零落盘（advisor 11-11 低危·防御纵深）", async () => {
+  const { svc, auditDir } = newService();
+  for (const bad of ["../../evil", "a/b"]) {
+    await assert.rejects(
+      () => svc.propose({ botId: bad, kind: "custom", title: "t", body: "b" }),
+      /非法 botId/,
+      `propose 拒绝 ${bad}`,
+    );
+  }
+  // 守卫在审计先于动作链之前：拒绝路径不产审计行、不建卡目录
+  const rows = await auditRows(auditDir);
+  assert.equal(rows.filter((r) => r.action === "propose").length, 0);
+  const approvalsRoot = path.join(dataRoot, "approvals");
+  const dirs = fsSync.existsSync(approvalsRoot) ? fsSync.readdirSync(approvalsRoot) : [];
+  assert.equal(dirs.some((d) => d.includes("/") || d.includes("..")), false, "approvals/ 下无穿越目录");
+});

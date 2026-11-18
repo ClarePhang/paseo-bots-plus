@@ -7,6 +7,7 @@ import {
   type HookSecretRecord,
   type SecretsStore,
   type WebhookScheduler,
+  type WebhookEvent,
 } from "../server/webhook.ts";
 
 const SECRET = "unit-test-secret";
@@ -33,18 +34,18 @@ function memorySecrets(records: HookSecretRecord[]): SecretsStore {
   };
 }
 
-/** 调度器 spy：记录 runNow 调用；impl 控制返回值（默认可触发）。 */
-function spyScheduler(impl: (botId: string, routineId: string) => Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> = async () => ({ ok: true, triggered: true })): {
+/** 调度器 spy：记录 runNow 调用（含 event 透传）；impl 控制返回值（默认可触发）。 */
+function spyScheduler(impl: (botId: string, routineId: string, event?: WebhookEvent) => Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> = async () => ({ ok: true, triggered: true })): {
   scheduler: WebhookScheduler;
-  calls: { botId: string; routineId: string }[];
+  calls: { botId: string; routineId: string; event?: WebhookEvent }[];
 } {
-  const calls: { botId: string; routineId: string }[] = [];
+  const calls: { botId: string; routineId: string; event?: WebhookEvent }[] = [];
   return {
     calls,
     scheduler: {
-      runNow: async (botId, routineId) => {
-        calls.push({ botId, routineId });
-        return impl(botId, routineId);
+      runNow: async (botId, routineId, event) => {
+        calls.push({ botId, routineId, event });
+        return impl(botId, routineId, event);
       },
     },
   };
@@ -84,7 +85,7 @@ test("未知 hook → 404", async () => {
   });
 });
 
-test("签名正确 → 200 并触发调度器（spy 记录 botId/routineId）", async () => {
+test("签名正确 → 200 并触发调度器（spy 记录 botId/routineId/event）", async () => {
   const rec = hookRecord("bot-1", "r1");
   const { scheduler, calls } = spyScheduler();
   await withServer(scheduler, memorySecrets([rec]), async (port) => {
@@ -92,7 +93,25 @@ test("签名正确 → 200 并触发调度器（spy 记录 botId/routineId）", 
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { ok: true, triggered: true });
   });
-  assert.deepEqual(calls, [{ botId: "bot-1", routineId: "r1" }]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.botId, "bot-1");
+  assert.equal(calls[0]!.routineId, "r1");
+  // C⑩ 低危收尾：HMAC 验证后的 body 以 event 透传（UNTRUSTED 标注块在 scheduler.runPrompt 组合）
+  assert.equal(calls[0]!.event?.body, "hello");
+  assert.equal(calls[0]!.event?.contentType, "text/plain");
+  assert.ok(!Number.isNaN(Date.parse(calls[0]!.event?.receivedAt ?? "x")));
+});
+
+test("空 body POST → runNow 不带 event（prompt 原样，无标注块噪声）", async () => {
+  const rec = hookRecord("bot-1", "r1");
+  const { scheduler, calls } = spyScheduler();
+  await withServer(scheduler, memorySecrets([rec]), async (port) => {
+    const res = await postHook(port, rec.hookId, "", signedHeaders(""));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true, triggered: true });
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.event, undefined);
 });
 
 test("agent-busy 跳过 → 200 但 triggered=false + reason（扫尾 S3：接收≠触发）", async () => {

@@ -78,3 +78,17 @@ export function sharedConnection(home = process.env.PASEO_HOME || undefined): Pr
   }
   return shared;
 }
+
+/** 插件 cleanup 释放共享直连（advisor 11-11 低危）：close + 置空——只 close 不置空会让下次
+ *  sharedConnection() 复用已关闭连接（失败重连路径只覆盖连接失败，不覆盖主动关闭）。 */
+export async function closeSharedConnection(): Promise<void> {
+  const conn = shared;
+  shared = null;
+  if (!conn) return;
+  try {
+    const c = await conn;
+    await c.close();
+  } catch {
+    // 关闭失败（已断/对端先关）：cleanup 语义下吞掉，不留悬挂 rejection
+  }
+}

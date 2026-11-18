@@ -117,6 +117,8 @@ channels: { telegram: { target: "@clare" } }  # ← F20 开时生效
 
 **身份模型（v1.2，修正 D3 表述；v1.4 路径随存储边界更新）**：**bot = 配置记录**（`registry/<botId>.json`），不是 agent；每 bot 一个**专属 workspace**；每个 **chat = 一个带 `bots-plus.bot=<id>` label 的 agent**；`primaryChatId` 指向主聊天，多聊天（如 routine 结果线程）并存。~~README/01 中"bot=agent"为简写~~（**v1.3 起已废弃**：README D3 行与 01 证据表均已同步修正为"bot=配置记录"）。此模型支撑 F02（工作区）、F25（委派找 chat）、F26/F34（history 归属）。
 
+> **低危扫尾评估批注（2026-11-18，C 批收尾）——provision 孤儿无自动清理**：现状=正常路径不产孤儿（provision 幂等键 `bots-plus-<role>-<id>-<revision>` 同 revision 重复 create 得同一 agentId，不换新 UUID）；孤儿仅来自人工清 `primaryChatId` 重 provision 等非正常路径（11-11 审查「孤儿实锤」已被 advisor 修正口径：清理机制缺位为真、「实锤」标签不成立）。**评估**：自动删除=破坏性动作，须走审批面（铁律 3/审计先于动作），成本≈doctor 孤儿清点+审批卡清理流 0.5-1 人日；收益=agent 列表/磁盘卫生（当前孤儿=个位数实验残留，7 天窗口零实际影响）。**触发条件**：doctor 增孤儿清点且报告非零、用户显式要求清理时立项；未触发前保持现状。
+
 **存储布局（D5：每 bot 一目录；`$PASEO_HOME` = `~/.paseo`）**：
 
 ```text
@@ -165,6 +167,7 @@ const FlagDef = z.object({
 - **kill-switch 语义**：OFF = 代码路径完全不启动（不建定时器/订阅/端口，不注册桥），数据保留。
 - **用量事件（F15，v1.3 对齐 03 schema）**：按 03「固化管线」的事件 schema 写 `usage/`（`event: enabled|triggered|disabled|metric` 等）；**判定规则以 03 固化管线为单一事实源**（30 天首评/60 天复评；四档量化；F26 预排晋级含 15 任务对照）。
 - **doctor（F16）**：`doctor.run` RPC 返回 `{ flags: [{id, effective, source, requiresUnmet}], auditTail, circuitStates, bridgeHealth }`；UI 呈现 + JSON 导出。
+  - **低危扫尾评估批注（2026-11-18；11-18 advisor 事实更正）——doctor.run 的 `botFlags` 固定传 `{}`**：doctor 的 flags 视图只反映 host 级 effective，bot 级覆盖不进报告（advisor 11-11 低危；同条「bridgeHealth 只看 flag 不看桥实际状态」已随 `e9713e7` mtime 新鲜度闭合）。**评估**：完整修复=doctor.run 增可选 `botId` 输入+doctor 屏消费（0.5 人日，RPC 契约加性变更）；收益=bot 级覆盖生效时的诊断保真。**现状（生产只读实测更正）**：9 bot 中 8 个已有 bot 级 flags 覆盖（F19/F24/F25/F33），但覆盖值与 host 生效值恰好一致→「报告零偏差」今天仍成立；**触发条件**：首个产生**实际差异**的 bot 级覆盖（覆盖值≠host 生效值）即触发修复。
 
 ### 3.3 调度与生命周期（F05–F07，F19）
 
@@ -200,6 +203,8 @@ stateDiagram-v2
 3. **无隐式重试**：不确定结果的外部写入后绝不自动补写；崩溃 → Interrupted，人工审阅副作用后显式 Retry（openmuse/OpenDots，F19）。**F18 自动重试仅适用于未产生副作用的失败**（v1.2 消解与铁律 3 的冲突）；**判定机制（v1.4 三层，修复预批盲区）**：① policyGate 在 permission.before 应答写请求时置位；② `permission.after` 对账逐条核销；③ **`turn.after` 对账时从 SDK history 扫描本回合写类工具兜底**——覆盖 F09 预批写工具（不经 permission.before）路径。F18 仅在 `writeOccurred=false` 时自动重试，否则转 Interrupted/人工。
 4. **租约**：每次运行持租约（executor 内存 + 运行记录落盘）；daemon 重启后从运行记录恢复状态判定，孤儿运行标 Interrupted。
 5. **启动模型（v1.2，B2 决策）**：scheduler **不依赖 App 连接**——插件加载即以 daemon client 直连（读 `paseo.pid` + `local-credential` 建长连，沿 paseo-im `server/daemon.ts` 先例；PaseoApi 无 schedules 命名空间，F05 为插件自建 tick）。**验收基准：daemon 重启且 App 未打开，routine 到点照触发**。
+
+> **低危扫尾评估批注（2026-11-18）——pending 归属 per-agent 残余**：B 批 `turnStarts`+`preTurnId` 归属判定已大幅收敛（advisor 二轮放行口径），残余窗口=**用户 turn 恰在 dispatch 后立刻结束**的极窄竞态；`primaryChat` 复用架构（bot 主聊天同时承载用户对话与例行）下**不可根除**。**根治**=例行专用 chat 迁移（`routineChatId` 已实装、增量迁移路径在——C 批③「已有主聊天只补例行」）。**成本**=窗口 bot 补 `routineChatId` 一次操作+回归验证（半天级）；**收益**=F15 归因口径精确化+竞态消除；**触发条件**=11-17 复盘已排「P4 固化前完成」（迁移改变 F15 归因口径，必须在采集口径固化前落地）。本批不迁移（迁移本身归主线排期，非低危扫尾）。
 
 ### 3.4 安全与治理（D8，F08–F11，F23）
 
@@ -264,6 +269,10 @@ sequenceDiagram
 | paseo-im（F20） | bots+ ↔ paseo-im 双向契约 | **paseo-im 增加版本化 target**（绑定 bots+ 暴露的 chat/agent id，或新增 target kind；**target 携带 `sensitiveCheck` 标志=F23 开关状态**）；bots+ 只注册 bot 会话路由到该 target；**F23 出站检查由 paseo-im 发送侧承载**（bots+ 不自建拦截，F23 机制来源改为 paseo-im） | 多实例同 channel 名 → **启动即报错**（不静默竞速）；生命周期 breadcrumb 日志默认级别可见；双方契约测试入库 |
 | agent-observatory（F17） | observatory → bots+（**版本化只读导出 RPC**） | 停因/需要处理事件经导出 RPC 订阅；routine 失败卡带停因（额度/空轮/未收尾/打转/卡住）；**不读其私有 plugin-data 文件** | 桥断开时 routine 照跑，失败原因标记"停因不可得"（降级不阻塞）；契约测试入库 |
 | webhook（F21） | 外部 → 127.0.0.1 随机高位端口 → routine | 只暴露 `/health` + `/hooks/<id>`；secret 一次性展示可轮换（OpenMausBot 样板）；**限流沿上游：10 次/分钟、并发未完成 ≤3、body ≤256KB、文本 ≤48k**；签名 header + 日志脱敏（v1.2 补齐） | webhook routine 并发允许但受上限约束（铁律 1 例外） |
+
+> **webhook payload 透传（2026-11-18 C⑩ 低危收尾，实装）**：body 文本（HMAC 验证后、≤48k）以 `[UNTRUSTED WEBHOOK EVENT DATA]` 标注块**跟随指令进 prompt**（`scheduler.runPrompt`，上游 0.2.0 `scheduler.ts` runPrompt 同构——OpenMausBot eventPrompt 先例：事件数据标注为不可信、不作为指令执行；截断标注 `[cut at N characters]`；防指令跟随尾注在位）。空 body 不透传（prompt 原样）。**事件不进 `scheduleSignature`**（熔断闩键只含 routine 配置，外部内容不污染闩语义，测试锚定）；正文永不进 breadcrumb/审计（脱敏红线）。
+
+> **低危扫尾评估批注（2026-11-18）——paseo-im 契约回退固定 `targets[0]`（advisor 11-11 L9，跨仓）**：paseo-im `server/routing.ts` `resolveTarget` 第三级=无显式去向的 IM 会话落入 `contractTargets[0]`（排序=registry pinned/name——生产 targets[0]=bot_window_probe 探针）。**守卫点在 paseo-im 消费侧，bots+ 单侧不可修**。**评估**：修=契约条目带显式路由元数据或兜底改「显式绑定必填」（paseo-im 侧 0.5-1 人日，属契约面变更需双仓协调）；风险=新增未绑定会话进首注册 bot。**缓解现状**：审批会话按 P2b 设计走显式绑定（优先级高于兜底）；全部生产 bot 已绑定；兜底仅新渠道未配置时触达。**触发条件**=paseo-im 下一开发窗口纳入；bots+ 侧不动。
 
 > **B1 决策依据**（advisor 审查实证）：插件 SDK 无插件间 RPC/事件 API（`contracts.d.ts`）；paseo-im `Target` 仅 `agent|workspace` 且 design.md 明写"首版不集成外部插件"；observatory 数据私有。两个资产所有权在我方，**加版本化契约是改动最小且不破坏 D6 目标的路径**；spike 失败则降级为"MVP 手动 target + 只读导出文件"。详见 execution 附录 B。
 

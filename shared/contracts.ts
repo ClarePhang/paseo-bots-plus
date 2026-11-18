@@ -258,7 +258,8 @@ export type DreamApplyResult = z.output<typeof dreamApplyResultSchema>;
 
 export const dreamRunRpc = defineRpc({
   name: "dream.run",
-  input: z.object({ botId: z.string() }).strict(),
+  // botId 同 dream.apply 消毒（advisor 11-11 低危·防御纵深：botId 即路径段）
+  input: z.object({ botId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) }).strict(),
   output: dreamRunResultSchema,
 });
 

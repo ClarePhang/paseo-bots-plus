@@ -5,6 +5,7 @@ import { botSchema, botSchemaWithIronLaws, type Bot } from "../shared/bot-schema
 import { computeFlags, type FlagState } from "./flag-engine.ts";
 import { nowIso } from "./time.ts";
 import { readJson, writeJsonAtomic } from "./storage.ts";
+import { assertSafeId } from "./paths.ts";
 
 export class RevisionConflictError extends Error {
   readonly botId: string;
@@ -72,11 +73,13 @@ export async function listBots(registryDir: string, hostFlags: Record<string, bo
 }
 
 export async function getBot(registryDir: string, id: string, hostFlags: Record<string, boolean>): Promise<{ bot: Bot; flags: FlagState[] } | null> {
+  assertSafeId(id, "bot id");
   const bot = await readBot(registryDir, id);
   return bot ? { bot, flags: computeFlags(bot.flags, hostFlags) } : null;
 }
 
 export async function createBot(registryDir: string, input: Omit<Bot, "revision" | "createdAt" | "updatedAt">): Promise<Bot> {
+  assertSafeId(input.id, "bot id");
   const status = await readBotStatus(registryDir, input.id);
   if (status.kind === "corrupt") {
     throw new Error(`registry 文件存在但不可解析（${input.id}.json）——请先修复/备份后再创建，拒绝静默覆盖`);
@@ -92,6 +95,7 @@ export async function updateBot(
   patch: Partial<Bot> & { id: string },
   expectedRevision: number,
 ): Promise<Bot> {
+  assertSafeId(patch.id, "bot id");
   const status = await readBotStatus(registryDir, patch.id);
   if (status.kind === "corrupt") {
     throw new Error(`registry 文件损坏（${patch.id}.json），拒绝更新——请先修复`);
@@ -101,11 +105,13 @@ export async function updateBot(
   if (current.revision !== expectedRevision) {
     throw new RevisionConflictError(patch.id, expectedRevision, current.revision);
   }
-  const merged = botSchemaWithIronLaws.parse({ ...current, ...patch, id: patch.id, revision: current.revision + 1, updatedAt: nowIso() });
+  // createdAt 建档后不可变（advisor 低危：patch spread 可覆盖——服务端字段在 merge 后强制回写）
+  const merged = botSchemaWithIronLaws.parse({ ...current, ...patch, id: patch.id, revision: current.revision + 1, createdAt: current.createdAt, updatedAt: nowIso() });
   return writeBot(registryDir, merged);
 }
 
 export async function archiveBot(registryDir: string, id: string): Promise<boolean> {
+  assertSafeId(id, "bot id");
   const current = await readBot(registryDir, id);
   if (!current) return false;
   await writeBot(registryDir, { ...current, archived: true, pinned: false, updatedAt: nowIso() });
@@ -114,9 +120,13 @@ export async function archiveBot(registryDir: string, id: string): Promise<boole
 
 /** 原始读写（compat 用：保留上游未归档字段的投影边界由 compat 处理）。 */
 export async function readRawBot(registryDir: string, id: string) {
+  assertSafeId(id, "bot id");
   return readJson<unknown>(botFile(registryDir, id));
 }
 
+/** compat 原始口（advisor 11-18）：整 Bot 直写——**绕过 createdAt 不可变契约**（updateBot 的强制回写
+ *  在此不生效）。当前无调用者（compat v2 预留）；启用时须自行保证 createdAt/审计纪律。 */
 export async function writeRawBot(registryDir: string, bot: Bot) {
+  assertSafeId(bot.id, "bot id");
   return writeBot(registryDir, bot);
 }
