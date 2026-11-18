@@ -265,3 +265,22 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 - **LV-A5**：F25 实机 ask_bot 全链路 ✅（bot-lv-verify→ask_bot(bot_window_probe)→delegated chat→13 字符应答 19.96s；审计三行；OMP 语义如实——contactBots=allow 在 omp 仅保证可见）。写场景 writeOccurred 断言待真实委派写任务。
 - **P2b**：outbox 通知（4 条全投递）+owner 配对（手动 state 写入——配对 RPC 实装中）+decisions 回写远程审批全链（audit 三行：propose→decision.received→decide approve:True）+receipt 编辑原消息（停摆 bug 修复 `b335b63`）✅。
 - **旁证**：gateway 断连期（11-14~16）全平台走网关任务异常（不止窗口 bot）；observatory export stale 124h（写侧停摆，待用户处理其插件）。
+
+### §9.7 paseo web 自测验收·机器层全量（2026-11-18，HEAD `66a7958` 生产）
+
+> 触发：用户「paseo web 自测验收」。**通道变更记录**：agent-browser 宿主已从 Desktop 内置 webview 换为独立 Chromium（连接 app.paseo.sh 云端=另一台在线主机 TD8TMOS2，非本机 daemon）；本机 daemon（127.0.0.1:6767，0.16.1 起 serve HTML）经 Chromium 访问不可达（网络隔离+宿主侧 6767 为其它服务 404）。**故本轮=机器层全量（UI 数据源逐面 RPC 验收），视觉层待 Desktop webview 通道恢复**。工具=scripts/self-test-accept.mts（ST 判据表，可复跑）。
+
+| ID | 目标（UI 数据源面） | 结果 | 证据 |
+|---|---|---|---|
+| ST-1 | bots 屏（bots.list 投影） | ✅ PASS | 9 bots；avatar/effectiveFlags/unmetRequires/team 投影齐全 |
+| ST-2 | 错误语义（bots.get 不存在） | ✅ PASS | 拒绝含 id 回显 |
+| ST-3 | settings 页（flags.list） | ✅ PASS | 34 行；requiresUnmet/effective 字段齐，0 行未满足依赖 |
+| ST-4 | doctor 屏（doctor.run） | ✅ PASS | 34 flag rows + circuitStates + bridgeHealth |
+| ST-5 | 审批面（approvals.pending） | ✅ PASS | cards 结构齐（0 张待审批=正常稳态） |
+| ST-6 | 审计面（audit.tail n=20） | ✅ PASS | 审计尾可读 |
+| ST-7 | 例行面（routines.status） | ✅ PASS | 状态可读 |
+| ST-8 | teams/office（teams.list） | ✅ PASS | 1 支队伍 |
+| ST-9 | runs 面（runs.tail） | ✅ PASS | routine_daily_ok 今日 run 5 条（state=done，连续失败 0） |
+| ST-10 | 决策闭环在档 | ✅ PASS | 审计 200 行窗口含 decide/decision 行（P2b/P2c 可追溯） |
+
+**结论**：**机器层 10/10 PASS**——全部 UI 屏的数据源（投影字段/枚举/审计/例行/审批/office）与生产 HEAD 一致且结构健康。判据契约对齐过程中的 3 处脚本修正（bots.list 投影字段/audit n 参数/routineStatus 的 routineId 键名）已固化进脚本。**待办**：视觉层走查（bots 卡渲染/office 场景/settings 交互）待 Desktop webview 或 daemon 本地 UI 网络可达时补录。
