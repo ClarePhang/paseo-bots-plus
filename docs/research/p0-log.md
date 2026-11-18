@@ -680,3 +680,11 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 
 **门禁**：typecheck 0（双 tsconfig）/ **332/332**（基线 331+1：native 反解组）；真实挂起载荷正向验证 {toolResolved:true, tool:"write", cls:"write", autoAllow:false}。
 **主线 reload 后复验**：挂起 15d1a11bc4dc32d4 仍在→重跑 lv7-round2 决策步（或「批 15d1a11bc4dc32d4」）→ `npx tsx scripts/delegated-assert.ts bot-lv-verify7 lv-write-test4.txt 823ca2ab-b7ff-4422-929b-fa032c4473ad` 应全绿。
+
+## 2026-11-17 晚：agent-observatory contract export 停更 152h 根因恢复
+
+**现象**：`bots-contract/observatory-export.json` 停更于 11-11 02:03（152h）；daemon 0.16 重启后 F17/F18 停因归因数据源消失。
+
+**根因（forensic 实锤）**：agent-observatory 独立仓当前分支 `fix/live-rate-whole-turn`（HEAD=bafcdb4 merge origin/main）**不含 c613d0e**（bots-contract/v1 export 实现，11-11 01:38 提交于旧单仓路径结构）——`server/bots-contract-export.ts` 文件+`index.server.ts` 接线+`shared/bots-contract.ts` 全部缺失。11-16 daemon 重启加载了无导出的工作树→循环消失。**教训：多插件拆独立仓时，旧单仓 commit 的路径前缀（`agent-observatory/`）会让「git show <commit> --name-only」看起来存在但工作树 Checkout 后文件缺失——拆仓后必须按文件逐一核对关键 runtime 产物。**
+
+**恢复**：`git show c613d0e:agent-observatory/<path>` 提取 3 文件（export 模块/契约文件/测试 105 行）+index.server 接线 3 处（import/contribute start/close stop）照原样回插（锚点行 11 天未漂移，全部命中）。

@@ -17,6 +17,7 @@
 ## 3. 秘密铁律
 
 - 真实 telegram chatId、卡片 id、daemon serverId、本机绝对路径、内部 provider 名**永不入仓**——提交前过 `scripts/check-redaction.mjs`。
+- **脱敏审查未通过前禁止 push**：`node scripts/check-redaction.mjs` 未通过（或未运行）时，不得执行任何 `git push`（含 fork/备份分支推送）；该门禁优先于发布、备份、协作等一切推送诉求。
 - 运行时数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单），仓库里只有代码与文档。
 
 ## 4. 契约单源

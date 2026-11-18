@@ -18,6 +18,8 @@ node scripts/check-i18n.mjs          # i18n 键集一致（zh-CN ⇄ en）
 node scripts/check-redaction.mjs     # 脱敏守卫（真实 ID/本机路径/内部名零命中）
 ```
 
+**push 门禁**：`check-redaction.mjs` 未通过（或未运行）前**禁止任何 `git push`**（含 fork/备份分支推送）——该门禁优先于发布/备份/协作诉求。
+
 ## 工程约定
 
 - **契约单源**：`shared/bots-contract.ts` 是双插件（bots-plus ⇄ paseo-im）通信契约的唯一事实来源；改契约必须双侧同步并在 PR 说明。
