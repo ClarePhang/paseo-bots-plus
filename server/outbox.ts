@@ -26,7 +26,12 @@ let lastFailureNotifyAt = 0;
 
 async function readOutbox(file: string): Promise<{ seq: number; entries: OutboxEntry[] }> {
   const parsed = await readJson<unknown>(file);
-  if (parsed === null) return { seq: 0, entries: [] };
+  if (parsed === null) {
+    // P3-3：{seq:0} 回退必须告警——读方 paseo-im 有持久化 watermark，seq 回退后其会静默吞掉新条目
+    // （缺文件在首次写入前属正常态；若此前已有通知则说明文件被外力删除，正好由此暴露）。
+    console.warn(`[outbox] ${file} 缺失，seq 从 0 重建——若此前已有通知，读方 watermark 会静默吞回退后的条目`);
+    return { seq: 0, entries: [] };
+  }
   const doc = botsPlusOutboxV1.parse(parsed);
   return { seq: doc.seq, entries: [...doc.entries] };
 }
@@ -59,9 +64,9 @@ export async function notifyApproval(dataRoot: string, input: ApprovalNotifyInpu
     kind: "approval-notify",
     agentId: null,
     botId: input.botId,
-    botName: input.botName.slice(0, 80),
+    botName: sanitizeNotifyText(input.botName).slice(0, 80),
     ref: input.cardId.slice(0, 64),
-    title: input.title.slice(0, TITLE_MAX),
+    title: sanitizeNotifyText(input.title).slice(0, TITLE_MAX),
     routineId: null,
     failures: null,
     expiresAt: input.expiresAt,
@@ -77,7 +82,7 @@ export async function notifyRoutineFailure(dataRoot: string, input: { botId: str
     kind: "routine-failure",
     agentId: null,
     botId: input.botId,
-    botName: input.botName.slice(0, 80),
+    botName: sanitizeNotifyText(input.botName).slice(0, 80),
     ref: null,
     title: `routine ${input.routineId.slice(0, 60)} 连续失败 ${input.failures} 次`,
     routineId: input.routineId.slice(0, 128),
@@ -93,13 +98,14 @@ export async function notifyRoutineFailure(dataRoot: string, input: { botId: str
  *  「未生效」（否则 owner 读成「我的拒绝没生效」）；allow 未 applied（卡已决/不存在）才是真「未生效」。 */
 export async function notifyDecisionReceipt(dataRoot: string, input: { botId: string; botName: string; ref: string; behavior: "allow" | "deny"; applied: boolean }): Promise<void> {
   const suffix = input.applied ? "（已执行）" : input.behavior === "deny" ? "（已拒绝）" : "（未生效）";
+  const ref = sanitizeNotifyText(input.ref).slice(0, 64);
   await appendEntry(outboxFile(dataRoot), {
     kind: "decision-receipt",
     agentId: null,
     botId: input.botId,
-    botName: input.botName.slice(0, 80),
-    ref: input.ref.slice(0, 64),
-    title: `${input.behavior === "allow" ? "批准" : "拒绝"} ${input.ref}${suffix}`,
+    botName: sanitizeNotifyText(input.botName).slice(0, 80),
+    ref,
+    title: `${input.behavior === "allow" ? "批准" : "拒绝"} ${ref}${suffix}`,
     routineId: null,
     failures: null,
     expiresAt: null,
@@ -111,7 +117,9 @@ export async function notifyDecisionReceipt(dataRoot: string, input: { botId: st
 export async function readOutboxSafe(dataRoot: string): Promise<{ seq: number; entries: OutboxEntry[] } | null> {
   try {
     return await readOutbox(outboxFile(dataRoot));
-  } catch {
+  } catch (error) {
+    // P3-3：损坏/不可解析在此原本静默变 null——至少告警（写路径仍 fail-fast 由调用方降级，不回退 {seq:0}）。
+    console.warn("[outbox] outbox 文件损坏或不可解析（探针返回 null）：", error instanceof Error ? error.message : error);
     return null;
   }
 }
@@ -128,7 +136,8 @@ export function _resetFailureDedupeForTest() {
 const permissionNotified = new Set<string>();
 const PERMISSION_NOTIFIED_CAP = 100;
 
-/** 通知文本清洗（P2-c）：去换行/制表/控制字符。 */
+/** 通知文本清洗（P2-c）：去换行/制表/控制字符。P3-9 扩全：approval-notify/decision-receipt/routine-failure
+ *  的 botName/title/ref 同过本清洗（botName 为用户自由文本，换行/控制字符会破坏 TG 消息形态）。 */
 function sanitizeNotifyText(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]/g, "");
 }

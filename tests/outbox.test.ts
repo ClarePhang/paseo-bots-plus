@@ -141,3 +141,46 @@ test("C1：deny 回执文案「已拒绝」非「未生效」；allow 未 applie
   assert.equal(doc.entries[1]!.title, "批准 card-1（未生效）");
   assert.equal(doc.entries[2]!.title, "批准 card-2（已执行）");
 });
+
+test("P3-9：approval-notify/decision-receipt/routine-failure 的 botName/title/ref 过 sanitizeNotifyText", async () => {
+  const dir = await tmpRoot();
+  _resetFailureDedupeForTest();
+  await notifyApproval(dir, { botId: "b1", botName: "B\not\u0007x", cardId: "card-1", title: "审批：memory\r\nwrite\u001b[0m", expiresAt: "2026-11-14T00:00:00.000Z" });
+  await notifyRoutineFailure(dir, { botId: "b1", botName: "B\tab", routineId: "r1", failures: 3 });
+  await notifyDecisionReceipt(dir, { botId: "b1", botName: "B\u0000z", ref: "card-1\n尾随", behavior: "allow", applied: true });
+  const doc = await _readOutboxAt(outboxFile(dir));
+  const approval = doc.entries.find((e) => e.kind === "approval-notify")!;
+  assert.equal(approval.botName, "Botx", "换行/控制字符剔除");
+  assert.equal(approval.title, "审批：memorywrite[0m", "title 同口径清洗（ESC 剔除，[0m 字面保留）");
+  const failure = doc.entries.find((e) => e.kind === "routine-failure")!;
+  assert.equal(failure.botName, "Bab");
+  const receipt = doc.entries.find((e) => e.kind === "decision-receipt")!;
+  assert.equal(receipt.botName, "Bz");
+  assert.equal(receipt.ref, "card-1尾随", "ref 先清洗再拼 title");
+  assert.equal(receipt.title, "批准 card-1尾随（已执行）");
+});
+
+test("P3-3：{seq:0} 回退（缺文件）→ console.warn；坏文件探针 → 告警；写路径仍 fail-fast 不回退", async () => {
+  const dir = await tmpRoot();
+  const warns: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warns.push(args); };
+  try {
+    const empty = await readOutboxSafe(dir);
+    assert.deepEqual(empty, { seq: 0, entries: [] }, "缺文件仍回退空 outbox（行为不变）");
+    assert.equal(warns.length, 1, "缺文件回退 {seq:0} 必须告警（读方 watermark 会吞回退后条目）");
+    assert.match(String(warns[0]?.[0]), /seq 从 0 重建/);
+    const file = outboxFile(dir);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "{broken", "utf8");
+    assert.equal(await readOutboxSafe(dir), null, "坏文件探针仍 null（不抛）");
+    assert.equal(warns.length, 2, "坏文件探针告警（不再静默）");
+    await assert.rejects(
+      () => _appendEntry(file, { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: "t", agentId: null, routineId: "r", failures: 2, expiresAt: null, ts: new Date().toISOString() }),
+      SyntaxError,
+      "写路径保持 fail-fast（C 批契约：不静默回退 {seq:0} 覆写）",
+    );
+  } finally {
+    console.warn = origWarn;
+  }
+});

@@ -16,6 +16,7 @@ import {
   type DreamUsageEvent,
 } from "../server/dream.ts";
 import type { DreamApplyResult, DreamRunResult } from "../shared/contracts.ts";
+import { dreamApplyRpc, dreamRunRpc } from "../shared/contracts.ts";
 import { ensureMemory, memoryIndexFile, memoryPaths, readMemoryIndex, undoLast } from "../server/memory.ts";
 import { writeJsonAtomic } from "../server/storage.ts";
 import type { ProposalCard, ProposalInput } from "../shared/ports.ts";
@@ -420,4 +421,17 @@ test("parseDreamReply：剥围栏 / 截断 200 行 / 空输出与条目归零拒
   assert.throws(() => parseDreamReply(OLD_INDEX, "   \n"), /输出为空/);
   assert.throws(() => parseDreamReply(OLD_INDEX, "纯散文回复没有条目行"), /不含任何条目行/);
   assert.deepEqual(parseDreamReply("", "- 首条"), ["- 首条"]);
+});
+
+// ── RPC 契约词表（P3-2：与 SAFE_ID 单源对齐）──
+
+test("dream 契约 botId=SAFE_ID 口径：registry 合法 id 全过；穿越/空/超长/首字符非法拒", () => {
+  for (const botId of ["bot_1", "bot-window-probe", "a.b-c_d", "x".repeat(128)]) {
+    dreamRunRpc.input.parse({ botId });
+    dreamApplyRpc.input.parse({ botId, cardId: "card-1" });
+  }
+  for (const bad of ["../evil", "/abs", "", "x".repeat(129), ".hidden", "-lead"]) {
+    assert.throws(() => dreamRunRpc.input.parse({ botId: bad }), `dream.run 须拒：${JSON.stringify(bad)}`);
+    assert.throws(() => dreamApplyRpc.input.parse({ botId: bad, cardId: "card-1" }));
+  }
 });

@@ -5,11 +5,11 @@ import { test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { botSchema } from "../shared/bot-schema.ts";
+import { botSchema, SAFE_ID } from "../shared/bot-schema.ts";
 import { createBot } from "../server/registry.ts";
 import { botTools } from "../server/askbot.ts";
 import { TeamRosterError, TeamRevisionConflictError, archiveTeam, createTeam, readTeams, teamOfBot, updateTeam, validateRoster } from "../server/teams.ts";
-import { EMPTY_TEAMS_FILE } from "../shared/teams-schema.ts";
+import { EMPTY_TEAMS_FILE, TEAM_ID_PATTERN } from "../shared/teams-schema.ts";
 
 function tmpRoot() {
   return fs.mkdtemp(path.join(os.tmpdir(), "bp-teams-"));
@@ -162,4 +162,8 @@ test("T3：botTools.list_bots 输出含 team 字段（生产装配面=botTools �
   const parsed = JSON.parse(out) as Array<Record<string, unknown>>;
   assert.deepEqual(Object.keys(parsed[0]!).sort(), ["description", "id", "model", "name", "provider", "team", "title"]);
   assert.equal(parsed[0]!.team, "t9");
+});
+
+test("P3-1：TEAM_ID_PATTERN 与 bot SAFE_ID 同源（别名 re-export，无双词表）", () => {
+  assert.equal(TEAM_ID_PATTERN, SAFE_ID, "team id 与 bot id 同为路径段边界校验，必须同一 regex 实例");
 });

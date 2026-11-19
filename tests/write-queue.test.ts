@@ -118,4 +118,6 @@ describe("write queue no-op commit", () => {
     assert.equal(isRevisionConflict(new Error("Request failed: teams.update 乐观锁冲突：team=alpha expected=1 actual=2")), true);
     assert.equal(isRevisionConflict(new Error("teams roster 校验失败（team=alpha）：memberIds 不存在或已归档：bot-9")), false);
     assert.equal(isRevisionConflict(new Error("team 已归档，拒绝修改：alpha")), false);
+    // P3-10：expected=\d+ 子句移除——无乐观锁关键词的错误不再误判为冲突（避免无谓重读重写）
+    assert.equal(isRevisionConflict(new Error("参数校验失败：revision expected=3 actual=5")), false);
   });

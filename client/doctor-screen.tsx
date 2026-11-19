@@ -7,6 +7,7 @@ import { doctorRunRpc } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/index.ts";
+import { MONO_FONT, MONO_PROPS } from "./controls/native.ts";
 
 type DoctorReport = RpcOutput<typeof doctorRunRpc>;
 
@@ -80,7 +81,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
           </SettingsSection>
           <SettingsSection title={fmt(t("doctor.audit.title"), { count: report.auditTail.length })}>
             {report.auditTail.map((line, i) => (
-              <Text key={i} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: "monospace", paddingVertical: 1 }} selectable>
+              <Text key={i} {...MONO_PROPS} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: MONO_FONT, paddingVertical: 1 }} selectable>
                 {line}
               </Text>
             ))}

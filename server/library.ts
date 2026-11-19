@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { SAFE_ID } from "../shared/bot-schema.ts";
 import { ensureDir, readJson, writeJsonAtomic } from "./storage.ts";
 
 export interface SkillEntry {
@@ -14,9 +15,7 @@ export interface SkillEntry {
   bodyPath: string;
 }
 
-/** id 即路径段：只允许安全字符，杜绝 skills/<id> 目录穿越。 */
-const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-
+/** id 即路径段：只允许安全字符，杜绝 skills/<id> 目录穿越（SAFE_ID 单源=shared/bot-schema.ts，P3-1）。 */
 function assertSafeId(id: string) {
   if (!SAFE_ID.test(id)) throw new Error(`非法技能 id：${id}`);
 }

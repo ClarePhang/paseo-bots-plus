@@ -446,3 +446,24 @@ test("常量：ASK_WAIT_MS=50s / REPLY_MAX=8000 / ASKED_BY_LABEL（锚点对齐�
   assert.equal(REPLY_MAX, 8_000);
   assert.equal(ASKED_BY_LABEL, "bots-plus.asked-by");
 });
+
+test("P3-7：resume 路径频控命中 → askbot.rate-limited 审计行（同新建路径形态）", async () => {
+  const asker = botInput({ contactBots: "allow" });
+  const target = botInput({ workspaceId: "wks_b" });
+  const h = harness([row(asker), row(target)]);
+  // 新建 chat（消耗第 1 个频控名额）→ 19 次续聊到满 20 → 第 20 次续聊命中
+  await h.port.askBot({ bot: target.id, message: "go", wait: false }, { botId: asker.id, agentId: "own" });
+  const chatId = (h.created[0] as { agentId?: string }).agentId!;
+  for (let i = 0; i < 19; i += 1) {
+    await h.port.askBot({ bot: target.id, message: "m", chat_id: chatId, wait: false }, { botId: asker.id, agentId: "own" });
+  }
+  await assert.rejects(
+    h.port.askBot({ bot: target.id, message: "again", chat_id: chatId, wait: false }, { botId: asker.id, agentId: "own" }),
+    /at most 20 asks/,
+  );
+  const limited = h.audits.find((a) => a.action === "askbot.rate-limited");
+  assert.ok(limited, "resume 路径频控命中必须落审计行");
+  assert.equal(limited?.payload.kind, "hourly");
+  assert.equal(limited?.payload.asker, asker.id);
+  assert.equal(limited?.payload.botId, target.id);
+});

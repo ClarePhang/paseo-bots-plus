@@ -97,4 +97,5 @@ test("重复 id 抛错；未知 id 抛错", async () => {
   await assert.rejects(() => reviewSkill(dir, "ghost"), /不存在/);
   await assert.rejects(() => enableSkill(dir, "ghost"), /不存在/);
   await assert.rejects(() => disableSkill(dir, "ghost"), /不存在/);
+  await assert.rejects(() => addSkill(dir, { id: "../evil", title: "穿越", body: "x" }), /非法技能 id/, "P3-1：SAFE_ID 单源守卫（shared/bot-schema.ts）");
 });

@@ -190,6 +190,8 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 | LP-3 schedule 健康 | ✅ PASS | v2(68c0f2c5)+复盘(582f88e5) 在管；旧巡检 6c5d98a7 不可管理=G7 已知记录 |
 | LP-4 验收条款 | ✅ PASS | 残余全部入 P4/V 批清单（p0-log 收口节） |
 
+> 口径注（16/19 并存）：LD-4 的 16=`shared/contracts.ts` defineRpc 契约数（同源锚口径）；§9.2b/§9.5 记录的「19 RPC running」=daemon Loaded methods 口径；差 3=contract 未接线项——两口径并存非契约漂移。
+
 **汇总：19/19 PASS，0 FAIL，0 跳过。**
 
 ### 9.2b 机器层复验·F25 闭环基线（2026-11-12，HEAD `321cd9c`；codebuddy-code 验收 agent 执行）
@@ -231,7 +233,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 ### 9.5 LV-A F25 ask_bot 自测/自验收（2026-11-12，浏览器宿主恢复触发；只读）
 
-> 触发：移交节「LV 视觉验收批（浏览器宿主恢复）」+ 用户「继续」指令。基线 HEAD `d9dba7a`（`321cd9c` F25 + `d9dba7a` rpc-smoke script），工作树净，生产 19 RPC running、F33 off=零端口。通道=paseo web `app.paseo.sh`（host `<host-id>`）+ browser automation MCP；载体=截图判读+DOM snapshot 双证（规则 12）+ RPC/文件系统交叉。
+> 触发：移交节「LV 视觉验收批（浏览器宿主恢复）」+ 用户「继续」指令。基线 HEAD `d9dba7a`（`321cd9c` F25 + `d9dba7a` rpc-smoke script），工作树净，生产 19 RPC running（口径注：19=daemon Loaded methods，与 contracts 契约数 16 差 3=contract 未接线项，见 §9.2 口径注）、F33 off=零端口。通道=paseo web `app.paseo.sh`（host `<host-id>`）+ browser automation MCP；载体=截图判读+DOM snapshot 双证（规则 12）+ RPC/文件系统交叉。
 > **上下文吸收**：impl 2 `86cbc52b` 会话（F25 全量实现 `59bef90d` → advisor-2 NO-GO(1 P0+2 P1+8 P2) → 修复 → GO(G1..G4) → 复核闭环 `321cd9c`）+ design §3.10 三态门/委派机制 + execution §7 P3 验收条款 + self-test §9.4 待补清单。
 > **范围**：F25 的 UI 门控/安全面（**只读 LV-A**）。「实机 ask_bot 全链路」=开工项（需改生产 flags+reload+真实委派），触及红线，本轮不执行、待用户单独授权。
 
@@ -263,7 +265,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 - **LV-A3**：Lobby Office 面板（Office/List 标签+像素场景+working 态；agent Closed→场景变暗=状态联动）✅。道具贴图/公告板细粒度断言待 routine done 数据。
 - **LV-A4**：模型选择器（搜索框/分组/最近使用星标/provider 标注）✅。
 - **LV-A5**：F25 实机 ask_bot 全链路 ✅（bot-lv-verify→ask_bot(bot_window_probe)→delegated chat→13 字符应答 19.96s；审计三行；OMP 语义如实——contactBots=allow 在 omp 仅保证可见）。写场景 writeOccurred 断言待真实委派写任务。
-- **P2b**：outbox 通知（4 条全投递）+owner 配对（手动 state 写入——配对 RPC 实装中）+decisions 回写远程审批全链（audit 三行：propose→decision.received→decide approve:True）+receipt 编辑原消息（停摆 bug 修复 `b335b63`）✅。
+- **P2b**：outbox 通知（4 条全投递）+owner 配对（手动 state 写入——配对 RPC 实装中）+decisions 回写远程审批全链（audit 三行：propose→decision.received→decide approve:True）+receipt 编辑原消息（停摆 bug 修复 paseo-im `b335b63`）✅。
 - **旁证**：gateway 断连期（11-14~16）全平台走网关任务异常（不止窗口 bot）；observatory export stale 124h（写侧停摆，待用户处理其插件）。
 
 ### §9.7 paseo web 自测验收·机器层全量（2026-11-18，HEAD `66a7958` 生产）
@@ -285,7 +287,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 **结论**：**机器层 10/10 PASS**——全部 UI 屏的数据源（投影字段/枚举/审计/例行/审批/office）与生产 HEAD 一致且结构健康。判据契约对齐过程中的 3 处脚本修正（bots.list 投影字段/audit n 参数/routineStatus 的 routineId 键名）已固化进脚本。**待办**：视觉层走查（bots 卡渲染/office 场景/settings 交互）待 Desktop webview 或 daemon 本地 UI 网络可达时补录。
 
-### §9.8 paseo 内浏览器视觉走查（2026-11-19，部分完成+稳定性实证）
+### §9.8 paseo 内浏览器视觉走查（2026-11-19，视觉层 4/4+通道实证）
 
 > 触发：用户「实施 paseo 内浏览器 web app.paseo.sh 自测验收」。**通道**：本次 agent-browser 宿主=带本地注入的浏览器（host `<host-id>` 可达、插件侧栏含 Bots+）——**与 §9.7 的独立 Chromium（云端 <cloud-host>）不同**，本机 daemon 面可触达。**结果（11-19 续验修正）**：bots 屏 PASS；settings 面三次「tab disconnected」实为 **automation 通信瞬断（重试即通，页面活着）**，非渲染崩溃——**归因修正**：深链路由 `/settings/hosts/<hostId>/plugins/<pluginId>` 可直达插件详情（绕过 69 插件大列表），flags 面完整渲染。视觉走查 4/4 全 PASS。
 

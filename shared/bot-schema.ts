@@ -29,7 +29,8 @@ export const leaseSchema = z.object({ interruptPolicy: z.literal("manualRetry") 
 
 /** 安全 id 形态（advisor 11-18 同批补丁：botId/routineId 都会拼进存储路径段——id 即路径段的
  *  边界校验，同 UID 模型下非安全边界，只防穿越/误写。首字符字母数字，其余字母数字/点/连字符/下划线，≤128。
- *  单源：server/paths.ts 的 SAFE_ID 由此 re-export；registry 六入口与 routineSchema 共用。 */
+ *  单源：server/paths.ts re-export（registry 六入口）；teams-schema TEAM_ID_PATTERN、server/library、
+ *  shared/contracts dream RPC 同源引用（P3-1 收敛）。 */
 export const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
 export const routineSchema = z

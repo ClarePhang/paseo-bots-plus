@@ -153,6 +153,15 @@ export function TeamsSection({ theme, client, bots }: {
         // 乐观锁冲突：基准 revision 已过期——提示关闭重开，同时刷新列表拿最新 revision。
         setConflict(true);
         teamsPoll.refresh();
+        // P3-6：再直拉一次 fresh 列表，按 teamId 回填表单基准 revision——下次保存即可命中，
+        // 不必关闭重开。回填失败不阻断：保留原 revision，再次保存仍走同一冲突提示。
+        try {
+          const fresh = (await client.rpc(teamsListRpc, {})) as RpcOutput<typeof teamsListRpc>;
+          const freshTeam = (fresh.teams as Team[]).find((tm) => tm.id === form.draft.id);
+          if (freshTeam !== undefined) setForm((f) => (f === null || f.create ? f : { ...f, revision: freshTeam.revision }));
+        } catch {
+          // 列表拉取失败由轮询 UI 呈现；表单侧保持原基准即可。
+        }
       } else {
         toast.error(message);
       }
@@ -171,11 +180,15 @@ export function TeamsSection({ theme, client, bots }: {
       destructive: true,
     }).then(async (ok) => {
       if (!ok) return;
+      // P3-5：RPC 期间置 busy——行点击/菜单/Add 全随 disabled 收口，归档不可与编辑并发。
+      setBusy(true);
       try {
         await client.rpc(teamsArchiveRpc, { id: team.id });
         teamsPoll.refresh();
       } catch (e) {
         toast.error(errorText(e));
+      } finally {
+        setBusy(false);
       }
     });
   }
@@ -200,7 +213,7 @@ export function TeamsSection({ theme, client, bots }: {
       {teamsPoll.error ? <Text style={{ color: colors.statusDanger, fontSize: 13 }}>{fmt(t("teams.list.error"), { message: teamsPoll.error })}</Text> : null}
       {teamsPoll.loading ? <Loading /> : null}
       <SettingsCard>
-        {sorted.length === 0 ? <View style={{ padding: 16 }}><Text style={{ fontSize: ui(14), color: colors.foregroundMuted }}>{t("teams.empty")}</Text></View> : null}
+        {sorted.length === 0 && !teamsPoll.loading ? <View style={{ padding: 16 }}><Text style={{ fontSize: ui(14), color: colors.foregroundMuted }}>{t("teams.empty")}</Text></View> : null}
         {sorted.map((team) => (
           <TeamRow key={team.id} colors={colors} team={team} bots={bots} disabled={busy} onEdit={openEdit} onArchive={archive} />
         ))}
@@ -340,7 +353,7 @@ function TeamRow({ colors, team, bots, disabled, onEdit, onArchive }: {
   const lead = bots.find((bot) => bot.id === team.leadId);
   const leadLabel = lead ? lead.title || lead.name || lead.id : team.leadId;
   return (
-    <PressableRow colors={colors} onPress={archived ? () => {} : () => onEdit(team)} accessibilityLabel={fmt(t("teams.a11y.edit"), { name: team.name })}>
+    <PressableRow colors={colors} onPress={archived || disabled ? () => {} : () => onEdit(team)} accessibilityLabel={fmt(t("teams.a11y.edit"), { name: team.name })}>
       {() => (
         <>
           <Text style={{ fontSize: ui(16), width: 24 }}>{team.logo && team.logo.length > 0 ? team.logo : ""}</Text>

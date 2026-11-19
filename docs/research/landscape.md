@@ -62,7 +62,7 @@
 
 - 架构要点：bot = `{soul, provider/model, modeId, mcpServerIds, skillIds, apps, routines[], playbooks[]}` 投影到带 `paseo-bots.bot=<id>` label 的 Paseo agent；`defineSettings(scope:host, version:3)` 存储含版本迁移；约 30 个 RPC；`agent.turn_started / permission_requested / turn_ended` 三钩子挂调度/记忆/自动审批（0.9.2 旧名；现行名勘误见 design §3.4）。
 - 优点：作者=Paseo 平台作者（SDK 用法即官方正解）；zod schema 成熟（routines discriminated union、`appRules` 工具粒度限权、`alwaysAllow` 精确到 tool）；21 测试文件；安全细节好（skill SHA-256 评审门、Composio relay 白名单、key 不进 agent）。
-- 缺点：SDK/requirements 钉死 0.9.2（本机 0.15.3）；无 CI、无 Releases、无开发文档；bot 状态存 host 设置**单文档数组**（settings history 每 bot 20 份快照——**注：这是上游 settings 历史，非 undo journal**；bots+ 的 undo journal 为 KEEP=200 的 `memory/.journal`，见 design §3.1）；无特性开关体系；bus factor=1。
+- 缺点：SDK/requirements 钉死 0.9.2（本机 0.15.3）；无 CI、无 Releases、无开发文档；bot 状态存 host 设置**单文档数组**（settings history 每 bot 20 份快照——**注：这是上游 settings 历史，非 undo journal**；bots+ 的 undo journal 为 KEEP=200 的控制面 `journal/<botId>.ndjson`（v1.4 起在控制面、不在 bot cwd；见 design §3.1））；无特性开关体系；bus factor=1。
 - 可移植清单：BotSchema 全文、label 映射、设置版本迁移、事件钩子模式、Library+评审门、`/learn` 闭环、relay 白名单。
 
 ### 3.2 产品形态竞品
@@ -87,7 +87,7 @@
 | 资产 | 状态 | 在 bots+ 中的角色 |
 |---|---|---|
 | paseo-im | running，12 渠道（Telegram/QQ/微信实机验收），路由/策略/队列/密钥库/防重放/逐通道测试 | **渠道层**，复用+版本化 target（B1）（F20/F23） |
-| agent-observatory | running v2.18.x，停因分类/需要处理/就地审批/发送账本/多 harness 遥测/i18n | **看护+注意力+遥测层**，复用+版本化导出 RPC（B1）（F17–F19） |
+| agent-observatory | running v2.18.x，停因分类/需要处理/就地审批/发送账本/多 harness 遥测/i18n | **看护+注意力+遥测层**，复用+版本化只读导出（文件契约 bots-contract/；B1）（F17–F19） |
 | vivid-activity / paseo-prompt-kit | running | 时间线渲染/提示词管理参照 |
 | paseo-plugins 单仓约定 | 成熟（顶层 tests/、en/zh-CN i18n、generated chunks、node:test） | **工程规范沿用**（D9；落独立 repo `$BOTS_PLUS_DIR`） |
 

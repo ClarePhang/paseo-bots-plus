@@ -306,7 +306,15 @@ export function createDelegationPort(deps: DelegationDeps): DelegationPort {
           );
         }
         const ownerId = labels[BOT_LABEL] ?? "";
-        if (ownerId) limits.assertRate(caller.botId, ownerId, now());
+        // P3-7：resume 路径频控命中同样落 askbot.rate-limited 审计行（同 :342 新建路径形态，可观测对账）。
+        if (ownerId) {
+          try {
+            limits.assertRate(caller.botId, ownerId, now());
+          } catch (error) {
+            await deps.audit("askbot.rate-limited", { asker: caller.botId, botId: ownerId, kind: "hourly" });
+            throw error;
+          }
+        }
         // 续聊等待计入并发（P1-1 拍板：与设计「每 target 并发 delegated chat ≤3」一致）；
         // assert 后整段 try/finally release——中途抛错不泄漏额度。
         const awaited = input.wait !== false;

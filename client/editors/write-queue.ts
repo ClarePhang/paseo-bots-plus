@@ -40,12 +40,14 @@ export interface WriteQueue {
 }
 
 /**
- * 服务端 RevisionConflictError 的消息指纹（server/registry.ts：
+ * 服务端 RevisionConflictError 的消息指纹（server/registry.ts / teams.ts：
  * "bots.update 乐观锁冲突：bot=… expected=N actual=M"；instanceof 跨 RPC 边界不可用，按消息判定）。
+ * P3-10：`expected=\d+` 子句移除——该词过宽，任意消息含 expected=N 的非冲突错误会被误判为冲突
+ * 而触发无谓重读重写；保守退避仍由乐观锁关键词（乐观锁冲突/RevisionConflict）保留。
  */
 export function isRevisionConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /乐观锁冲突|RevisionConflict|expected=\d+/.test(message);
+  return /乐观锁冲突|RevisionConflict/.test(message);
 }
 
 export function createWriteQueue(client: Pick<PluginClientContext, "rpc">, options?: WriteQueueOptions): WriteQueue {

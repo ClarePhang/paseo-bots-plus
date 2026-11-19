@@ -9,9 +9,9 @@
 | bots+ 组件 | 依赖的平台能力 | 版本要求 |
 |---|---|---|
 | F01/F02/F03（registry/executor） | 插件 SDK：`defineSettings`、RPC、`agents.ref().refresh()`、labels、`agents.list` 的 label 过滤（枚举 bot chats） | **≥0.15.2（manifest 下限）**；上游在 0.9.2 验证过同族 API，仅供溯源；实测基线 0.15.3 |
-| F05（scheduler） | **插件自建 tick + daemon client 直连**（读 `paseo.pid`+`local-credential`，沿 paseo-im `server/daemon.ts` 先例）。**PaseoApi 无 schedules 命名空间**（advisor 实证，observatory 代码自证）——v1.1"heartbeats/schedules API"假设作废 | requirements `>=0.15.2 <0.16.0`（对齐 paseo-im 下限） |
+| F05（scheduler） | **插件自建 tick + daemon client 直连**（读 `paseo.pid`+`local-credential`，沿 paseo-im `server/daemon.ts` 先例）。**PaseoApi 无 schedules 命名空间**（advisor 实证，observatory 代码自证）——v1.1"heartbeats/schedules API"假设作废 | requirements `>=0.15.2 <0.16.0`（对齐 paseo-im 下限；v1.2 原值，§3.13 起 `>=0.16.0 <0.17.0`） |
 | F08（提案卡） | timeline row append（pluginTimelineItems feature） | ≥0.11.2（lobby 依赖同级） |
-| F17（observatory 桥） | observatory **版本化只读导出 RPC**（停因/需要处理；v1.4 措辞同步） | 随其 v2.18.x + `bots-contract/v1`（P0 spike 定稿） |
+| F17（observatory 桥） | observatory **版本化只读导出（文件契约 bots-contract/）**（停因/需要处理；v1.4 措辞同步；「导出 RPC」系 v1.2 原措辞——SDK 无插件间 RPC，p0-log 11-11 勘误） | 随其 v2.18.x + `bots-contract/v1`（P0 spike 定稿） |
 | F20（IM 桥） | paseo-im **版本化 target**（携带 sensitiveCheck） | 随其在装版本 + `bots-contract/v1` |
 | F33（Paseo 工具注入） | MCP 注入（`agent.open.before` 等待钩子；0.14 `server.addHook` API，钩子名勘误见 design §3.4） | ≥0.14 |
 
@@ -19,7 +19,7 @@
 
 ### 4.2 flag 依赖（requires 边，与 03 矩阵一致）
 
-F21→F05；F22→F05+F17；F24→F33；F25→F24（F33 经 F24 传递）；F26→F04；F28→Flandscape（多 bot 存在）；F31→F12；F34→F04+F17；**F08→F11、F09→F11（安全依赖：有审批必有审计，v1.2 补）**；**F23→F20（拦截点在 paseo-im 发送侧，v1.2）**。F29/F30/F32 依赖外部条件（TTS 凭据/Composio key/多 host 注册），**不进 requires**（requires 仅含 flag id），由 doctor 的环境检查承担并在 UI 提示。
+F21→F05；F22→F05+F17；F24→F33；F25→F24（F33 经 F24 传递）；F26→F04；F28→F01；F31→F12；F34→F04+F17；**F08→F11、F09→F11（安全依赖：有审批必有审计，v1.2 补）**；**F23→F20（拦截点在 paseo-im 发送侧，v1.2）**。F29/F30/F32 依赖外部条件（TTS 凭据/Composio key/多 host 注册），**不进 requires**（requires 仅含 flag id），由 doctor 的环境检查承担并在 UI 提示。
 
 ### 4.3 里程碑 DAG 与回退
 
@@ -64,7 +64,7 @@ graph LR
 
 | 风险 | 概率/影响 | 缓解 |
 |---|---|---|
-| R1 平台 API 快速演进（0.15.x 周更） | 高/中 | `requirements.paseo: ">=0.15.2 <0.16.0"`（v1.2 加上界）+ 周检 changelog + 最小兼容测试入门禁 |
+| R1 平台 API 快速演进（0.15.x 周更） | 高/中 | `requirements.paseo: ">=0.15.2 <0.16.0"`（v1.2 加上界；v1.2 原值，§3.13 起 `>=0.16.0 <0.17.0`）+ 周检 changelog + 最小兼容测试入门禁 |
 | R2 34 特性范围失控 | 高/高 | flag 即边界：P3 前不新增清单外特性；每 flag 独立可关 |
 | R3 多 bot token 成本 | 中/中 | token 观测走 observatory 的 provider usage（**非 F15 flag 计数**，v1.2 修正）+ routine 上限/频率下限 |
 | R4 IM 渠道凭据/封号（WhatsApp/微信非官方） | 中/高 | F20 默认 OFF + 渠道白名单 + secret write-only |
@@ -101,7 +101,7 @@ graph LR
 
 | spike | 验证假设 | pass 证据 |
 |---|---|---|
-| ①桥契约 | paseo-im 版本化 target + observatory 版本化导出 RPC 可落地（B1）。**前置：两 repo（paseo-im/agent-observatory）授权 + 契约版本号 `bots-contract/v1` + 发布/回滚协调 + 不动正在运行的渠道** | 双方契约测试入库；bots+ 收到一条 IM 消息路由到 bot chat；读到一条停因 |
+| ①桥契约 | paseo-im 版本化 target + observatory 版本化只读导出（文件契约 bots-contract/）可落地（B1）。**前置：两 repo（paseo-im/agent-observatory）授权 + 契约版本号 `bots-contract/v1` + 发布/回滚协调 + 不动正在运行的渠道** | 双方契约测试入库；bots+ 收到一条 IM 消息路由到 bot chat；读到一条停因 |
 | ②调度启动 | daemon client 直连后，**重启且 App 未开 routine 照触发**（B2） | 重启演练日志 + routine 运行记录 |
 | ③审批覆盖 | permission.before+respondToPermission 覆盖目标工具，且 mode/toolPolicy/providerOptions 三条绕过面被 clamp 拦截（B4） | 绕过矩阵测试全绿 |
 | ④事件恢复 | run 状态靠租约+运行记录对账恢复（R13）。**两类注入测试**：杀进程（崩溃恢复）+ **静默丢弃一次 turn.after 且进程不杀**（对账必须经 SDK history 把 run 标成成功/失败，不允许只标 Interrupted） | 两个注入场景均恢复正确 |
@@ -128,7 +128,7 @@ scheduler（铁律 1–5 + 熔断）→ memory（MEMORY.md ≤200 行 + 聊天�
 
 ### P2（5–7 人日）——守护/渠道（默认关，手动开验证）✅ 实施完成（webhook F21 门禁/A 批；dream MVP/C 批 apply 面/E 批 UI 接线）；observatory/paseo-im 桥接入按窗口后排期
 
-observatory 版本化导出 RPC（消费 P0 spike 定稿的契约）→ paseo-im 版本化 target 接入（Telegram 单渠道试点）→ webhook（`/health`+`/hooks/<id>`+限流）→ **/dream 手动 MVP**（Orient→Gather→Consolidate→Prune，diff 预览，确认前不写回；F15 记录手动样本）。
+observatory 版本化只读导出（文件契约 bots-contract/；消费 P0 spike 定稿的契约）→ paseo-im 版本化 target 接入（Telegram 单渠道试点）→ webhook（`/health`+`/hooks/<id>`+限流）→ **/dream 手动 MVP**（Orient→Gather→Consolidate→Prune，diff 预览，确认前不写回；F15 记录手动样本）。
 **验收**：Telegram 内完成一次审批闭环（问→批→执行→回执）；observatory 停因出现在 routine 失败卡；F18 同因第二次失败产出固化提案卡；桥断开时核心环照常（降级证明）；**手动 /dream 的 diff 在确认前不落盘**。
 **P2b（v1.6 新增；3-5 人日，跨两仓；B1 扩权待用户显式确认）**——IM 审批闭环（Telegram 试点）：bots+ 侧契约双文件（`bots-plus-outbox/v1`+`paseo-im-decisions/v1`）+通知 allowlist+R13 对账 gating+F18 不重复通知（1-2d）；paseo-im 侧审批会话绑定/命令解析/outbox 消费/decisions 原子写/owner 校验/回执（2-3d）。授权面与威胁模型=design §3.4 v1.6 小节；数据流=design §3.5 v1.6 块+proposals-p3.md 稿三 v2。**前置：B1 范围扩展（第三、四契约文件）用户确认；确认前设计先行不动码。**
 
@@ -167,7 +167,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 7. 实机视觉验收问题清单归集（用户 App 验收反馈统一入口）
 **预估**：2-4 人日（清单级联合并后定）。**红线九条+⑩ 全程适用。**
 
-### P3（v1.6 拆分 P3a/P3b；来源：proposals-p3.md 排期节，advisor 裁定）——智能环（全部默认关）—— **P3a ✅ 三线闭环+编辑卡（`9abea96`/`321cd9c`/`aea891c`/`95bda0a`）+设置页 UX §3.12（`4409a98`+`b10fd17`）；P3b 前置件批 ✅（`fb91906`）；**P2b ✅ 两步全交付**（第一步 outbox 通知 `dd2fabf`/第二步 decisions 远程审批 `d3f07ab`+`5ad3318`+第 24 RPC `1358ed0`+pairing `857be33`——TG 端到端实收+审计三行实锤）；**P2c ✅ v2+v3 交付在产**（回滚 `3328238` 后重做：v2 `3b8b500` 24h TTL+resume、v3 `1f56072` native 反解+归因；§3.14 全程在档；全量审查 P1-1 发现 paseo-im 正则不含冒号=聊天通道 permission 代批死路，修复派 im 侧线）；P3b 余量=dream 量化/晨报等数据门控项（11-17 复盘：F26 0/8、F22 0 试点——等样本/试点决策）**
+### P3（v1.6 拆分 P3a/P3b；来源：proposals-p3.md 排期节，advisor 裁定）——智能环（全部默认关）—— **P3a ✅ 三线闭环+编辑卡（`9abea96`/`321cd9c`/`aea891c`/`95bda0a`）+设置页 UX §3.12（`4409a98`+`b10fd17`）；P3b 前置件批 ✅（`fb91906`）；**P2b ✅ 两步全交付**（第一步 outbox 通知 `dd2fabf`/第二步 decisions 远程审批 `d3f07ab`+paseo-im `5ad3318`+第 24 RPC `1358ed0`+pairing paseo-im `857be33`——TG 端到端实收+审计三行实锤）；**P2c ✅ v2+v3 交付在产**（回滚 `3328238` 后重做：v2 `3b8b500` 24h TTL+resume、v3 `1f56072` native 反解+归因；§3.14 全程在档；全量审查 P1-1 发现 paseo-im 正则不含冒号=聊天通道 permission 代批死路，修复派 im 侧线）；P3b 余量=dream 量化/晨报等数据门控项（11-17 复盘：F26 0/8、F22 0 试点——等样本/试点决策）**
 
 **P3a（7-10 人日，无数据前置，可先做）**：F33 relay 子系统（streamable HTTP MCP server+每 chat HMAC token+端口持久化，2-3d）+ 三 provider 真实工具调用 spike + OMP ask 档审批语义 spike（go/no-go）→ F24（teams 存储/RPC/roster + F24 team room 办公室映射——**新设计项**，bot 级办公室已于加速计划落地；design §3.9.2 修正记录）→ F25（ask_bot/check_chat 工具+toolPolicy 预批+显式分类表+运行期归属 Map+多轮续聊+office role 扩展；设计=design §3.10）+ 稿二方案 A（道具状态扩展 0.5d，前置 `routines.status`）。
 **P3b（6-8 人日，数据门控=等 11-17 复盘 F15/F26 样本）**：dream（4 阶段+90 天+量化对比：固化前后 15 任务对照，沿 opendreams eval 方法）→ proactive（triage+晨报，跨设备去重）→ router → 团队包 → 跨 host → **F34 /nightmare（手动）**+ 稿二方案 C（公告板 1-2d，前置 `runs.tail`=第 17 RPC）。**F26 按 D-1 选项 1 检查 F15 手动样本（≥8 次）后晋级默认开**。
@@ -293,4 +293,4 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 - **P1 阻断（writeOccurred 盲区）修复**：F09 预批写工具不经 permission.before，原"policyGate 置位"漏记。改为**三层置位**：permission.before 应答置位 + permission.after 对账核销 + turn.after 从 SDK history 扫描写类工具兜底；P1 验收加"预批写工具"变体用例。
 - **文档卫生（advisor 第 3–9 条）**：v1.2 clamp 旧句标"已被 v1.3 三条取代"；README 标题/版本 label 改 v1.3（演进史追加第三轮）；README 导航 R18 行同步"采集器待实现"；TL;DR P0 措辞改"5 spike+skeleton"；下一步授权补 paseo-im/observatory 两仓；`bots.update`/R8 乐观锁字段名统一 `revision`；execution §4.1 F17/F20 行同步版本化措辞；附录 A:147 加契约注记；附录 A:148 加 v1.4 布局注记；01:65 区分上游 settings history 与 undo journal；02 身份模型括注路径随 v1.4 更新；03 标题区加"v1.3 沿用本表"注记。
 
-**终审（同日，advisor）**：**可开工**——v1.4 可作为 P0 基线。两处非阻断残留已入文档待办（`.refs.json` P3 前移控制面；02:124"不可达"措辞已改"不在 cwd 内"）；P1 两条实现约束已写入 §7 P1 范围（分类表同源/全 turn 扫描/R13 同扫）+ 验收第三变体（丢 turn.after）。P0 已开工：步骤 0 vendor 完成（npm pack @oliexe/paseo-bots@0.2.0 → reference/，127 TS 文件），步骤 1 建仓进行中。
+**终审（同日，advisor）**：**可开工**——v1.4 可作为 P0 基线。两处非阻断残留已入文档待办（`.refs.json` P3 前移控制面——**✅ 已销账（2026-11-19）：refs/<botId>.json 控制面在产，design §3.1/§3.8 同步**；02:124"不可达"措辞已改"不在 cwd 内"）；P1 两条实现约束已写入 §7 P1 范围（分类表同源/全 turn 扫描/R13 同扫）+ 验收第三变体（丢 turn.after）。P0 已开工：步骤 0 vendor 完成（npm pack @oliexe/paseo-bots@0.2.0 → reference/，127 TS 文件），步骤 1 建仓进行中。

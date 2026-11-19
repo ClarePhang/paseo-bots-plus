@@ -7,6 +7,9 @@
  * 装配：应用入口对每个语言调用一次 registerLocale(locale, dict)，之后 t(key) 生效；
  * 未注册时 t 一律返回 key 本身（fail-visible，界面直接暴露缺失键）。
  * 值不支持插值：含 {name} 占位符的文案由调用侧自行替换。
+ *
+ * en 声明：en 为预留镜像（键集与 zh-CN 逐键对齐，check:i18n 门禁强制，键数随批演进）；v1 的 t() 恒 zh-CN（DEFAULT_LOCALE），
+ * 无宿主语言探测——接宿主 locale 时需改 DEFAULT_LOCALE 与 LOCALES 注册序。
  */
 
 /** flat 键字典：键为稳定字符串 id，值为文案；禁止嵌套。 */

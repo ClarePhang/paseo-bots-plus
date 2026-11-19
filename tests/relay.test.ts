@@ -325,3 +325,36 @@ test("mountTools：返回 http 配置（url 指向 /bots/<botId>/<agentId>，Bea
   await assert.rejects(relay.mountTools("BOT_1", AGENT), /非法 id/);
   await assert.rejects(relay.mountTools(CALLER, "../x"), /非法 id/);
 });
+
+test("P3-5：listen(0) 也失败 → memo 化 listening 清空，恢复后 start 可重试成功", async () => {
+  const statePath = await tmpStatePath();
+  const relay = new Relay(fakeDeps(registry(), statePath));
+  const realCreateServer = http.createServer;
+  let attempts = 0;
+  const errorListeners: Array<(error: Error) => void> = [];
+  // 假 server：listen 同步报 EACCES（结构无关，仅喂 relay.start 的 listen/reject 流程——显式命名转换）
+  const fakeServer = {
+    once(_event: string, listener: (error: Error) => void) { errorListeners.push(listener); },
+    off() {},
+    listen() {
+      attempts += 1;
+      const error = Object.assign(new Error("listen EACCES 127.0.0.1"), { code: "EACCES" });
+      for (const listener of errorListeners) listener(error);
+    },
+    closeIdleConnections() {},
+    close(callback?: () => void) { callback?.(); },
+  };
+  const stubCreateServer = () => fakeServer as unknown as http.Server;
+  const httpModule = http as unknown as { createServer: typeof http.createServer };
+  httpModule.createServer = stubCreateServer;
+  try {
+    await assert.rejects(() => relay.start(), /EACCES/);
+    assert.equal(attempts, 2, "首 listen 失败 → 回退 listen(0) 再试一次，两次全败");
+    httpModule.createServer = realCreateServer;
+    const port = await relay.start();
+    assert.ok(port > 0, "listening 已清空：重试语义保留（否则永久卡死 rejection）");
+  } finally {
+    httpModule.createServer = realCreateServer;
+    await relay.close();
+  }
+});

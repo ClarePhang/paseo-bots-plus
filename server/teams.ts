@@ -4,7 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Bot } from "../shared/bot-schema.ts";
-import { EMPTY_TEAMS_FILE, teamsFileSchema, type Team, type TeamsFile } from "../shared/teams-schema.ts";
+import { EMPTY_TEAMS_FILE, TEAM_ID_PATTERN, teamsFileSchema, type Team, type TeamsFile } from "../shared/teams-schema.ts";
 import { readJson, writeJsonAtomic } from "./storage.ts";
 import { nowIso } from "./time.ts";
 
@@ -41,9 +41,9 @@ export function teamsFile(dataRoot: string) {
   return path.join(dataRoot, "teams.json");
 }
 
-/** 运行时 id 校验（schema 类型层只在编译期；RPC/CLI 面需显式拒路径穿越 id）。 */
+/** 运行时 id 校验（schema 类型层只在编译期；RPC/CLI 面需显式拒路径穿越 id）。单源=TEAM_ID_PATTERN（P3-1）。 */
 function assertSafeId(id: string): void {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id)) throw new Error(`team id 只允许安全字符（路径段）：${JSON.stringify(id)}`);
+  if (!TEAM_ID_PATTERN.test(id)) throw new Error(`team id 只允许安全字符（路径段）：${JSON.stringify(id)}`);
 }
 
 /** T2：teams.json 单文件 read-modify-write 的 per-dataRoot 串行队列——

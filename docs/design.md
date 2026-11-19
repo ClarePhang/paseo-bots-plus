@@ -26,7 +26,7 @@ graph TB
   subgraph SHARED["shared/ — zod 契约（client+server 共用）"]
     Z1["BotSchema v1 / FlagDef / RPC 契约 / 事件"]
   end
-  subgraph PLAT["Paseo 平台（实测 daemon 0.15.3）"]
+  subgraph PLAT["Paseo 平台（实测 daemon 0.15.3=历史快照；生产 0.16.1 见 §3.13）"]
     P1["agents + labels"]
     P2["daemon client 直连<br/>(paseo.pid + local-credential)"]
     P3["workspaces / terminals"]
@@ -112,7 +112,7 @@ archived: false                 # = 上游
 createdAt: …                    # = 上游
 updatedAt: …                    # = 上游
 flags: { F22: true }            # ← bot 级覆盖（键=FlagDef.id，F01…F34；仅允许覆盖，不允许新造 flag）
-channels: { telegram: { target: "@clare" } }  # ← F20 开时生效
+channels: { telegram: { target: "@example" } }  # ← F20 开时生效
 ```
 
 **身份模型（v1.2，修正 D3 表述；v1.4 路径随存储边界更新）**：**bot = 配置记录**（`registry/<botId>.json`），不是 agent；每 bot 一个**专属 workspace**；每个 **chat = 一个带 `bots-plus.bot=<id>` label 的 agent**；`primaryChatId` 指向主聊天，多聊天（如 routine 结果线程）并存。~~README/01 中"bot=agent"为简写~~（**v1.3 起已废弃**：README D3 行与 01 证据表均已同步修正为"bot=配置记录"）。此模型支撑 F02（工作区）、F25（委派找 chat）、F26/F34（history 归属）。
@@ -132,7 +132,7 @@ $PASEO_HOME/plugin-data/bots-plus/
   library.json             # 技能/MCP 共享库（含 reviewedSha 评审门，沿上游）
   teams.json               # F24 团队（logo/leadId/memberIds/instructions，沿上游 TeamFile）
   secrets/<id>.json        # 0600；write-only（UI 只见 configured 布尔）
-  audit/YYYY-MM/DD.jsonl   # F11 审计：append-only + 哈希链（prev-hash，防意外/局部篡改；不对抗同 UID 恶意 agent），审计行先于动作
+  audit/YYYYMMDD/YYYYMMDD.jsonl   # F11 审计：append-only + 哈希链（prev-hash，防意外/局部篡改；不对抗同 UID 恶意 agent），审计行先于动作
   refs/<botId>.json        # F26 lastReferencedAt（终审决策：控制面，防 bot 改写归档信号；memory 注入/读取时更新）
   usage/YYYY-Www.jsonl     # F15 用量事件（v1.2 扩展 schema，见 03 固化管线）
   # —— 数据面 = bot workspace cwd（P1-1 选项 a；仅 bot 可编辑内容）——
@@ -267,8 +267,10 @@ sequenceDiagram
 | 桥 | 方向 | 契约（**v1.2：B1 决策=改自有资产加版本化契约**，P0 spike 定稿） | 运维纪律（OpenTag 教训） |
 |---|---|---|---|
 | paseo-im（F20） | bots+ ↔ paseo-im 双向契约 | **paseo-im 增加版本化 target**（绑定 bots+ 暴露的 chat/agent id，或新增 target kind；**target 携带 `sensitiveCheck` 标志=F23 开关状态**）；bots+ 只注册 bot 会话路由到该 target；**F23 出站检查由 paseo-im 发送侧承载**（bots+ 不自建拦截，F23 机制来源改为 paseo-im） | 多实例同 channel 名 → **启动即报错**（不静默竞速）；生命周期 breadcrumb 日志默认级别可见；双方契约测试入库 |
-| agent-observatory（F17） | observatory → bots+（**版本化只读导出 RPC**） | 停因/需要处理事件经导出 RPC 订阅；routine 失败卡带停因（额度/空轮/未收尾/打转/卡住）；**不读其私有 plugin-data 文件** | 桥断开时 routine 照跑，失败原因标记"停因不可得"（降级不阻塞）；契约测试入库 |
+| agent-observatory（F17） | observatory → bots+（**版本化只读导出（文件契约 bots-contract/）**） | 停因/需要处理事件经版本化只读导出（文件契约）订阅；routine 失败卡带停因（额度/空轮/未收尾/打转/卡住）；**不读其私有 plugin-data 文件** | 桥断开时 routine 照跑，失败原因标记"停因不可得"（降级不阻塞）；契约测试入库 |
 | webhook（F21） | 外部 → 127.0.0.1 随机高位端口 → routine | 只暴露 `/health` + `/hooks/<id>`；secret 一次性展示可轮换（OpenMausBot 样板）；**限流沿上游：10 次/分钟、并发未完成 ≤3、body ≤256KB、文本 ≤48k**；签名 header + 日志脱敏（v1.2 补齐） | webhook routine 并发允许但受上限约束（铁律 1 例外） |
+
+> **F17 传输勘误（p0-log 11-11 勘误，实证）**：SDK 无插件间 RPC 面——上表「导出 RPC」为 v1.2 原措辞，实际落地=**版本化只读导出（文件契约 `bots-contract/`**，observatory 原子写导出、bots+ 容错读、契约测试入库）；本表措辞已按此收敛。
 
 > **webhook payload 透传（2026-11-18 C⑩ 低危收尾，实装）**：body 文本（HMAC 验证后、≤48k）以 `[UNTRUSTED WEBHOOK EVENT DATA]` 标注块**跟随指令进 prompt**（`scheduler.runPrompt`，上游 0.2.0 `scheduler.ts` runPrompt 同构——OpenMausBot eventPrompt 先例：事件数据标注为不可信、不作为指令执行；截断标注 `[cut at N characters]`；防指令跟随尾注在位）。空 body 不透传（prompt 原样）。**事件不进 `scheduleSignature`**（熔断闩键只含 routine 配置，外部内容不污染闩语义，测试锚定）；正文永不进 breadcrumb/审计（脱敏红线）。
 
@@ -320,6 +322,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 $BOTS_PLUS_DIR/
   paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.15.2 <0.16.0" }, "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
                            # v1.2：>= 加上界（官方 >= 会接受未来 breaking release）；下限对齐 paseo-im 的 >=0.15.2；
+                           # （v1.2 原值；§3.13 起 >=0.16.0 <0.17.0——daemon 0.16.0 适配）
                            # build 字段沿 paseo-im 的 TS 源码发布模式（安装时 npm ci），P0 冒烟验证
   package.json / tsconfig.json / tsconfig.client.json   # 双 tsconfig，沿 paseo-im 模式
   index.client.tsx / index.server.ts                    # 双入口，default export contribute + cleanup
@@ -340,7 +343,7 @@ $BOTS_PLUS_DIR/
 
 **v1.2 移植成本注记**：① 上游 21 个测试文件是 **vitest**，D9 要求 node:test——移植需转换（估算已含在 P1）；② 插件**运行时翻译**（defineTranslations）在官方文档标 "Unreleased API"——`npm run check:i18n` 先用自管 locales 方案（沿 paseo-im/observatory 的 `shared/locales` 模式），0.15.3 实测通过后才考虑平台翻译 API；③ 上游测试栈与自家门禁差异在 P1 排期。
 
-**环境前置**（已实测存在）：daemon 0.15.3（`paseo daemon status`）、node v24.14.1、paseo CLI、`paseo plugin ls` 可用。
+**环境前置**（已实测存在；daemon 0.15.3 为历史快照——生产 0.16.1，见 §3.13）：daemon 0.15.3（`paseo daemon status`）、node v24.14.1、paseo CLI、`paseo plugin ls` 可用。
 **授权边界（v1.2 更新）**：实施落在独立 repo `$BOTS_PLUS_DIR`（=`~/paseo/paseo-bots-plus`，本 workspace 之外；P0 步骤 1 `git init` 创建），P0 启动前需用户授权在该路径创建仓库；运行期数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单）。
 
 **上游快照 vendor（R9 教训；v1.2 改 npm pack）**：上游无 Releases/tags（landscape §2 / sources/scout-1），**放弃 git clone+找 commit**。程序：`npm pack @oliexe/paseo-bots@0.2.0`（tarball 带完整性哈希，可复现）→ 快照现入库于 `third_party/paseo-bots@0.2.0/`（2026-11-13 自研究仓迁入；MIT，保留 LICENSE 与版权声明；原始解包位置=研究仓 `reference/`，已退役）。旁证：本机已装副本源码完整在盘（`~/.paseo/plugins/paseo-bots/…/node_modules/@oliexe/paseo-bots`，advisor 审查已核实——更正 local-baseline 此前"安装目录为空"的误判）。
@@ -348,7 +351,7 @@ $BOTS_PLUS_DIR/
 ### 3.8 记忆固化与失败复盘（F26/F34，v1.1 新增）
 
 - **触发（F26，v1.2 修正）**：`turn.after` 后置**空闲计时**（bot 空闲 >30min）且距上次固化 >24h，由 scheduler 扫描标记"待 Dream"（**弃用 `agent.close.after`**——长驻 chat 可能永不触发）。
-- **四阶段流水线（F26，沿 dream-skill）**：Orient（读清单 + shasum 快照）→ Gather（定向 grep：用户纠正/偏好变更/重复模式四类信号，不全量读）→ Consolidate（合并重复、相对日期转绝对、矛盾标注不自动删）→ Prune/Index（重建 ≤200 行索引；**90 天无引用条目归档——`lastReferencedAt` 存 `memory/.refs.json`（v1.4 定载体），memory 注入/读取时更新**）。
+- **四阶段流水线（F26，沿 dream-skill）**：Orient（读清单 + shasum 快照）→ Gather（定向 grep：用户纠正/偏好变更/重复模式四类信号，不全量读）→ Consolidate（合并重复、相对日期转绝对、矛盾标注不自动删）→ Prune/Index（重建 ≤200 行索引；**90 天无引用条目归档——`lastReferencedAt` 存控制面 `refs/<botId>.json`（v1.4 曾定 `memory/.refs.json`；前移控制面已完成——B-4 非阻断待办销账），memory 注入/读取时更新**）。
 - **写回安全（硬闸门）**：产出 **diff 预览 → 用户确认才写回**；红线：不静默破坏原始证据、不编造事实；模型用 `dreamModel`（廉价专用，成本隔离）。
 - **默认值路线（D-1 选项 1，用户已拍板；v1.2 闸门修正）**：P2 仅手动 `/dream`（F15 记录触发样本）→ P3 晋级默认开（bot 级可关）：**≥8 次手动样本为必要条件，「固化前后 15 任务对照」为充分条件**（03 固化管线第 4 条；单用户样本不作统计检验声称）。
 - **Nightmare（F34，手动 `/nightmare`，requires F04+F17）**：失败/卡住会话的发现走 **F17 observatory 导出或 daemon agents 历史**（SDK 拉 history，勿用 hook timeline）→ 提取雷区地图（反复错误路径 / 误导性工具结果 / 用户纠正方式）→ 写 `memory/pitfalls/*.md`；相似模式再现时的**注入点 = bot 创建时的 systemPrompt 附加段或 MCP 工具**（`turn.before` 不能改上下文）。与 F18 分工：**F18 出"修复脚本提案"，F34 出"经验教训记忆"**。

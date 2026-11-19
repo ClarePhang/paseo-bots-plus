@@ -35,7 +35,7 @@ import {
 import { Avatar } from "./avatar.tsx";
 import { TeamsSection } from "./teams-editor.tsx";
 import { Button, InputField, MenuProvider, SearchField, StatusBadge } from "./controls/index.ts";
-import { confirmDialog, nativeTokens, useHover } from "./controls/native.ts";
+import { confirmDialog, MONO_FONT, MONO_PROPS, nativeTokens, useHover } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 const pollMs = 5_000;
@@ -765,7 +765,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{audit.loading ? "…" : t("bots.audit.none")}</Text>
               ) : (
                 auditLines.map((line, i) => (
-                  <Text key={i} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: "monospace", paddingVertical: 1 }} selectable>
+                  <Text key={i} {...MONO_PROPS} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: MONO_FONT, paddingVertical: 1 }} selectable>
                     {line}
                   </Text>
                 ))
@@ -818,6 +818,10 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
             </View>
             <SearchField colors={theme.colors} value={query} onChangeText={setQuery} placeholder={t("bots.detail.searchPlaceholder")} clearLabel={t("bots.detail.searchClear")} />
           </View>
+          {/* P3-7：区块搜索无命中时显式空态（query 非空且过滤后全空），不再静默空白。 */}
+          {query.trim().length > 0 && visible.length === 0 ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("bots.detail.searchEmpty")}</Text>
+          ) : null}
           {GROUPS.map(({ id: groupId, labelKey }) => {
             const groupSections = visible.filter((s) => s.group === groupId);
             if (groupSections.length === 0) return null;

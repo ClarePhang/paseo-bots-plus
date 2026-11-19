@@ -11,9 +11,9 @@
  */
 import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { Button, Alert, RowText, SheetFooter } from "../controls/index.ts";
-import { confirmDialog, errorText, useHover, type Colors } from "../controls/native.ts";
+import { confirmBridgeMissing, confirmDialog, errorText, useHover, type Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
 import type { Bot } from "../../shared/bot-schema.ts";
 import { fmt } from "./form-logic.ts";
@@ -250,6 +250,7 @@ export function EditorFooter({ colors, busy, saveDisabled, disabled, isDirty, on
   onCancel(): void;
   onSave(): void;
 }) {
+  const toast = useToast();
   async function handleCancel() {
     // P1-1：双轨 confirmDialog（原生 Alert/桌面 Electron 桥；web 缺桥=false 不丢稿——保守方向）。
     if (isDirty) {
@@ -260,7 +261,11 @@ export function EditorFooter({ colors, busy, saveDisabled, disabled, isDirty, on
         cancelLabel: t("editors.dirty.keep"),
         destructive: true,
       });
-      if (!discard) return;
+      if (!discard) {
+        // P3-3：web 缺桥时 false 不是用户的选择（无桥问不了）——明示草稿保留，取消不再无解释静默。
+        if (confirmBridgeMissing()) toast.show(t("editors.dirty.noBridge"), { variant: "warning" });
+        return;
+      }
     }
     onCancel();
   }

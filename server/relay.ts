@@ -288,7 +288,14 @@ export class Relay {
       try {
         port = await listen(state.port ?? 0);
       } catch {
-        port = await listen(0);
+        try {
+          port = await listen(0);
+        } catch (error) {
+          // P3-5：listen(0) 也失败 → memo 化 promise 已成死 rejection，start() 永久卡同一失败；
+          // 清空保留重试语义（同 closed/saveState 失败路径的清理先例）。
+          this.listening = null;
+          throw error;
+        }
       }
       this.server = server;
       if (this.closed) {

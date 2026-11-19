@@ -1,9 +1,11 @@
 /** F24 团队 schema（02-design §3.1：teams.json 控制面单文件；字段沿上游 TeamFile：logo/leadId/memberIds/instructions）。
  *  铁律：roster 校验失败即拒（memberIds 必须指向存在且未归档的 bot；leadId ∈ memberIds）；id 即路径/展示键。 */
 import { z } from "zod";
+import { SAFE_ID } from "./bot-schema.ts";
 
-/** team id 即路径/展示键：SAFE regex 单源（client 编辑预检与 server 运行时共用）。 */
-export const TEAM_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+/** team id 即路径/展示键：与 bot SAFE_ID 同口径同源（P3-1 单源收敛，无语义差异；别名 re-export
+ *  供 client 编辑预检与 server 运行时共用）。 */
+export const TEAM_ID_PATTERN = SAFE_ID;
 
 export const teamSchema = z
   .object({

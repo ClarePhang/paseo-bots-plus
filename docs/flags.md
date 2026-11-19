@@ -33,7 +33,7 @@
 | F14 | /learn 技能沉淀 | core | **ON** | 低成本高价值，有评审门兜底 | 面板隐藏 | paseo-bots | F12 | /learn 次数→技能被启用数 |
 | F15 | 本地用量遥测（JSONL） | core | **ON** | 固化管线数据来源；仅本地 | 无法数据驱动裁剪 | 自设计 | F01 | 计数完整率 |
 | F16 | doctor 自检 | core | **ON** | 部署验收标配 | 无法自检 | OpenTag | F01 | doctor 通过率 |
-| F17 | observatory 停因桥（版本化导出 RPC） | guard | **ON** | 只读、安全 | 停因不可见 | observatory | — | 停因归因成功率 |
+| F17 | observatory 停因桥（版本化只读导出，文件契约 bots-contract/） | guard | **ON** | 只读、安全 | 停因不可见 | observatory | — | 停因归因成功率 |
 | F18 | 失败重试固化（**仅副作用前自动重试**） | guard | **ON** | 同因第二次固化=工作区纪律 | 失败仅记录不自愈 | 自设计 | F05+F17 | 固化提案采纳率 |
 | F19 | Interrupted 显式重试 | guard | **ON** | 崩溃安全语义 | 崩溃后按 Failed 处理（有隐式重试风险） | openmuse/OpenDots | F05 | Interrupted→重试成功率 |
 | F20 | IM 渠道（paseo-im 版本化 target） | channel | OFF | 需外部凭据，暴露面大 | 渠道菜单显示"未启用" | paseo-im | F01 | IM 审批闭环耗时 |

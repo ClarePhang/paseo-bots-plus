@@ -801,6 +801,30 @@ test("question 审批：例行 pending → 立即 interrupted 保守置位（adv
   await h.scheduler.stop();
 });
 
+test("P3-4：占位窗口（dispatching）内 question → 不删占位不标 interrupted；转正后照常 interrupt", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  let release!: () => void;
+  const gate = Promise.withResolvers<void>();
+  release = gate.resolve;
+  const enteredP = Promise.withResolvers<void>();
+  h.setExecute(async () => {
+    enteredP.resolve();
+    await gate.promise;
+    return { writeOccurred: false };
+  });
+  const tickPromise = h.scheduler.tick();
+  await enteredP.promise; // send 循环挂起：占位 dispatching=true
+  assert.equal(await h.scheduler.interruptPendingByQuestion("bot-1", "q-req-1"), false, "dispatching 窗口：不 interrupted");
+  const st = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(st?.state, "running", "占位窗口内 state 不被标 interrupted");
+  release();
+  await tickPromise;
+  assert.equal(await h.scheduler.interruptPendingByQuestion("bot-1", "q-req-1"), true, "转正（dispatching=false）后 question 照常 interrupt");
+  await h.scheduler.stop();
+});
+
 test("routineInventory：corrupt/no-chat bot 不清闩（L7 闭合回归）", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "bp-inv-"));
   const runsDir = path.join(root, "runs");

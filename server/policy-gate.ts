@@ -208,7 +208,7 @@ export function assertModeIdSafe(provider: string, modeId: string | null | undef
  * - codex approval_policy ∈ {untrusted, on-request}（拒绝 never/granular/未知值）；
  * - codex sandbox_mode danger-full-access → 抛错（绕过沙箱审批）；
  * - 非 Codex provider 的 approval_policy 键 → 抛错（词表外）。
- * F10 关闭：不做值级 clamp（键白名单仍生效），其余交由 provider strict schema。 */
+ * F10 关闭：键白名单与值级 clamp 一律不生效（!f10 直接 break）——providerOptions 原样透传，交由 provider strict schema。 */
 export function assertProviderOptionsSafe(
   provider: string,
   providerOptions: Record<string, unknown> | undefined | null,

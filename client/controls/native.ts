@@ -178,3 +178,9 @@ export async function confirmDialog(input: ConfirmInput): Promise<boolean> {
   }
   return false;
 }
+
+/** web 缺桌面桥：confirmDialog 只能静默返回 false，无法区分「用户选保留」与「无桥问不了」——
+ *  P3-3：调用方据此给「草稿保留」的显式反馈，不让取消变成无解释的静默。 */
+export function confirmBridgeMissing(): boolean {
+  return Platform.OS === "web" && typeof host.paseoDesktop?.dialog?.ask !== "function";
+}

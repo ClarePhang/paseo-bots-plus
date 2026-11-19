@@ -347,6 +347,8 @@ export function Switch({ colors, value, onValueChange, label, disabled }: { colo
             width: 16,
             height: 16,
             borderRadius: 8,
+            // P3-8：off 拇指保持 #ffffff 字面量——PluginTheme 11 色无白色/surfaceBright token
+            //（nativeTokens 亦无），Paseo 原生 Switch 双主题 off 拇指均为纯白，无 token 可替。
             backgroundColor: value ? colors.accentForeground : "#ffffff",
             transform: [{ translateX: value ? 14 : 0 }],
             shadowColor: "rgba(0, 0, 0, 0.25)",

@@ -300,6 +300,9 @@ export class Scheduler {
   async interruptPendingByQuestion(agentId: string, requestId: string): Promise<boolean> {
     const pending = this.pendingByAgent.get(agentId);
     if (!pending) return false;
+    // P3-4：投递占位窗口（send 循环未完成）内 question 不删占位不标 interrupted——
+    // 此时 state 仍会被 dispatch 循环改写，interrupt 与投递竞争会错乱占位生命周期（advisor D 1.1/1.2）。
+    if (pending.dispatching) return false;
     this.pendingByAgent.delete(agentId);
     const now = new Date();
     const st = await readJson<PersistedState>(this.statePath(pending.botId, pending.routineId));

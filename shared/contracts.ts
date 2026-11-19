@@ -1,7 +1,7 @@
 /** Plugin RPC 契约——P0 范围=标 ★ 的 6 族 11 法（02-design §3.6）。 */
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { avatarSchema, botSchema } from "./bot-schema.ts";
+import { avatarSchema, botSchema, SAFE_ID } from "./bot-schema.ts";
 import { teamSchema } from "./teams-schema.ts";
 
 const empty = z.object({}).strict();
@@ -258,14 +258,15 @@ export type DreamApplyResult = z.output<typeof dreamApplyResultSchema>;
 
 export const dreamRunRpc = defineRpc({
   name: "dream.run",
-  // botId 同 dream.apply 消毒（advisor 11-11 低危·防御纵深：botId 即路径段）
-  input: z.object({ botId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) }).strict(),
+  // botId 即路径段消毒（advisor 11-11 低危·防御纵深）：P3-2 与 SAFE_ID 单源对齐
+  // （旧口径 [A-Za-z0-9_-]{1,64} 是 SAFE_ID 的子集；生产 9 id 双口径均过，取实现成本低者=直引）。
+  input: z.object({ botId: z.string().regex(SAFE_ID) }).strict(),
   output: dreamRunResultSchema,
 });
 
 export const dreamApplyRpc = defineRpc({
   name: "dream.apply",
   // C⑦：apply 只带 cardId——写回内容从服务端卡片 data 绑定读取，不信任客户端回传（advisor 复核 ⑧）。
-  input: z.object({ botId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), cardId: z.string().regex(/^card-[a-z0-9]+$/) }).strict(),
+  input: z.object({ botId: z.string().regex(SAFE_ID), cardId: z.string().regex(/^card-[a-z0-9]+$/) }).strict(),
   output: dreamApplyResultSchema,
 });
