@@ -14,8 +14,8 @@
 #   workspace/agent）；默认保持 disabled，仅里程碑验证窗口短暂 enable；App 侧会短暂
 #   出现重复 Bots+ 入口（已知外观副作用，禁用即消）。
 set -euo pipefail
-SRC=/home/clare/clare_oss/paseo/paseo-bots-plus
-DST=/home/clare/clare_oss/paseo/.shadow-bots-plus
+SRC=~/clare_oss/paseo/paseo-bots-plus
+DST=~/clare_oss/paseo/.shadow-bots-plus
 [ -d "$DST/node_modules/@getpaseo" ] || { echo "node_modules 缺失——先在 DST 手动 npm ci（含 dev）" >&2; exit 1; }
 
 # ⑤ 清 DST（保留 node_modules）后全量同步
@@ -25,7 +25,7 @@ tar --exclude=node_modules --exclude=.git --exclude=.serena --exclude=third_part
 # ②③④ 三处身份 patch（manifest id/去 build + paths dataRoot/contractDir + daemon clientId）
 python3 - <<'EOF'
 import json
-p = "/home/clare/clare_oss/paseo/.shadow-bots-plus/paseo-plugin.json"
+p = "~/clare_oss/paseo/.shadow-bots-plus/paseo-plugin.json"
 m = json.load(open(p))
 m["id"] = "bots-plus-u"
 m["name"] = "Bots Plus (shadow)"
@@ -39,13 +39,13 @@ sed -i 's|clientId: "paseo-bots-plus"|clientId: "paseo-bots-plus-u"|' "$DST/serv
 # ⑥ 守卫
 python3 - <<'EOF'
 import json
-m = json.load(open("/home/clare/clare_oss/paseo/.shadow-bots-plus/paseo-plugin.json"))
+m = json.load(open("~/clare_oss/paseo/.shadow-bots-plus/paseo-plugin.json"))
 assert m["id"] == "bots-plus-u", f"manifest id 错: {m['id']}"
 assert "build" not in m, "manifest 不得带 build（会 npm ci 重写 node_modules）"
-paths = open("/home/clare/clare_oss/paseo/.shadow-bots-plus/server/paths.ts").read()
+paths = open("~/clare_oss/paseo/.shadow-bots-plus/server/paths.ts").read()
 assert '"bots-plus-u"' in paths and '"bots-contract-u"' in paths, "paths.ts 隔离 patch 缺失"
 assert '"bots-plus"' not in paths.replace('"bots-plus-u"', "").replace('"bots-contract-u"', ""), "paths.ts 残留生产身份"
-dc = open("/home/clare/clare_oss/paseo/.shadow-bots-plus/server/daemon-client.ts").read()
+dc = open("~/clare_oss/paseo/.shadow-bots-plus/server/daemon-client.ts").read()
 assert 'clientId: "paseo-bots-plus-u"' in dc, "clientId patch 缺失"
 print("guards OK")
 EOF

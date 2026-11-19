@@ -30,7 +30,9 @@ const rules = buildRules().map((rule) => ({
 }));
 const files = execSync("git ls-files --cached --others --exclude-standard", { encoding: "utf8" })
   .split("\n")
-  .filter((f) => /\.(ts|tsx|md|json|mjs|yml|yaml)$/.test(f) && f !== "scripts/check-redaction.mjs");
+  // P1-1（RevDocs 11-19）：守卫此前漏 .mts/.sh/.点文件——.adv2.mts（含 channelUser）曾以点前缀躲检。
+  // 改为全量扫描+二进制/杂项白名单剔除。
+  .filter((f) => f && !/\.(png|jpg|jpeg|gif|ico|woff|woff2|ttf|eot|mp4|webm|zip|tar|gz|node_modules\/)/.test(f) && f !== "scripts/check-redaction.mjs");
 
 let hits = 0;
 for (const file of files) {
