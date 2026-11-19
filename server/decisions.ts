@@ -38,7 +38,7 @@ export interface DecisionsDeps {
 }
 
 export interface DecisionsState {
-  /** 已处理的 decisionId（进程内去重；重启后靠 decisions 文件 watermark 语义兜底——重放决策被 already-decided 吸收）。 */
+  /** 已处理的 decisionId（进程内去重；decisions 文件 watermark v1 未启用（im 写方不推进、本侧不回写，恒 0），重启去重兜底=processed 集合+ref 防重+already-decided 三重去重）。 */
   processed: Set<string>;
   /** 已成功通知的审批卡（notifyApproval 成功登记；③防线数据源）。 */
   notifiedRefs: Map<string, string>;
