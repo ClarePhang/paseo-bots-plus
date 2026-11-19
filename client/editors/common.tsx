@@ -13,7 +13,7 @@ import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { Button, Alert, RowText, SheetFooter } from "../controls/index.ts";
-import { errorText, useHover, type Colors } from "../controls/native.ts";
+import { confirmDialog, errorText, useHover, type Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
 import type { Bot } from "../../shared/bot-schema.ts";
 import { fmt } from "./form-logic.ts";
@@ -43,13 +43,18 @@ export function useBotForm<T>(bot: Bot, pick: (bot: Bot) => T): {
   /** 只重挂非受控输入（InputField defaultValue 复位），不动草稿——重摇/清除等程序化回填用。 */
   remount: () => void;
   formKey: number;
+  /** 草稿与 bot 播种值是否有差异（JSON 比较）——P1-1：切换/关闭前防静默丢稿（调用方接 confirmDialog）。 */
+  isDirty: boolean;
 } {
   const [draft, setDraft] = useState<T>(() => pick(bot));
   const [boundId, setBoundId] = useState(bot.id);
   const [formKey, setFormKey] = useState(0);
+  const seed = pick(bot);
+  // JSON 比较：草稿字段均来自 pick 的可序列化投影（bot 字段）——比对开销与表单字段数成正比，可忽略。
+  const isDirty = JSON.stringify(draft) !== JSON.stringify(seed);
   if (boundId !== bot.id) {
     setBoundId(bot.id);
-    setDraft(pick(bot));
+    setDraft(seed);
     setFormKey((k) => k + 1);
   }
   function reset() {
@@ -59,7 +64,7 @@ export function useBotForm<T>(bot: Bot, pick: (bot: Bot) => T): {
   function remount() {
     setFormKey((k) => k + 1);
   }
-  return { draft, setDraft, reset, remount, formKey };
+  return { draft, setDraft, reset, remount, formKey, isDirty };
 }
 
 /**
@@ -235,17 +240,33 @@ export function CommitError({ colors, error }: { colors: Colors; error: string |
 
 /** 卡底保存/取消：等宽双钮（SheetFooter），busy 时 spinner。disabled=外部门控（flag-first：
  * flag 关闭时 Save 一并禁用——U 批修正，输入件 disabled 之外 Save 也要看得见地禁用）。 */
-export function EditorFooter({ colors, busy, saveDisabled, disabled, onCancel, onSave }: {
+export function EditorFooter({ colors, busy, saveDisabled, disabled, isDirty, onCancel, onSave }: {
   colors: Colors;
   busy: boolean;
   saveDisabled?: boolean;
   disabled?: boolean;
+  /** P1-1：草稿有差异时取消走 confirmDialog 防静默丢稿（调用方从 useBotForm 传）。 */
+  isDirty?: boolean;
   onCancel(): void;
   onSave(): void;
 }) {
+  async function handleCancel() {
+    // P1-1：双轨 confirmDialog（原生 Alert/桌面 Electron 桥；web 缺桥=false 不丢稿——保守方向）。
+    if (isDirty) {
+      const discard = await confirmDialog({
+        title: t("editors.dirty.title"),
+        message: t("editors.dirty.body"),
+        confirmLabel: t("editors.dirty.discard"),
+        cancelLabel: t("editors.dirty.keep"),
+        destructive: true,
+      });
+      if (!discard) return;
+    }
+    onCancel();
+  }
   return (
     <SheetFooter>
-      <Button colors={colors} label={t("editors.cancel")} onPress={onCancel} variant="ghost" disabled={busy} style={{ flex: 1 }} />
+      <Button colors={colors} label={t("editors.cancel")} onPress={handleCancel} variant="ghost" disabled={busy} style={{ flex: 1 }} />
       <Button colors={colors} label={t("editors.save")} onPress={onSave} variant="default" loading={busy} disabled={busy || saveDisabled === true || disabled === true} style={{ flex: 1 }} />
     </SheetFooter>
   );

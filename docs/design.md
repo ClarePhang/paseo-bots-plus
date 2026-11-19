@@ -204,7 +204,7 @@ stateDiagram-v2
 4. **租约**：每次运行持租约（executor 内存 + 运行记录落盘）；daemon 重启后从运行记录恢复状态判定，孤儿运行标 Interrupted。
 5. **启动模型（v1.2，B2 决策）**：scheduler **不依赖 App 连接**——插件加载即以 daemon client 直连（读 `paseo.pid` + `local-credential` 建长连，沿 paseo-im `server/daemon.ts` 先例；PaseoApi 无 schedules 命名空间，F05 为插件自建 tick）。**验收基准：daemon 重启且 App 未打开，routine 到点照触发**。
 
-> **低危扫尾评估批注（2026-11-18）——pending 归属 per-agent 残余**：B 批 `turnStarts`+`preTurnId` 归属判定已大幅收敛（advisor 二轮放行口径），残余窗口=**用户 turn 恰在 dispatch 后立刻结束**的极窄竞态；`primaryChat` 复用架构（bot 主聊天同时承载用户对话与例行）下**不可根除**。**根治**=例行专用 chat 迁移（`routineChatId` 已实装、增量迁移路径在——C 批③「已有主聊天只补例行」）。**成本**=窗口 bot 补 `routineChatId` 一次操作+回归验证（半天级）；**收益**=F15 归因口径精确化+竞态消除；**触发条件**=11-17 复盘已排「P4 固化前完成」（迁移改变 F15 归因口径，必须在采集口径固化前落地）。本批不迁移（迁移本身归主线排期，非低危扫尾）。
+> **低危扫尾评估批注（2026-11-18）——pending 归属 per-agent 残余**：B 批 `turnStarts`+`preTurnId` 归属判定已大幅收敛（advisor 二轮放行口径），残余窗口=**用户 turn 恰在 dispatch 后立刻结束**的极窄竞态；`primaryChat` 复用架构（bot 主聊天同时承载用户对话与例行）下**不可根除**。**根治**=例行专用 chat 迁移（`routineChatId` 已实装、增量迁移路径在——C 批③「已有主聊天只补例行」）。**成本**=窗口 bot 补 `routineChatId` 一次操作+回归验证（半天级）；**收益**=F15 归因口径精确化+竞态消除；**触发条件**=11-17 复盘已排「P4 固化前完成」（迁移改变 F15 归因口径，必须在采集口径固化前落地）。本批不迁移（迁移本身归主线排期，非低危扫尾）。**2026-11-19 更新**：迁移工具已实装 `scripts/migrate-routine-chat.mts`（候选条件=!archived && primaryChatId && !routineChatId && 有 enabled routine；dry-run 缺省/--apply 显式；审计 `routine-chat.migrated` intent/result 双行；F33 on 时复刻 relay per-chat 注入）；lv 实验 bot 全链验证通过，生产 bot_window_probe 迁移命令与回滚落 p0-log（待主线执行）。
 
 ### 3.4 安全与治理（D8，F08–F11，F23）
 

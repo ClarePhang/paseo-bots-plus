@@ -62,7 +62,7 @@ export interface RunRecord {
 export interface RoutineRef {
   botId: string;
   botName: string;
-  /** 主聊天 agent id（F17 停因归因用；index.server 从 bot.primaryChatId 填）。 */
+  /** 例行/主聊天 agent id（F17 停因归因用；index.server 填 routineChatId ?? primaryChatId，D 批③双 chat）。 */
   agentId?: string | null;
   /** F05 无效（per-bot kill-switch）时 true：不触发、不消费槽位、不清闩（铁律 2 停机语义，防 L7 重新上膛）。 */
   paused?: boolean;

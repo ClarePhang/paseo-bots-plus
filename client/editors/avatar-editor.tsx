@@ -33,7 +33,7 @@ const SHAPE_OPTIONS: readonly { value: "circle" | "rounded" | "square"; label: s
 ];
 
 export function AvatarEditor({ bot, onCommit, colors, onError, disabled: externalDisabled }: EditorBaseProps) {
-  const { draft, setDraft, reset, remount, formKey } = useBotForm(bot, (b) => ({ seed: b.avatar.seed, imageUrl: b.avatar.imageUrl ?? "" }));
+  const { draft, setDraft, reset, remount, formKey, isDirty } = useBotForm(bot, (b) => ({ seed: b.avatar.seed, imageUrl: b.avatar.imageUrl ?? "" }));
   // U 批（F29 门控修正）：disabled 传入 useCommitRun 早退 + EditorFooter 禁用——输入件 disabled
   // 只挡交互，重摇/清除/色板/形状的即时提交与 Save 都要在运行器/按钮层再拦。
   const { run, busy, error } = useCommitRun(onCommit, onError, externalDisabled);
@@ -110,7 +110,7 @@ export function AvatarEditor({ bot, onCommit, colors, onError, disabled: externa
       </SheetActions>
       <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
         <CommitError colors={colors} error={error} />
-        <EditorFooter colors={colors} busy={busy} saveDisabled={urlInvalid} disabled={externalDisabled} onCancel={reset} onSave={save} />
+        <EditorFooter colors={colors} busy={busy} saveDisabled={urlInvalid} disabled={externalDisabled} isDirty={isDirty} onCancel={reset} onSave={save} />
       </View>
     </SettingsCard>
   );

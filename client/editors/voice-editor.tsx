@@ -12,7 +12,7 @@ import { t } from "../../shared/locales.ts";
 import { CommitError, EditorFooter, useBotForm, useCommitRun, type EditorBaseProps } from "./common.tsx";
 
 export function VoiceEditor({ bot, onCommit, colors, onError, disabled: externalDisabled }: EditorBaseProps) {
-  const { draft, setDraft, reset, formKey } = useBotForm(bot, (b) => b.voice.name ?? "");
+  const { draft, setDraft, reset, formKey, isDirty } = useBotForm(bot, (b) => b.voice.name ?? "");
   // U 批（F29 门控修正）：同 avatar-editor——disabled 贯通运行器与 Save。
   const { run, busy, error } = useCommitRun(onCommit, onError, externalDisabled);
   const disabled = externalDisabled || busy;
@@ -45,7 +45,7 @@ export function VoiceEditor({ bot, onCommit, colors, onError, disabled: external
       </View>
       <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
         <CommitError colors={colors} error={error} />
-        <EditorFooter colors={colors} busy={busy} disabled={externalDisabled} onCancel={reset} onSave={save} />
+        <EditorFooter colors={colors} busy={busy} disabled={externalDisabled} isDirty={isDirty} onCancel={reset} onSave={save} />
       </View>
     </SettingsCard>
   );

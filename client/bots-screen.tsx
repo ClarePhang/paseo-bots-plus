@@ -230,6 +230,11 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
   const f24On = flags.data?.flags.find((f) => f.id === "F24")?.effective ?? false;
   const list = bots.data?.bots ?? [];
   const sorted = [...list].sort((a, b) => Number(a.archived) - Number(b.archived) || a.id.localeCompare(b.id));
+  // P1-3（UI 评审 11-18）：bot 卡流搜索（id/name/title 前端过滤，复用 settings 页 SearchField 形态）——
+  // bot 数增长后的导航效率；与 settings 页 M3 同口径。
+  const [botQuery, setBotQuery] = useState("");
+  const q = botQuery.trim().toLowerCase();
+  const filtered = q ? sorted.filter((b) => b.id.toLowerCase().includes(q) || b.name.toLowerCase().includes(q) || (b.title ?? "").toLowerCase().includes(q)) : sorted;
   const pendingCount = approvals.data?.cards.length ?? 0;
   // T1（advisor-2）：MenuProvider 根挂载——TeamRow 的 kebab（useMenu）此前落默认空实现，编辑/归档全死路（同型 U 批 P0-1）。
   return (
@@ -250,11 +255,19 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
         label={t("bots.doctorEntry")}
         onPress={() => client.openScreen({ screenId: "doctor" })}
       />
-      {f24On ? <TeamsSection theme={theme} client={client} bots={sorted} /> : null}
+      {f24On ? <TeamsSection theme={theme} client={client} bots={filtered} /> : null}
       {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
       {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
       {bots.loading ? <Loading /> : null}
-      {sorted.map((bot) => {
+      {list.length > 0 ? <SearchField colors={theme.colors} value={botQuery} onChangeText={setBotQuery} placeholder={t("bots.search.placeholder")} clearLabel={t("flags.search.clear")} /> : null}
+      {bots.data && list.length === 0 ? (
+        <View style={{ alignItems: "center", paddingVertical: 32, gap: 6 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>{t("bots.empty.title")}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>{t("bots.empty.body")}</Text>
+        </View>
+      ) : null}
+      {q && filtered.length === 0 && list.length > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("flags.search.empty")}</Text> : null}
+      {filtered.map((bot) => {
         const flagsOn = Object.values(bot.effectiveFlags).filter(Boolean).length;
         const unmet = Object.keys(bot.unmetRequires);
         return (

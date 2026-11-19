@@ -453,5 +453,12 @@
   "teams.title": "Teams",
   "voice.name": "Voice name",
   "voice.name.hint": "The SDK has no voice enum: enter a voice name the host recognizes; empty = default.",
-  "voice.readReplies": "Read replies aloud"
+  "voice.readReplies": "Read replies aloud",
+  "editors.dirty.title": "Unsaved changes",
+  "editors.dirty.body": "The draft has unsaved edits. Canceling will lose them.",
+  "editors.dirty.discard": "Discard",
+  "editors.dirty.keep": "Keep editing",
+  "bots.search.placeholder": "Search bots (ID/name)",
+  "bots.empty.title": "No bots yet",
+  "bots.empty.body": "Create your first bot with \"New bot\", or import from a team bundle or upstream."
 }

@@ -453,5 +453,12 @@
   "teams.title": "Teams",
   "voice.name": "语音名称",
   "voice.name.hint": "SDK 未提供语音枚举面：填宿主可识别的语音名，留空=默认。",
-  "voice.readReplies": "朗读回复"
+  "voice.readReplies": "朗读回复",
+  "editors.dirty.title": "未保存的更改",
+  "editors.dirty.body": "草稿尚未保存，取消将丢失已做的修改。",
+  "editors.dirty.discard": "放弃修改",
+  "editors.dirty.keep": "继续编辑",
+  "bots.search.placeholder": "搜索 bot（ID/名称）",
+  "bots.empty.title": "还没有 bot",
+  "bots.empty.body": "点击右上「新建 bot」创建第一个 bot；也可从团队包或上游导入。"
 }

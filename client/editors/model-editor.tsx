@@ -130,7 +130,7 @@ function optionValueText(value: unknown): string {
 }
 
 export function ModelEditor({ bot, onCommit, colors, onError, disabled: externalDisabled, catalog, f10 = false }: ModelEditorProps) {
-  const { draft, setDraft, reset, formKey } = useBotForm(bot, (b) => ({
+  const { draft, setDraft, reset, formKey, isDirty } = useBotForm(bot, (b) => ({
     provider: b.provider,
     model: b.model ?? "",
     modeId: b.modeId ?? "",
@@ -416,7 +416,7 @@ export function ModelEditor({ bot, onCommit, colors, onError, disabled: external
       </StackedRow>
       <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
         <CommitError colors={colors} error={error} />
-        <EditorFooter colors={colors} busy={busy} saveDisabled={providerInvalid} disabled={externalDisabled} onCancel={reset} onSave={save} />
+        <EditorFooter colors={colors} busy={busy} saveDisabled={providerInvalid} disabled={externalDisabled} isDirty={isDirty} onCancel={reset} onSave={save} />
       </View>
     </SettingsCard>
   );

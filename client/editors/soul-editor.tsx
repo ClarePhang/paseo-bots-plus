@@ -15,7 +15,7 @@ import { CommitError, EditorFooter, useBotForm, useCommitRun, type EditorBasePro
 export { SOUL_WARN_BYTES, SOUL_HARD_BYTES, utf8ByteLength };
 
 export function SoulEditor({ bot, onCommit, colors, onError, disabled: externalDisabled }: EditorBaseProps) {
-  const { draft, setDraft, reset } = useBotForm(bot, (b) => b.soul);
+  const { draft, setDraft, reset, isDirty } = useBotForm(bot, (b) => b.soul);
   // U 批（flag-first 门控）：disabled 传入 useCommitRun 早退 + EditorFooter 禁用（F01 由调用方传入）。
   const { run, busy, error } = useCommitRun(onCommit, onError, externalDisabled);
   const disabled = externalDisabled || busy;
@@ -48,7 +48,7 @@ export function SoulEditor({ bot, onCommit, colors, onError, disabled: externalD
         />
         {overHard ? <Alert colors={colors} variant="error" title={t("soul.budget.exceeded")} /> : overWarn ? <Alert colors={colors} variant="warning" title={t("soul.budget.warn")} /> : null}
         <CommitError colors={colors} error={error} />
-        <EditorFooter colors={colors} busy={busy} saveDisabled={overHard} disabled={externalDisabled} onCancel={reset} onSave={save} />
+        <EditorFooter colors={colors} busy={busy} saveDisabled={overHard} disabled={externalDisabled} isDirty={isDirty} onCancel={reset} onSave={save} />
       </View>
     </SettingsCard>
   );
