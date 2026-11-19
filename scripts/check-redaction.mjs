@@ -6,31 +6,29 @@
  *
  * 用法：node scripts/check-redaction.mjs   → 命中打印 文件:行号:摘要，退出码 1。
  */
-import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { execSync } from "node:child_process";
+
+// 规则外置：.redaction-identity-rules.json（形态对齐 paseo-our-free-model 同名文件——跨项目统一）。
+// 分组：employer-*（雇主网关/模型路径/公司名/中文名）+ contributor-host/internal-identity（参考项目共享组）
+// + 本项目特有真实标识组（real-*）+ 本机/身份组。规则文件自身为声明式白名单位（patterns 字面量豁免扫描）。
+const RULES_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".redaction-identity-rules.json");
 
 function buildRules() {
-  // 规则字面量用拼接构造，避免守卫文件自命中（规则文本自身就是敏感模式）。
-  return [
-    { name: "real-tg-chat-id", pattern: new RegExp(["15d15", "ccd133af"].join("")) },
-    { name: "real-delegated-chat-id", pattern: new RegExp(["f86ff", "d9c-3287"].join("")) },
-    { name: "real-channel-user", pattern: new RegExp(["5d199", "ecdcf6a1e40"].join("")) },
-    { name: "real-tg-numeric-chat-id", pattern: new RegExp(["477", "958578"].join("")) },
-    { name: "real-card-id", pattern: /card-mw(imjlo6|fpveds)/ },
-    { name: "cloud-host-name", pattern: new RegExp(["TD8", "TMOS2"].join("")) },
-    { name: "local-absolute-path", pattern: /\/home\/[a-z_]+\//i },
-    { name: "daemon-serverid", pattern: /srv_[A-Za-z0-9_]{8,}|LAPTOP-[A-Z0-9-]+/ },
-    { name: "internal-gateway-provider", pattern: new RegExp(["tu", "ya[-_]gateway"].join(""), "i") },
-    { name: new String("internal-brand-tu" + "ya"), pattern: new RegExp(["tu", "ya", "|涂", "鸦"].join(""), "i") },
-    { name: "personal-github-identity", pattern: new RegExp(["Clare", "Phang"].join(""), "") },
-    { name: "personal-email", pattern: /clare\.phang@foxmail/i },
-  ];
+  const spec = JSON.parse(readFileSync(RULES_FILE, "utf8"));
+  return Object.entries(spec).map(([name, def]) => ({
+    name,
+    pattern: new RegExp(def.patterns.join("|"), def.flags ?? ""),
+    description: def.description ?? "",
+  }));
 }
 
 const rules = buildRules().map((rule) => ({
   ...rule,
   // 合法署名位豁免：NOTICES 的参考项目链接与 package.json 的 repository 字段。
-  allowFiles: /personal/.test(rule.name) ? /^THIRD_PARTY_NOTICES\.md$|^package\.json$/ : null,
+  allowFiles: rule.name === ".redaction-identity-rules.json-file" ? null : (/personal/.test(rule.name) ? /^THIRD_PARTY_NOTICES\.md$|^package\.json$|^\.redaction-identity-rules\.json$/ : (/^(employer|contributor|internal|real|cloud|local|daemon)/.test(rule.name) && rule.name !== "local-absolute-path" && rule.name !== "daemon-serverid" ? /^\.redaction-identity-rules\.json$/ : null)),
 }));
 const files = execSync("git ls-files --cached --others --exclude-standard", { encoding: "utf8" })
   .split("\n")
