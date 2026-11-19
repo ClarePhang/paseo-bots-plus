@@ -268,7 +268,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 ### §9.7 paseo web 自测验收·机器层全量（2026-11-18，HEAD `66a7958` 生产）
 
-> 触发：用户「paseo web 自测验收」。**通道变更记录**：agent-browser 宿主已从 Desktop 内置 webview 换为独立 Chromium（连接 app.paseo.sh 云端=另一台在线主机 TD8TMOS2，非本机 daemon）；本机 daemon（127.0.0.1:6767，0.16.1 起 serve HTML）经 Chromium 访问不可达（网络隔离+宿主侧 6767 为其它服务 404）。**故本轮=机器层全量（UI 数据源逐面 RPC 验收），视觉层待 Desktop webview 通道恢复**。工具=scripts/self-test-accept.mts（ST 判据表，可复跑）。
+> 触发：用户「paseo web 自测验收」。**通道变更记录**：agent-browser 宿主已从 Desktop 内置 webview 换为独立 Chromium（连接 app.paseo.sh 云端=另一台在线主机 <cloud-host>，非本机 daemon）；本机 daemon（127.0.0.1:6767，0.16.1 起 serve HTML）经 Chromium 访问不可达（网络隔离+宿主侧 6767 为其它服务 404）。**故本轮=机器层全量（UI 数据源逐面 RPC 验收），视觉层待 Desktop webview 通道恢复**。工具=scripts/self-test-accept.mts（ST 判据表，可复跑）。
 
 | ID | 目标（UI 数据源面） | 结果 | 证据 |
 |---|---|---|---|
@@ -287,7 +287,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 ### §9.8 paseo 内浏览器视觉走查（2026-11-19，部分完成+稳定性实证）
 
-> 触发：用户「实施 paseo 内浏览器 web app.paseo.sh 自测验收」。**通道**：本次 agent-browser 宿主=带本地注入的浏览器（host `<host-id>` 可达、插件侧栏含 Bots+）——**与 §9.7 的独立 Chromium（云端 TD8TMOS2）不同**，本机 daemon 面可触达。**结果（11-19 续验修正）**：bots 屏 PASS；settings 面三次「tab disconnected」实为 **automation 通信瞬断（重试即通，页面活着）**，非渲染崩溃——**归因修正**：深链路由 `/settings/hosts/<hostId>/plugins/<pluginId>` 可直达插件详情（绕过 69 插件大列表），flags 面完整渲染。视觉走查 4/4 全 PASS。
+> 触发：用户「实施 paseo 内浏览器 web app.paseo.sh 自测验收」。**通道**：本次 agent-browser 宿主=带本地注入的浏览器（host `<host-id>` 可达、插件侧栏含 Bots+）——**与 §9.7 的独立 Chromium（云端 <cloud-host>）不同**，本机 daemon 面可触达。**结果（11-19 续验修正）**：bots 屏 PASS；settings 面三次「tab disconnected」实为 **automation 通信瞬断（重试即通，页面活着）**，非渲染崩溃——**归因修正**：深链路由 `/settings/hosts/<hostId>/plugins/<pluginId>` 可直达插件详情（绕过 69 插件大列表），flags 面完整渲染。视觉走查 4/4 全 PASS。
 
 | 项 | 结果 | 证据（截图判读） |
 |---|---|---|

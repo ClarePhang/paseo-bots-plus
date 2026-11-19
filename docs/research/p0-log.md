@@ -105,7 +105,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 **TG 实机验收 ✅（2026-11-11 ~02:2x+08:00，binding 路线，已还原）**：用户拍板 binding。实证 `prepare()` state pin 压过 binding（routing.ts:79-83：`conversations[key].agentId` 活着即直接返回，不查 targetFor；manager.ts:216 注释同源问题）→ 仅改 connections.json 无效。临时劫持流程（备份 → binding+清 pin+reload → 用户发消息 → 验证 → 还原）执行完毕。
 
 - **首轮失败与根因**：binding 生效但投递失败——`prepare → refreshLinkedAgent → fetchAgentTimeline` 报 `Session …/bot_window_probe-workspace/2026-11-10T17-30-57Z_01a1c683….jsonl not found`；对照实锤：`~/.omp/agent/sessions/…bot_p0_probe-workspace/` 有 session 文件而 `…bot_window_probe-workspace/` 为空——seed 时 OMP 进程创建即死（code 1），daemon 留下僵尸句柄，所有 send/resume 永远失败。修复：清 registry primaryChatId → 重 provision（新 chat `e3c63f79` / wks_18d4592081ec1536）→ 唤醒轮使 session 落盘（`01a1c7e4….jsonl` 实存）→ 换 binding、刷 targets、reload。
-- **实机证据**：`dm:477958578` conversation entry → e3c63f79；消息 `"paseo bot plus test2"` job `delivery:"done"`、`failure:null`、探针回复已送达 TG；F23 门禁在岗（正常文本放行）。
+- **实机证据**：`dm:<tg-chat-id>` conversation entry → e3c63f79；消息 `"paseo bot plus test2"` job `delivery:"done"`、`failure:null`、探针回复已送达 TG；F23 门禁在岗（正常文本放行）。
 - **已还原**：bindings={}、探针 pin 删、revision+1、reload running；下一消息自动回 d30abd10 原路由。
 - **spike① 双腿全过**：①bots+ 收到一条 IM 消息路由到 bot chat（本轮）②读到一条停因（observatory-export.json 7 条实读）。F20/F23 host flags 保持开启（无显式 target 的连接才会走契约回退；既有两连接均显式 target，不受影响）——是否回退默认关由用户定。
 
@@ -495,7 +495,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 ## P2b 第一步·端到端验证 ✅（2026-11-13；watermark=1 推进=全链路通）
 
 - **发现（评估外，已报告）**：ownerPairing 在 paseo-im 全仓无写方（design `im.pairing.start/poll` RPC 规划未实装、client 无配对 UI）——配对功能缺口
-- **解锁操作**：自 state.json 历史 jobs 提取三渠道 sender/chatId → 手动写入 Telegram 连接 ownerPairing（ownerId/ownerChatId=477958578，hash=sha256 占位，expiresAt=+10y）→ reload paseo-im（StateStore.load 读入）
+- **解锁操作**：自 state.json 历史 jobs 提取三渠道 sender/chatId → 手动写入 Telegram 连接 ownerPairing（ownerId/ownerChatId=<tg-chat-id>，hash=sha256 占位，expiresAt=+10y）→ reload paseo-im（StateStore.load 读入）
 - **验证**：写验证条目 seq=1 → 30s 轮询消费 → watermark 推进 1 + adapter.sendText 投递 Telegram（用户实收待其手机确认）
 - **配对 RPC 实装登记**：im.pairing.start/poll+client 配对 UI → P2b 第二步（decisions 回写）一并落
 - **实收确认（用户手机 Telegram）**：✅ 收到「审批等待…」通知——**P2b 第一步端到端全链路闭环**（bots+ 写→paseo-im 消费→Telegram 实达）。第二步（decisions 回写远程审批）待通知质量观察期（建议一周至 11-20）后由用户发令。
@@ -509,7 +509,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **approvals.propose 第 24 RPC**：管理面发卡（P2b 验证/运维）；全集锚 23→24 法
 - **触发条件修正**：固定一周观察→首个真实审批卡通知（窗口 bot 例行 done 不产卡，固定观察期 0 样本缺陷）
 - **已知偏差（记录）**：③防线实现位置 bots+ 内存 notifiedRefs（重启 fail-closed 拒——保守可接受，通知已发可 UI 批）；回执=新消息而非编辑原通知（adapter 无统一 edit 面——P3 记录）
-- **实收+全链审计实锤（用户操作 card-mwimjlo6）**：audit 链三行完整——`02:08:22 approvals propose` → `02:30:44 paseo-im-owner decision.received` → `02:30:44 approvals decide approve:True`（审计先于动作）→ outbox seq=4 decision-receipt → TG 回执「批准…（已执行）」。**P2b 远程审批全链路（通知→决策→代批→回执）生产验证通过**。小口径注记：decisions 文件 watermark 字段当前无消费（去重靠 bots+ 进程内 processed 集，重启重放被 already-decided 吸收）——记录不修。
+- **实收+全链审计实锤（用户操作 card-mw*）**：audit 链三行完整——`02:08:22 approvals propose` → `02:30:44 paseo-im-owner decision.received` → `02:30:44 approvals decide approve:True`（审计先于动作）→ outbox seq=4 decision-receipt → TG 回执「批准…（已执行）」。**P2b 远程审批全链路（通知→决策→代批→回执）生产验证通过**。小口径注记：decisions 文件 watermark 字段当前无消费（去重靠 bots+ 进程内 processed 集，重启重放被 already-decided 吸收）——记录不修。
 
 ---
 
@@ -551,7 +551,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 
 ## P2c 端到端断点+重放实锤（2026-11-16 15:4x~16:0x；生产已上线 b1275b3+a105699）
 
-- **重放实锤（喂 advisor）**：bots+ reload（P2c 上线）→ decisions 旧条目（card-mwimjlo6）**重放消费**（processed/notifiedRefs 进程内丢失）→ **重复 receipt ×2**（outbox seq5/6）——advisor P2c 审查的⑤重启重放风险**实际发生**——修复方向：processed 持久化（watermark 落盘）或 decisions 文件消费后标记
+- **重放实锤（喂 advisor）**：bots+ reload（P2c 上线）→ decisions 旧条目（card-mw*）**重放消费**（processed/notifiedRefs 进程内丢失）→ **重复 receipt ×2**（outbox seq5/6）——advisor P2c 审查的⑤重启重放风险**实际发生**——修复方向：processed 持久化（watermark 落盘）或 decisions 文件消费后标记
 - **端到端断点**：lv4 委派 → permission.before question（tool=**list_bots**——**read 工具也走 question 挂起**——OMP 行为深挖项）→ **outbox 无 permission-notify+无失败日志**——hook→notifyPermission 链路断点未定位（reload bundle 时序/事件未到 hook——诊断 TODO：notifyPermission 入口 breadcrumb）
 - **断点解锁**：手动 respondToPermission（scripts/lv-approve-pending.ts）批准挂起 list_bots——lv4 turn 解除
 - **P2c 状态**：核心实现+单测（outbox 6/decisions 分支）✅+双仓上线——**端到端断点待诊**（非阻塞：挂起审批仍可 UI/手动路径批准）
@@ -561,7 +561,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 ## P2c 回滚+P1×6 修复清单入档（2026-11-16；advisor-2 终裁 NO-GO/回滚——已执行）
 
 - **回滚**：bots+ revert b1275b3 / paseo-im revert a105699——双仓 reload running（321 全绿+RPC 冒烟 6/6）——**P2b 通知/回执链路恢复**（P1-1 回归解除：agentId 必需字段契约随回滚移除，现网旧 outbox 可读）
-- **decisions 重放源清理**：paseo-im-decisions.json 已决条目移除（card-mwimjlo6 已决完毕）
+- **decisions 重放源清理**：paseo-im-decisions.json 已决条目移除（card-mw* 已决完毕）
 - **P1×6 修复清单（=P2c 重做实现 spec，advisor 复核口径已给）**：
   - P1-1 agentId 改 nullable/optional（或写迁移）——**勿**让新 schema 拒读现网旧文件
   - P1-2 触发条件修正：`d.isToolCall` 在 question 分支恒 false（isToolCall=kind==="tool"）——改按 `toolResolved`/question 挂起判定
@@ -586,7 +586,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 | 11-11 | 2 | done（00:50:26Z） | —（v2 11-13 首跑） | flags.set×4/targets-sync×15/permission.before×1；usage enabled 694（reload 快照） | OK |
 | 11-12 | 3 | done | —（手动验收日：hy4 机器层 12/12） | bots.update×10/flags.set×18/targets-sync×21 | OK |
 | 11-13 | 4 | done | succeeded（Day4/7，WARN LP-1） | targets-sync×2；enabled 126 | OK |
-| 11-14 | 5 | **failed×2**（08:50 主跑 14min 后 Connection error → F18 auto-retry → 09:18 二次同因失败） | failed（Connection error） | propose `card-mwfpveds`（F18 同因固化卡，**设计行为产出**） | WARN(网关) |
+| 11-14 | 5 | **failed×2**（08:50 主跑 14min 后 Connection error → F18 auto-retry → 09:18 二次同因失败） | failed（Connection error） | propose `card-mw*`（F18 同因固化卡，**设计行为产出**） | WARN(网关) |
 | 11-15 | 6 | failed（Connection error，连败 2→3） | failed（Connection error） | 无 audit 写入（零动作日） | WARN(网关) |
 | 11-16 | 7 | failed（Connection error，连败 3→4） | **无 run 记录（缺口，见下）** | audit 100+ 行=LV/P2c 实验密集（逐行可解释）；P2c 回滚执行；decision.rejected×4=P2c 重放实锤被 fail-closed 拒（已入档） | WARN(网关+巡检缺口+实验活动) |
 | 11-17 | 复盘日 | done（00:50:48Z，连败清零 0） | succeeded（Day8/7，WARN LP-1×2 移交本节 §5.4） | 无 audit 写入 | OK |
@@ -626,7 +626,7 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **F26 手动 dream：0 样本（<8 晋级线未达）** → P3b dream 量化批=「等更多样本」；样本需用户手动使用 /dream 产生（当前 F26 off+零运行痕迹，且 C 批已将 dream apply 挂审批卡，无静默写回风险）。
 - **F17 停因桥：4/4 归因失败**（metric fail=停因不可得）。**根因已定位：observatory-export.json generatedAt=2026-11-11T02:03Z 停更 6 天**（stopReasons 最新条目 11-09；agent-observatory 插件 running 但导出未刷新）——bots+ 侧桥逻辑正常（不可得→降级不阻塞，未阻塞任何 run），对端数据面断供。bridgeHealth 新鲜度检查（`e9713e7`）本可发现 >24h stale，但巡检 v2 用例目录无此项 → 6 天未被发现。登记：①observatory 导出停更诊断（对端，超本仓边界）②巡检 v3 增 bridgeHealth 项。
 - **F22 晨报：0 数据**（OFF 未试点）→ 「等更多样本」；接入前提=短窗试点产信噪比评分（P3b 验收条款），当前无试点计划 → F22 排队等试点决策。
-- **F20/F23（补充）**：行为事件 0（渠道自身无埋点），但链路生产实锤：TG 审批闭环 `card-mwimjlo6`（11-16 02:08 propose→02:30 decide via paseo-im→回执实收）+ outbox/decisions 消费链 11-13 起运行。→ P2 渠道拍板建议：**已接入部分（F20/F23）保留**，P2c 重做（P1×6 spec 在档）待用户令后补齐远程写审批。
+- **F20/F23（补充）**：行为事件 0（渠道自身无埋点），但链路生产实锤：TG 审批闭环 `card-mw*`（11-16 02:08 propose→02:30 decide via paseo-im→回执实收）+ outbox/decisions 消费链 11-13 起运行。→ P2 渠道拍板建议：**已接入部分（F20/F23）保留**，P2c 重做（P1×6 spec 在档）待用户令后补齐远程写审批。
 
 ### 4. 排期建议（不执行，供拍板）
 

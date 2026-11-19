@@ -122,7 +122,7 @@ export function _resetFailureDedupeForTest() {
 }
 
 /** P2c：permission question 挂起通知（outbox 单向；TG owner「批/拒 <requestId>」→ decisions 读方代批）。
- *  TTL **5 分钟**（实时审批——agent turn 挂起窗，超时=维持挂起转人工，迟到决策作废——design §3.14；expiresAt 由调用方传入）。
+ *  TTL **24h**（实时审批——agent turn 挂起窗，超时=维持挂起转人工，迟到决策作废——design §3.14；expiresAt 由调用方传入）。
  *  频控：同 requestId 只发一次（hook 可能对同一 request 多次触发）。P2-b：**先写盘成功后记频控**（写失败可重试），
  *  集合有界（>100 清最旧，插入序）。P2-c：botName/tool 去换行与控制字符（allowlist 元数据不携带不可见字符）。 */
 const permissionNotified = new Set<string>();

@@ -330,7 +330,7 @@ export default function contribute(server: PluginServerContext) {
         const card = await approvals.findCard(ref);
         // P2c：非卡 ref=permission requestId——bot 名经 requestId 映射反查（receipt title 带正确 bot 名）。
         const botId = card?.input.botId ?? permissionAgentByRequest.get(ref)?.botId ?? "unknown";
-        const botName = card ? card.input.botId : (await getBot(registryDir, botId, await hostFlags()))?.bot.name ?? botId;
+        const botName = card ? ((await getBot(registryDir, card.input.botId, await hostFlags()))?.bot.name ?? card.input.botId) : ((await getBot(registryDir, botId, await hostFlags()))?.bot.name ?? botId); // P3-3：卡回执 botName 装名字非 id（botNameOf dep 由本行实现替代——死依赖声明移除待后续清理）
         await notifyDecisionReceipt(dataRoot, { botId, botName, ref, behavior, applied });
       },
       botNameOf: async (botId) => (await getBot(registryDir, botId, await hostFlags()))?.bot.name ?? botId,

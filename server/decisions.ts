@@ -21,7 +21,7 @@ export function decisionsConsumedFile(dataRoot: string) {
   return path.join(dataRoot, "decisions-consumed.json");
 }
 
-/** 滚动保留最近 100（advisor P1-6 口径；重启后更早的重放由 card already-decided / permission not-notified 兜底）。 */
+/** 滚动保留最近 200（P2-2 cap 对齐；重启后更早的重放由 card already-decided / permission not-notified 兜底）。 */
 const CONSUMED_CAP = 200; // P2-2：对齐 decisions 文件 32KiB 容量（~160 条），cap 200 留余量
 
 export interface DecisionsDeps {
