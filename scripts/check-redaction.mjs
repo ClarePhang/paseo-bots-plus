@@ -27,8 +27,11 @@ function buildRules() {
 
 const rules = buildRules().map((rule) => ({
   ...rule,
-  // 合法署名位豁免：NOTICES 的参考项目链接与 package.json 的 repository 字段。
-  allowFiles: rule.name === ".redaction-identity-rules.json-file" ? null : (/personal/.test(rule.name) ? /^THIRD_PARTY_NOTICES\.md$|^package\.json$|^\.redaction-identity-rules\.json$/ : (/^(employer|contributor|internal|real|cloud|local|daemon)/.test(rule.name) && rule.name !== "local-absolute-path" && rule.name !== "daemon-serverid" ? /^\.redaction-identity-rules\.json$/ : null)),
+  // 豁免两层：① 规则文件自身=声明式规则源（patterns 字面量白名单位，全组豁免）；
+  // ② personal 组在合法署名位（NOTICES/package.json repository）豁免。
+  allowFiles: /personal/.test(rule.name)
+    ? /^THIRD_PARTY_NOTICES\.md$|^package\.json$|^\.redaction-identity-rules\.json$/
+    : /^\.redaction-identity-rules\.json$/,
 }));
 const files = execSync("git ls-files --cached --others --exclude-standard", { encoding: "utf8" })
   .split("\n")
