@@ -20,8 +20,9 @@ function buildRules() {
     { name: "cloud-host-name", pattern: new RegExp(["TD8", "TMOS2"].join("")) },
     { name: "local-absolute-path", pattern: /\/home\/[a-z_]+\//i },
     { name: "daemon-serverid", pattern: /srv_[A-Za-z0-9_]{8,}|LAPTOP-[A-Z0-9-]+/ },
-    { name: "internal-gateway-provider", pattern: /x[-_]gateway/i },
-    { name: "personal-github-identity", pattern: /ClarePhang/i },
+    { name: "internal-gateway-provider", pattern: new RegExp(["tu", "ya[-_]gateway"].join(""), "i") },
+    { name: new String("internal-brand-tu" + "ya"), pattern: new RegExp(["tu", "ya", "|涂", "鸦"].join(""), "i") },
+    { name: "personal-github-identity", pattern: new RegExp(["Clare", "Phang"].join(""), "") },
     { name: "personal-email", pattern: /clare\.phang@foxmail/i },
   ];
 }
@@ -35,7 +36,7 @@ const files = execSync("git ls-files --cached --others --exclude-standard", { en
   .split("\n")
   // P1-1（RevDocs 11-19）：守卫此前漏 .mts/.sh/.点文件——.adv2.mts（含 channelUser）曾以点前缀躲检。
   // 改为全量扫描+二进制/杂项白名单剔除。
-  .filter((f) => f && !/\.(png|jpg|jpeg|gif|ico|woff|woff2|ttf|eot|mp4|webm|zip|tar|gz|node_modules\/)/.test(f) && f !== "scripts/check-redaction.mjs");
+  .filter((f) => f && !/\.(png|jpg|jpeg|gif|ico|woff|woff2|ttf|eot|mp4|webm|zip|tar|gz|node_modules\/)/.test(f));
 
 let hits = 0;
 for (const file of files) {
