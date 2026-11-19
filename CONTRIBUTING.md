@@ -18,7 +18,9 @@ node scripts/check-i18n.mjs          # i18n 键集一致（zh-CN ⇄ en）
 node scripts/check-redaction.mjs     # 脱敏守卫（真实 ID/本机路径/内部名零命中）
 ```
 
-**push 门禁**：`check-redaction.mjs` 未通过（或未运行）前**禁止任何 `git push`**（含 fork/备份分支推送）——该门禁优先于发布/备份/协作诉求。
+**push 门禁**：`check-redaction.mjs` 未通过（或未运行）前**禁止任何 `git push`**（含 fork/备份分支推送）——该门禁优先于发布/备份/协作诉求。pre-push hook 另有**人工确认闸**（默认不推，交互输入 `YES` 才继续）。
+
+**一次性环境配置**（新克隆后）：`git config core.hooksPath .githooks`（启用 commit-msg 提交信息扫描与 pre-push 确认闸），并本地恢复 `.redaction-identity-rules.json`（gitignore 不入库——真实标识值规则本地维护）。
 
 ## 工程约定
 

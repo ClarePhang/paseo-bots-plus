@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# pre-push hook：① 全量提交信息脱敏扫描（复用守卫 --message 模式）② 人工确认闸（默认不推，需交互确认）。
+# 启用：git config core.hooksPath .githooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+
+echo "[pre-push] 全量提交信息脱敏扫描…"
+node scripts/check-redaction.mjs --message || { echo "[pre-push] 提交信息脱敏扫描未通过——禁止推送。"; exit 1; }
+
+echo "[pre-push] 推送需人工确认（默认不推）。目标：$(git remote | head -1) / 分支：$(git branch --show-current)"
+printf "输入 YES 确认推送: "
+read -r answer
+if [ "$answer" != "YES" ]; then
+  echo "[pre-push] 未确认——已取消推送。"
+  exit 1
+fi
+echo "[pre-push] 人工确认通过，继续推送。"

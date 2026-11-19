@@ -53,6 +53,19 @@ const rules = buildRules().map((rule) => ({
     ? /^THIRD_PARTY_NOTICES\.md$|^package\.json$|^\.redaction-identity-rules\.json$/
     : rule.local ? /^\.redaction-identity-rules\.json$/ : null,
 }));
+if (process.argv.includes("--message")) {
+  // push 前兜底：全量提交信息扫描（commit-msg hook 是本地即时拦截，本模式为发布前终验）。
+  const log = execSync("git log --all --format=%B", { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  let bad = 0;
+  for (const { name, pattern, description } of buildRules()) {
+    const m = log.match(pattern);
+    if (m) { console.log(`[message] ${name}（${description}）命中：${m[0].slice(0, 40)}`); bad++; }
+  }
+  if (bad > 0) { console.error(`提交信息脱敏扫描：${bad} 组规则命中，禁止推送。`); process.exit(1); }
+  console.log("提交信息脱敏扫描：通过（0 命中）");
+  process.exit(0);
+}
+
 const files = execSync("git ls-files --cached --others --exclude-standard", { encoding: "utf8" })
   .split("\n")
   // P1-1（RevDocs 11-19）：守卫此前漏 .mts/.sh/.点文件——.adv2.mts（含 channelUser）曾以点前缀躲检。

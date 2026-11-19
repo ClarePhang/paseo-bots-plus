@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+/** commit-msg hook：提交信息脱敏扫描（规则源同 check-redaction——内置通用组+本地 .redaction-identity-rules.json）。
+ *  启用：git config core.hooksPath .githooks（AGENTS §3 / CONTRIBUTING setup 步骤）。
+ *  $harness/$model/$thinkingMode 参与声明键可用，但值过同一规则（内部网关/公司名/真人身份/真实 id 拒绝）。 */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const msgFile = process.argv[2];
+if (!msgFile) { console.error("commit-msg: 缺 message 文件参数"); process.exit(1); }
+const message = readFileSync(msgFile, "utf8");
+
+const builtin = [
+  { name: "local-absolute-path", re: /\/home\/[a-z_]+\//i },
+  { name: "daemon-serverid", re: /srv_[A-Za-z0-9_]{8,}|LAPTOP-[A-Z0-9-]+|DESKTOP-[A-Z0-9]{4,}/ },
+];
+let local = [];
+try {
+  const spec = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".redaction-identity-rules.json"), "utf8"));
+  local = Object.entries(spec).map(([name, d]) => ({ name, re: new RegExp(d.patterns.join("|"), d.flags ?? "") }));
+} catch {
+  console.error("commit-msg 拒绝：本地规则文件缺失（真实标识值不设防时不允许提交）——恢复 .redaction-identity-rules.json 后重试。");
+  process.exit(1);
+}
+
+let bad = 0;
+for (const { name, re } of [...builtin, ...local]) {
+  const m = message.match(re);
+  if (m) { console.error(`[commit-msg] ${name} 命中：${m[0].slice(0, 40)}（提交信息不得含敏感内容）`); bad++; }
+}
+if (bad > 0) { console.error("提交被拒绝：修正提交信息后重试（规则源 .redaction-identity-rules.json）。"); process.exit(1); }
