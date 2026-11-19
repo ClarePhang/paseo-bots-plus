@@ -16,7 +16,7 @@
 
 ## 3. 秘密铁律
 
-- 真实 telegram chatId、卡片 id、daemon serverId、本机绝对路径、内部 provider 名**永不入仓**——提交前过 `scripts/check-redaction.mjs`。规则源外置于 `.redaction-identity-rules.json`（**local-only，gitignore**——雇主/内部身份 pattern 不入库；16 组，形态对齐 paseo-our-free-model；规则文件自身为声明式白名单位豁免扫描）。守卫两层规则：脚本内置**通用形态组**（公开安全）+ 本地文件**真实标识值组**（缺失时告警降级）。
+- 真实 telegram chatId、卡片 id、daemon serverId、本机绝对路径、内部 provider 名**永不入仓**——提交前过 `scripts/check-redaction.mjs`。规则源外置于 `.redaction-identity-rules.json`（**local-only，gitignore**——雇主/内部身份 pattern 不入库；形态对齐 paseo-our-free-model；规则文件自身为声明式白名单位豁免扫描；**新克隆从 `.redaction-identity-rules.example.json` 模板起步，缺失时 commit-msg fail-closed**）。守卫两层规则：脚本内置**通用形态组**（公开安全）+ 本地文件**真实标识值组**（缺失时告警降级）。
 - **提交信息（commit message）同受守卫**：`git config core.hooksPath .githooks` 启用 commit-msg hook（每次提交即时扫描）——`$harness`/`$model`/`$thinkingMode` 参与声明键可用，但**值过同一规则**（内部网关名/公司名/真人身份/真实 id 拒绝；公开模型名可写）。
 - **脱敏审查未通过前禁止 push**：`node scripts/check-redaction.mjs` 未通过（或未运行）时，不得执行任何 `git push`（含 fork/备份分支推送）；该门禁优先于发布、备份、协作等一切推送诉求。
 - 运行时数据只写 `$PASEO_HOME/plugin-data/bots-plus/`（D5 白名单），仓库里只有代码与文档。

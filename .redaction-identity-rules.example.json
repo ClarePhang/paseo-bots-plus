@@ -1,0 +1,39 @@
+{
+  "_readme": "本地脱敏规则模板：cp .redaction-identity-rules.example.json .redaction-identity-rules.json 后填入你的真实标识值（本文件结构示例不含真实值）。规则文件本体被 .gitignore（local only），仅本地维护。守卫两层：脚本内置通用形态组（公开安全）+ 本文件真实标识值组（缺失时守卫告警并降级）。$harness/$model/$thinkingMode 提交声明键可用，但值过同一规则。",
+  "_example-employer-gateway": {
+    "description": "Employer internal gateway hostname（示例：替换为你的内部网关名）",
+    "patterns": [
+      "\\byour-internal-gateway\\b"
+    ],
+    "flags": "i"
+  },
+  "_example-employer-cn-name": {
+    "description": "Employer company name in Chinese（示例：替换为你的公司中文名）",
+    "patterns": [
+      "你的公司中文名"
+    ],
+    "flags": ""
+  },
+  "contributor-host": {
+    "description": "Contributor hostname (Windows naming conventions) — 通用形态组，可直接保留",
+    "patterns": [
+      "\\b(?:LAPTOP|DESKTOP)-[A-Z0-9]{4,}\\b"
+    ],
+    "flags": ""
+  },
+  "local-absolute-path": {
+    "description": "Local absolute path — 通用形态组，可直接保留",
+    "patterns": [
+      "\\/home\\/[a-z_]+\\/"
+    ],
+    "flags": "i"
+  },
+  "daemon-serverid": {
+    "description": "Daemon serverId or hostname — 通用形态组，可直接保留",
+    "patterns": [
+      "srv_[A-Za-z0-9_]{8,}",
+      "(?:LAPTOP|DESKTOP)-[A-Z0-9-]+"
+    ],
+    "flags": ""
+  }
+}
