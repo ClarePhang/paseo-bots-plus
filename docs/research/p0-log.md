@@ -777,3 +777,5 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **file:line 清单**：scripts/migrate-routine-chat.mts（新增，唯一实现文件）· server/scheduler.ts:65（注释修正）· docs/design.md §3.3 批注（2026-11-19 更新行）· 本节。fixture 一次性脚本已删；lv 验证 routine `rt-mig-verify` 留存（once 槽位已消费不复发）。
 
 **管道陷阱再犯记录（11-19）**：`node scripts/check-redaction.mjs | tail -1 && git commit`——`| tail` 吞掉守卫 exit 1，commit 带宿主机名落下（c705d42→amend 9bb05b9 修正）。**规则固化**：门禁命令禁止接 `| tail`/`| grep -c` 等吞退出码的管道——要么裸跑判退出码，要么用 GATE_OK 哨兵（此前 grep -c 零命中翻转健康信号同源）。守卫本轮自证有效：hostname+host-id 两处全拦。
+
+**M1 落档（11-19，全量审查必改批收口）**：TG 通道 permission 代批死路修复——paseo-im `4863f8b`（parseDecisionCommand 字符集放宽 `[A-Za-z0-9:_-]`，端到端回归「批 omp:permission:ns:42」→decisions 全链断言；**reload paseo-im 已上线**）。附带发现：im 仓 `9e2c321`（11-17）message 声称 P1-5 regex 修复但 diff 无该改动（message/impl 失实——当时门禁绿是因测试直灌条目绕过解析层，全量审查 RevContract 从接缝处击穿）。bots+ 侧 `fa71648` watermark 注释修正。**遗留**：真实 TG 冒号 ref 的 owner 手动回批一轮（端到端含人环——待下次真实 permission 挂起时自然验证）。
