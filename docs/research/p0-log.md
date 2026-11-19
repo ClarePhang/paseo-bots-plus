@@ -728,3 +728,52 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 
 - `npm run typecheck`：0 error（双 tsconfig）；`npm test`：**339/339**（基线 332+7：registry 2+approvals 1+scheduler 3+webhook 1）；`node scripts/check-redaction.mjs`：通过。
 - **file:line 清单**：server/paths.ts:25-31（SAFE_ID/assertSafeId）· server/registry.ts:8,76,82,98,108-109,114,123,128（守卫+createdAt 固化）· server/approvals.ts:5,56-59（propose 消毒）· server/daemon-client.ts:82-94（closeSharedConnection）· server/scheduler.ts:15-41（WebhookEvent/runPrompt/WEBHOOK_TEXT_MAX）,354,364,407-425,432-449,460-479（event 穿透）· server/webhook.ts:8-9,16,18-24,292-299（event 透传）· shared/contracts.ts:259-264（dream.run botId regex）· index.server.ts:49,950-956（cleanup 释放直连）· tests/registry.test.ts:82-101 · tests/approvals.test.ts:134-149 · tests/scheduler.test.ts:557-607 · tests/webhook.test.ts:88-115 · docs/design.md §3.1/§3.2/§3.3/§3.5 四批注+webhook 行实装注记。
+
+---
+
+## 专用 routine chat 增量迁移：工具 + lv 全链验证 + 生产计划（2026-11-19；实施线 staged 未 reload；零 commit 遵守红线）
+
+> 11-18 复盘第 3 项（design §3.3 批注根治项）实施。工具=`scripts/migrate-routine-chat.mts`（不进 tsconfig include，沿 scripts 惯例）；生产 bot 禁动红线遵守——本轮只 dry-run 全量 + --apply 单 lv bot。
+
+### provision 考古（迁移的核心依赖）
+
+- routine chat 创建=executor.ts `provisionPrimaryChat` 增量分支（:149-166）：`workspaceRef.agents.create({ idempotencyKey: "bots-plus-routine-<botId>-<revision>", config: buildBotChatConfig(...), labels: {"bots-plus.bot": botId, "bots-plus.role": "routine"}, title: "<name> · 例行" })`；三字段齐备时直接返回（幂等）。**工具直接复用该函数**（契约单源，不二写创建逻辑）；F33 on 时 mountTools 的无状态复刻=读 relay.json{port,secret}+`chatToken(secret,botId,agentId)`（server/relay.ts 导出复用）构造 per-chat bearer 注入——relay 未启动即抛错 fail-closed，不带缺注入的 chat 落库。
+
+### lv 全链验证（bot-lv-verify6，非生产）
+
+1. **fixture 降级**（一次性脚本，跑完即删）：updateBot 加 `rt-mig-verify`（once schedule）+ routineChatId=null（revision 1→3），审计 `routine-chat.fixture-demote` intent/result 双行——模拟存量未迁移形态（RPC 剥离 routineChatId，直写为唯一路径）。
+2. **dry-run**：9 bot 全扫描——verify6=MIGRATE（唯一候选）；其余 skip 原因正确（archived ×4 / already-migrated ×4 / no-enabled-routine=bot_window_probe，**生产 bot 不在候选集**）。
+3. **--apply --bot bot-lv-verify6**：migrated，新 chat `edec6d4c-9a2c-4ce2-97f5-23bcab4fab1e`，revision 3→4；幂等复跑=skip:already-migrated。
+4. **落库证据**：registry bot-lv-verify6.json revision=4、routineChatId 落库、primaryChatId 不动；审计 `routine-chat.migrated` intent（botId/revision/f33）+ result（chatId/revision=4/ok）双行；当日哈希链校验完好（16 行）。
+5. **dispatch 验证（实测）**：once@02:39:27Z → scheduler tick 触发（refs 每 tick 重读 registry，`agentId=routineChatId ?? primaryChatId`）→ runId `ae7ebf51-8bb0-4923-b1e1-8728596c6d6d` 02:39:38Z queued→running→**done**（02:39:54Z，stopReason null）；usage `2026-W47.jsonl` F05 `triggered/ok` @02:39:38.773Z；**fetchAgentTimeline 实读新 chat `edec6d4c…`**：entries=3，user_message=例行 prompt（02:39:38.737Z）+ assistant 回复（02:39:54.636Z）——**turn 全程落在迁移后的 routine chat**。
+6. **归属覆盖（代码面）**：permission hook rows.find（index.server.ts:439）双 chat 匹配在位；scheduler execute 回落（:839）与 refs（:757/776）同口径。runtime 归属=一旦例行 chat 内出现 permission 事件即落 permission.before 审计行（botId 归因），本轮例行 prompt 无工具调用未触发该面（如实标注）。
+
+### 回归扫描（「agent.id === primaryChatId」类假设逐面清点）
+
+| 面 | 命中 | 处置 |
+|---|---|---|
+| index.server.ts:439 permission hook | 双 chat 匹配（`primaryChatId === agent.id \|\| routineChatId === agent.id`） | 既有，无需改 |
+| index.server.ts:757/776 refs + :839 execute | `routineChatId ?? primaryChatId` | 既有，无需改 |
+| server/scheduler.ts:65 RoutineRef.agentId 注释 | 「主聊天 agent id；从 bot.primaryChatId 填」=**注释漂移** | 本轮修正（routineChatId ?? primaryChatId，D 批③双 chat） |
+| server/bridges/paseo-im.ts:17-20 IM targets | 路由 `agentId: primaryChatId` | **语义保留**：IM 目标=用户会话入口（非 turn 归属判定），例行 chat 不暴露给 IM |
+| server/approvals.ts / dream.ts / usage.ts | 无 chat-id 归属假设（approvals 靠 permission 事件 agentId（hook 已双查）/usage 按 botId/dream 不涉） | 无命中 |
+| compat.ts:135 | import 形态 null 默认 | 无关 |
+| index.server.ts:705 im targets-sync | `primaryChatId` 存在性门（routed 计数） | 无关（presence gate 非归属） |
+
+### 生产迁移计划（bot_window_probe；**只写不执行**，待主线拍板）
+
+- **现状**：revision=7、primaryChatId=e3c63f79…、routineChatId=null、**routines=[]**（窗口实验已结束，11-18 复盘「窗口已结束留守理由解除」）——当前不满足工具候选条件（no-enabled-routine）。
+- **前置认知**：host F33=true→迁移会注入 relay（前提 relay 运行中，relay.json 有 port；11-17 遗留「relay 未随当前实例启动」未解则 fail-closed 拒绝，安全侧无风险）。迁移不 reload——scheduler 每 tick 重读 registry。
+- **命令清单**：
+  1. `node --experimental-strip-types scripts/migrate-routine-chat.mts`（全量 dry-run，确认 bot_window_probe 显示 MIGRATE——若仍 no-enabled-routine，先经 bots.update RPC 为其建 enabled routine 再续）。
+  2. `node --experimental-strip-types scripts/migrate-routine-chat.mts --apply --bot bot_window_probe`（审计双行+revision+1+新 chat 落库）。
+  3. 验证：registry routineChatId 值+审计行+下一 tick 后例行 dispatch 走新 chat（runs/usage/timeline 三证）。
+- **回滚**：直写 registry `routineChatId=null`（updateBot revision 乐观锁+审计行 `routine-chat.rollback`）；scheduler 下一 tick 回落主聊天（`?? primaryChatId` 兜底既有）；旧 routine chat agent 保留不删（历史/审计完整性，如需清理走 agents.archive）。
+- **时点建议**：P4 固化采集口径之前（11-18 复盘既定）；若重开窗口实验，先迁移后建 routine=窗口全程走专用 chat。
+
+### 门禁（本线自跑）
+
+- `npm run typecheck`：0 error（双 tsconfig）；`npm test`：**340/340**（基线 340，纯脚本+注释+文档增量，零测试面变更）；`node scripts/check-redaction.mjs`：通过（0 命中）。
+- **file:line 清单**：scripts/migrate-routine-chat.mts（新增，唯一实现文件）· server/scheduler.ts:65（注释修正）· docs/design.md §3.3 批注（2026-11-19 更新行）· 本节。fixture 一次性脚本已删；lv 验证 routine `rt-mig-verify` 留存（once 槽位已消费不复发）。
+
+**管道陷阱再犯记录（11-19）**：`node scripts/check-redaction.mjs | tail -1 && git commit`——`| tail` 吞掉守卫 exit 1，commit 带宿主机名落下（c705d42→amend 9bb05b9 修正）。**规则固化**：门禁命令禁止接 `| tail`/`| grep -c` 等吞退出码的管道——要么裸跑判退出码，要么用 GATE_OK 哨兵（此前 grep -c 零命中翻转健康信号同源）。守卫本轮自证有效：hostname+host-id 两处全拦。
