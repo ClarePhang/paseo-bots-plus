@@ -11,27 +11,47 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
 
-// 规则外置：.redaction-identity-rules.json（形态对齐 paseo-our-free-model 同名文件——跨项目统一）。
-// 分组：employer-*（雇主网关/模型路径/公司名/中文名）+ contributor-host/internal-identity（参考项目共享组）
-// + 本项目特有真实标识组（real-*）+ 本机/身份组。规则文件自身为声明式白名单位（patterns 字面量豁免扫描）。
+// 规则两层（形态对齐 paseo-our-free-model：规则文件 local-only，gitignore 不入库）：
+// ① 内置通用组（守卫脚本内联——拦截**形态**而非具体值，公开安全：路径/serverId/host 名格式）；
+// ② 本地规则文件 .redaction-identity-rules.json（**真实标识值**：雇主网关/公司名/真人姓名/真实 id——
+//    含敏感字面量故 gitignore，各开发者本地维护；缺失时只跑①并告警）。
 const RULES_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".redaction-identity-rules.json");
 
+function builtinRules() {
+  return [
+    { name: "local-absolute-path", pattern: /\/home\/[a-z_]+\//i, description: "Local absolute path (/home/<user>/)" },
+    { name: "daemon-serverid", pattern: /srv_[A-Za-z0-9_]{8,}|LAPTOP-[A-Z0-9-]+/, description: "Daemon serverId or Windows laptop hostname" },
+    { name: "contributor-host", pattern: /\b(?:LAPTOP|DESKTOP)-[A-Z0-9]{4,}\b/, description: "Contributor hostname" },
+  ];
+}
+
+function loadLocalRules() {
+  try {
+    const spec = JSON.parse(readFileSync(RULES_FILE, "utf8"));
+    return Object.entries(spec).map(([name, def]) => ({
+      name,
+      pattern: new RegExp(def.patterns.join("|"), def.flags ?? ""),
+      description: def.description ?? "",
+      local: true,
+    }));
+  } catch {
+    console.warn(`[redaction] 本地规则文件缺失（${RULES_FILE}）——仅运行内置通用组；真实标识值（雇主/个人/真实 id）本仓不设防。`);
+    return [];
+  }
+}
+
 function buildRules() {
-  const spec = JSON.parse(readFileSync(RULES_FILE, "utf8"));
-  return Object.entries(spec).map(([name, def]) => ({
-    name,
-    pattern: new RegExp(def.patterns.join("|"), def.flags ?? ""),
-    description: def.description ?? "",
-  }));
+  return [...builtinRules(), ...loadLocalRules()];
 }
 
 const rules = buildRules().map((rule) => ({
   ...rule,
   // 豁免两层：① 规则文件自身=声明式规则源（patterns 字面量白名单位，全组豁免）；
   // ② personal 组在合法署名位（NOTICES/package.json repository）豁免。
+  // local 组（真实值）豁免规则文件自身；personal 组额外豁免合法署名位（NOTICES/package.json repository）。
   allowFiles: /personal/.test(rule.name)
     ? /^THIRD_PARTY_NOTICES\.md$|^package\.json$|^\.redaction-identity-rules\.json$/
-    : /^\.redaction-identity-rules\.json$/,
+    : rule.local ? /^\.redaction-identity-rules\.json$/ : null,
 }));
 const files = execSync("git ls-files --cached --others --exclude-standard", { encoding: "utf8" })
   .split("\n")

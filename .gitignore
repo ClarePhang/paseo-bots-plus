@@ -1,3 +1,6 @@
 node_modules/
 *.tsbuildinfo
 .DS_Store
+
+# redaction identity rules (local only — employer/internal identity patterns + real ids)
+.redaction-identity-rules.json
