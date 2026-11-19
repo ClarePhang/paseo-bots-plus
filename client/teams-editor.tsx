@@ -99,8 +99,24 @@ export function TeamsSection({ theme, client, bots }: {
     setForm({ create: false, revision: team.revision, draft: toTeamDraft(team) });
   }
 
-  function closeForm() {
-    if (!busy) setForm(null);
+  async function closeForm() {
+    if (busy) return;
+    // M4（UI 评审 P1-1 补全）：草稿 dirty（编辑态 vs toTeamDraft(team)；新建 vs blank）→ confirm 防丢稿。
+    if (form) {
+      const seedTeam = form.create ? null : teams.find((tm) => tm.id === form.draft.id);
+      const seedDraft = seedTeam ? toTeamDraft(seedTeam) : blankTeamDraft();
+      if (JSON.stringify(form.draft) !== JSON.stringify(seedDraft)) {
+        const discard = await confirmDialog({
+          title: t("editors.dirty.title"),
+          message: t("editors.dirty.body"),
+          confirmLabel: t("editors.dirty.discard"),
+          cancelLabel: t("editors.dirty.keep"),
+          destructive: true,
+        });
+        if (!discard) return;
+      }
+    }
+    setForm(null);
   }
 
   function setDraft(patch: Partial<TeamDraft>) {

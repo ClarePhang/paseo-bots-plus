@@ -134,6 +134,11 @@ const SAFE_MODE_BY_PROVIDER: Record<string, string> = {
   claude: "default",
   "codebuddy-code": "default",
   "dsh-acp": "read-only",
+  // M7（11-19 全量审查）：codex/opencode 在 supportsToolGrants/PROVIDER_OPTION_ALLOWLIST
+  // 已被支持但缺安全档位条目——knownProvider=false 恒拒 provision（即使 F10 off），与
+  // delegated chat 路径（safeModeId 缺省省略）宽严不一。补齐两 provider 的安全档位。
+  codex: "untrusted",
+  opencode: "build",
 };
 /** 各 provider 已知档位（F10 下出现未知档位 → 替换为安全兜底并告警）。 */
 const KNOWN_MODES: Record<string, Record<string, true>> = {
@@ -141,6 +146,10 @@ const KNOWN_MODES: Record<string, Record<string, true>> = {
   claude: { default: true, acceptEdits: true, plan: true, auto: true, dontAsk: true, bypassPermissions: true, fullAccess: true },
   "codebuddy-code": { default: true, acceptEdits: true, plan: true, auto: true, dontAsk: true, bypassPermissions: true, fullAccess: true },
   "dsh-acp": { "read-only": true, "workspace-write": true, "danger-full-access": true },
+  // M7：codex approval 词表（CODEX_APPROVAL_SAFE + granular/never=不安全档，F10 下替换）；
+  // opencode build 档（providers/opencode 默认构建档，read-only 权系）。
+  codex: { untrusted: true, "on-request": true, never: true, granular: true },
+  opencode: { build: true, plan: true },
 };
 /** 危险（放宽/非审批系）档位：F10 下必须替换为安全兜底。acceptEdits/auto 自动批准写类，属绕过面。 */
 const LOOSE_MODES: Record<string, true> = {

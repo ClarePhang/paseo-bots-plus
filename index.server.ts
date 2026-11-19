@@ -917,6 +917,9 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(dreamApplyRpc, async ({ botId, cardId }) => {
     if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    // M5（11-19 全量审查 P2-3）：applyDream 执行 MEMORY.md 重写+归档搬移（真实破坏性写）——
+    // intent 先于动作入审计链（哈希链与 teams/flags 同构；result 由 usage F15 run 面另记）。
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "dream", action: "dream.apply", payload: { botId, cardId } });
     return applyDream(await dreamDepsFor(botId), { cardId });
   });
 

@@ -460,5 +460,6 @@
   "editors.dirty.keep": "Keep editing",
   "bots.search.placeholder": "Search bots (ID/name)",
   "bots.empty.title": "No bots yet",
-  "bots.empty.body": "Create your first bot with \"New bot\", or import from a team bundle or upstream."
+  "bots.empty.body": "Create your first bot with \"New bot\", or import from a team bundle or upstream.",
+  "approvals.kind.flag-promotion": "Flag promotion"
 }

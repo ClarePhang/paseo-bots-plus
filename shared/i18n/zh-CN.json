@@ -460,5 +460,6 @@
   "editors.dirty.keep": "继续编辑",
   "bots.search.placeholder": "搜索 bot（ID/名称）",
   "bots.empty.title": "还没有 bot",
-  "bots.empty.body": "点击右上「新建 bot」创建第一个 bot；也可从团队包或上游导入。"
+  "bots.empty.body": "点击右上「新建 bot」创建第一个 bot；也可从团队包或上游导入。",
+  "approvals.kind.flag-promotion": "flag 晋级提案"
 }

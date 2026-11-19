@@ -35,7 +35,7 @@ import {
 import { Avatar } from "./avatar.tsx";
 import { TeamsSection } from "./teams-editor.tsx";
 import { Button, InputField, MenuProvider, SearchField, StatusBadge } from "./controls/index.ts";
-import { nativeTokens, useHover } from "./controls/native.ts";
+import { confirmDialog, nativeTokens, useHover } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 const pollMs = 5_000;
@@ -431,11 +431,25 @@ function FlagRow({ theme, titleText, hintText, hintWarn, on, locked, busy, onTog
  * U 批（flag-first 门控）：F01 关闭时整体禁用（run 早退 + Save/输入件禁用）。 */
 function IdentitySection({ theme, bot, onCommit, onError, disabled: externalDisabled }: { theme: PluginScreenProps["theme"]; bot: Bot; onCommit: BotCommit; onError: (message: string) => void; disabled?: boolean }) {
   const colors = theme.colors;
-  const { draft, setDraft, reset, formKey } = useBotForm(bot, (b) => ({ name: b.name, title: b.title }));
+  const { draft, setDraft, reset, formKey, isDirty } = useBotForm(bot, (b) => ({ name: b.name, title: b.title }));
   const { run, busy, error } = useCommitRun(onCommit, onError, externalDisabled);
   const disabled = externalDisabled || busy;
   const nameTrim = draft.name.trim();
   const invalid = nameTrim.length === 0;
+  // M4（UI 评审 P1-1）：identity 草稿 dirty 时取消走 confirmDialog（双轨；web 缺桥=保守不丢稿）。
+  async function cancelEdit() {
+    if (isDirty) {
+      const discard = await confirmDialog({
+        title: t("editors.dirty.title"),
+        message: t("editors.dirty.body"),
+        confirmLabel: t("editors.dirty.discard"),
+        cancelLabel: t("editors.dirty.keep"),
+        destructive: true,
+      });
+      if (!discard) return;
+    }
+    reset();
+  }
   function save() {
     if (invalid) return;
     void run((current) => ({ id: current.id, name: nameTrim, title: draft.title.trim() }));
@@ -461,7 +475,7 @@ function IdentitySection({ theme, bot, onCommit, onError, disabled: externalDisa
       <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
         {error ? <Text accessibilityRole="alert" style={{ fontSize: 12, color: colors.statusDanger }}>{error}</Text> : null}
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <Button colors={colors} label={t("editors.cancel")} variant="ghost" disabled={busy} onPress={reset} />
+          <Button colors={colors} label={t("editors.cancel")} variant="ghost" disabled={busy} onPress={() => void cancelEdit()} />
           <Button colors={colors} label={t("editors.save")} variant="default" disabled={disabled || invalid} loading={busy} onPress={save} />
         </View>
       </View>

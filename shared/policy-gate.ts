@@ -16,10 +16,14 @@ const SAFE_MODE_BY_PROVIDER: Record<string, string> = {
   claude: "default",
   "codebuddy-code": "default",
   "dsh-acp": "read-only",
+  codex: "untrusted",
+  opencode: "build",
 };
 
 /** 各 provider 已知档位（F10 下出现未知档位 → 替换为安全兜底）。 */
 const KNOWN_MODES: Record<string, Record<string, true>> = {
+  codex: { untrusted: true, "on-request": true, never: true, granular: true },
+  opencode: { build: true, plan: true },
   omp: { full: true, write: true, ask: true },
   claude: { default: true, acceptEdits: true, plan: true, auto: true, dontAsk: true, bypassPermissions: true, fullAccess: true },
   "codebuddy-code": { default: true, acceptEdits: true, plan: true, auto: true, dontAsk: true, bypassPermissions: true, fullAccess: true },

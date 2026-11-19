@@ -44,6 +44,25 @@ export function PlaybooksEditor({ bot, onCommit, colors, onError, disabled: exte
     setForm(toDraft(playbook));
   }
 
+  // M4（UI 评审 P1-1 补全）：草稿 dirty（编辑态 vs toDraft(playbook)；新增态 vs blank）→ confirm 防丢稿。
+  async function closeForm() {
+    if (form) {
+      const seed = form.id === null ? null : bot.playbooks.find((p) => p.id === form.id) ?? null;
+      const seedDraft = seed ? toDraft(seed) : blankDraft();
+      if (JSON.stringify(form) !== JSON.stringify(seedDraft)) {
+        const discard = await confirmDialog({
+          title: t("editors.dirty.title"),
+          message: t("editors.dirty.body"),
+          confirmLabel: t("editors.dirty.discard"),
+          cancelLabel: t("editors.dirty.keep"),
+          destructive: true,
+        });
+        if (!discard) return;
+      }
+    }
+    clearError();
+    setForm(null);
+  }
   function saveForm() {
     if (form === null || formInvalid) return;
     const name = form.name.trim();
@@ -94,7 +113,7 @@ export function PlaybooksEditor({ bot, onCommit, colors, onError, disabled: exte
       <Modal
         open={form !== null}
         onOpenChange={(open) => {
-          if (!open) setForm(null);
+          if (!open) void closeForm();
         }}
         title={form?.id === null ? t("playbooks.addTitle") : t("playbooks.editTitle")}
       >
@@ -126,7 +145,7 @@ export function PlaybooksEditor({ bot, onCommit, colors, onError, disabled: exte
               />
               <View style={{ paddingHorizontal: 16, paddingVertical: 16 }}>
                 <SheetFooter>
-                  <Button colors={colors} label={t("editors.cancel")} onPress={() => setForm(null)} variant="ghost" disabled={busy} style={{ flex: 1 }} />
+                  <Button colors={colors} label={t("editors.cancel")} onPress={() => void closeForm()} variant="ghost" disabled={busy} style={{ flex: 1 }} />
                   <Button colors={colors} label={t("editors.save")} onPress={saveForm} variant="default" loading={busy} disabled={disabled || formInvalid} style={{ flex: 1 }} />
                 </SheetFooter>
               </View>

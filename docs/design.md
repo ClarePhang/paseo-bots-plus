@@ -200,7 +200,7 @@ stateDiagram-v2
 **五条铁律**（来源标注）：
 1. **skip-if-running**：scheduled/manual 例行运行在上轮未结束时跳过；webhook 例行允许多实例并发（上游语义，F06）。
 2. **熔断**：连败 10 次自动停用 + 提案卡；频率下限 15 分钟、每 bot 上限 20 个 routine（OpenBot 三参数，F07）。
-3. **无隐式重试**：不确定结果的外部写入后绝不自动补写；崩溃 → Interrupted，人工审阅副作用后显式 Retry（openmuse/OpenDots，F19）。**F18 自动重试仅适用于未产生副作用的失败**（v1.2 消解与铁律 3 的冲突）；**判定机制（v1.4 三层，修复预批盲区）**：① policyGate 在 permission.before 应答写请求时置位；② `permission.after` 对账逐条核销；③ **`turn.after` 对账时从 SDK history 扫描本回合写类工具兜底**——覆盖 F09 预批写工具（不经 permission.before）路径。F18 仅在 `writeOccurred=false` 时自动重试，否则转 Interrupted/人工。
+3. **无隐式重试**：不确定结果的外部写入后绝不自动补写；崩溃 → Interrupted，人工审阅副作用后显式 Retry（openmuse/OpenDots，F19）。**F18 自动重试仅适用于未产生副作用的失败**（v1.2 消解与铁律 3 的冲突）；**判定机制（v1.4 三层设计；11-19 全量审查收敛口径：现行=①②两层，③条件性）**：① policyGate 在 permission.before 应答写请求时置位；② `permission.after` 对账逐条核销；③ `turn.after` 从 SDK history 扫描本回合写类工具兜底——**仅 grants 投影 provider（claude/codex/opencode，executor supportsToolGrants）+F09 写白名单组合需要**；生产 fleet 全 omp（不投影 grants，写类必经 permission 事件→①②覆盖），③未实装、实装排期见 p0-log 11-19 节。F18 仅在 `writeOccurred=false` 时自动重试，否则转 Interrupted/人工。
 4. **租约**：每次运行持租约（executor 内存 + 运行记录落盘）；daemon 重启后从运行记录恢复状态判定，孤儿运行标 Interrupted。
 5. **启动模型（v1.2，B2 决策）**：scheduler **不依赖 App 连接**——插件加载即以 daemon client 直连（读 `paseo.pid` + `local-credential` 建长连，沿 paseo-im `server/daemon.ts` 先例；PaseoApi 无 schedules 命名空间，F05 为插件自建 tick）。**验收基准：daemon 重启且 App 未打开，routine 到点照触发**。
 

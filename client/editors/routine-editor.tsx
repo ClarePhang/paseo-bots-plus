@@ -47,6 +47,26 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
     setForm(toRoutineDraft(routine));
   }
 
+  // M4（UI 评审 P1-1 补全）：表单草稿 dirty 时关闭走 confirmDialog（编辑态 vs 原 routine 的
+  // toRoutineDraft 投影；新增态 vs blank）——Modal 背景关闭与 Cancel 钮同路，防静默丢稿。
+  async function closeForm() {
+    if (form) {
+      const seedRoutine = form.id === null ? null : bot.routines.find((r) => r.id === form.id) ?? null;
+      const seedDraft = seedRoutine ? toRoutineDraft(seedRoutine) : blankRoutineDraft();
+      if (JSON.stringify(form) !== JSON.stringify(seedDraft)) {
+        const discard = await confirmDialog({
+          title: t("editors.dirty.title"),
+          message: t("editors.dirty.body"),
+          confirmLabel: t("editors.dirty.discard"),
+          cancelLabel: t("editors.dirty.keep"),
+          destructive: true,
+        });
+        if (!discard) return;
+      }
+    }
+    clearError();
+    setForm(null);
+  }
   function saveForm() {
     if (form === null || formInvalid) return;
     const name = form.name.trim();
@@ -97,7 +117,7 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
       <Modal
         open={form !== null}
         onOpenChange={(open) => {
-          if (!open) setForm(null);
+          if (!open) void closeForm();
         }}
         title={form?.id === null ? t("routine.addTitle") : t("routine.editTitle")}
       >
@@ -131,7 +151,7 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
               <View style={{ paddingHorizontal: 16, paddingVertical: 16, gap: 8 }}>
                 <CommitError colors={colors} error={error} />
                 <SheetFooter>
-                  <Button colors={colors} label={t("editors.cancel")} onPress={() => setForm(null)} variant="ghost" disabled={busy} style={{ flex: 1 }} />
+                  <Button colors={colors} label={t("editors.cancel")} onPress={() => void closeForm()} variant="ghost" disabled={busy} style={{ flex: 1 }} />
                   <Button colors={colors} label={t("editors.save")} onPress={saveForm} variant="default" loading={busy} disabled={disabled || formInvalid} style={{ flex: 1 }} />
                 </SheetFooter>
               </View>
