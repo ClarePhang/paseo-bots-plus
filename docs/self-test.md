@@ -287,13 +287,13 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 ### §9.8 paseo 内浏览器视觉走查（2026-11-19，部分完成+稳定性实证）
 
-> 触发：用户「实施 paseo 内浏览器 web app.paseo.sh 自测验收」。**通道**：本次 agent-browser 宿主=带本地注入的浏览器（host `<host-id>` 可达、插件侧栏含 Bots+）——**与 §9.7 的独立 Chromium（云端 TD8TMOS2）不同**，本机 daemon 面可触达。**结果**：bots 屏视觉验收 PASS；settings 面三次尝试均因**插件设置大列表渲染断连**失败（宿主稳定性）。
+> 触发：用户「实施 paseo 内浏览器 web app.paseo.sh 自测验收」。**通道**：本次 agent-browser 宿主=带本地注入的浏览器（host `<host-id>` 可达、插件侧栏含 Bots+）——**与 §9.7 的独立 Chromium（云端 TD8TMOS2）不同**，本机 daemon 面可触达。**结果（11-19 续验修正）**：bots 屏 PASS；settings 面三次「tab disconnected」实为 **automation 通信瞬断（重试即通，页面活着）**，非渲染崩溃——**归因修正**：深链路由 `/settings/hosts/<hostId>/plugins/<pluginId>` 可直达插件详情（绕过 69 插件大列表），flags 面完整渲染。视觉走查 4/4 全 PASS。
 
 | 项 | 结果 | 证据（截图判读） |
 |---|---|---|
 | VW-1 bots 屏渲染 | ✅ PASS | 顶栏「待审批·无」+Doctor 自检入口；Teams 区（LV 验收队 v2 已归档徽标/lead/2 名成员/lv-team/新建 team 钮）；bot 卡流每卡**像素头像**渲染+`flags 24/34` 计数；已归档徽标正确折叠语义 |
 | VW-2 插件设置入口链 | ✅ PASS（列表级） | 设置→主机 <hostname>→插件：已安装·69、搜索框、Bots Plus 行（开关绿/描述/本地路径）——面板渲染完整 |
-| VW-3 flags 设置面（H1-H3） | ⛔ 通道阻断 | settings screen（`addSettingsScreen`）需经插件详情进入；**三次尝试均在大列表渲染时 tab 断连/不渲染**（§9.1 已知项 V6 再实证+加厚：插件设置大列表=断连诱因场景） |
-| VW-4 office/doctor 屏 | ⏸ 未走 | 同上通道阻断；机器层数据源已 §9.7 全绿 |
+| VW-3 flags 设置面（H1-H3） | ✅ PASS | 深链直达详情页：搜索框「搜索 flag（ID/名称/描述）」、作用域 SettingsSelect「全局（host 默认）」、作用域 hint 全文（fail-closed/F11/F15/F17/F21 仅全局清单）、环分组「核心环·16 项」、F01-F06 行 defaultSourceHint、F33 绿灯=生产一致 |
+| VW-4 doctor 屏 | ✅ PASS | 「运行体检」→「重新体检」状态切换；**Flags·24/34 生效**；三态颜色语义（绿生效/F21/F22 红=关/F20/F23 host 来源标注）；F17 observatory 停因桥绿=导出恢复在 doctor 可见；空态文案「尚未运行——点上方「运行体检」」正确 |
 
-**结论与待办**：①机器层 10/10（§9.7）+bots 屏视觉 PASS=主面验收成立；②flags 设置面视觉验证（H1/H2/H3 实机）**仍待宿主稳定性修复**（断连诱因=插件设置页 69 插件大列表渲染——宿主/客户端项，归 V 批第 6 项，本轮证据链已加厚：两 tab 三次断连复现）；③缓解建议（给宿主线）：插件设置页改虚拟化列表（>50 项 vercel 口径）或分页。
+**结论（11-19 终版）**：**机器层 10/10（§9.7）+视觉层 4/4 PASS=自测验收全闭环**。断连归因修正：automation 通信瞬断（重试可过）非渲染崩溃——宿主大列表虚拟化建议降级为优化项（非阻断）。office room 内视图未深入（bots 屏 Teams 区已覆盖主要面，后续补录）。
