@@ -27,7 +27,7 @@
 | `sources/` | 原始证据存档：4 份 scout 报告全文、官方插件页快照、本地基线实测、DeepSeek v4.1 备选方案原文、advisor 审查报告全文 | — |
 | `reference/` | 上游参考库薄引用（**源码不入库**，见 `.gitignore`）：位置与用途索引在 [`reference/README.md`](reference/README.md)；现含 paseo-bots@0.2.0 本地存档（MIT） | — |
 
-> 编号已去（2026-11-13 迁入主仓）：文档间引用一律写〈design/execution/self-test §N〉；原 03-flags-matrix 已并入主仓 [`docs/flags.md`](../../flags.md)（运行时权威，实现后行级更新），历史版本见 git。**迁移注记**：2026-11-13 本目录自 research workspace（`~/workspace/clare_workspace/research/paseo-bots-plus`）全量迁入主仓（153 文件 sha256 逐字节核对一致，commit `62f645b`）；`reference/` 快照实体迁至主仓 [`third_party/paseo-bots@0.2.0/`](../../../third_party/paseo-bots@0.2.0/)，本目录仅存索引。
+> 编号已去（2026-11-13 迁入主仓）：文档间引用一律写〈design/execution/self-test §N〉；原 03-flags-matrix 已并入主仓 [`docs/flags.md`](../../flags.md)（运行时权威，实现后行级更新），历史版本见 git。**迁移注记**：2026-11-13 本目录自 research workspace（`~/workspace/clare_workspace/research/paseo-bots-plus`）全量迁入主仓（153 文件 sha256 逐字节核对一致，commit `da84c97`）；`reference/` 快照实体迁至主仓 [`third_party/paseo-bots@0.2.0/`](../../../third_party/paseo-bots@0.2.0/)，本目录仅存索引。
 
 ## 路线决策
 
