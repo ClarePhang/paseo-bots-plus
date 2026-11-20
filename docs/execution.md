@@ -136,11 +136,11 @@ observatory 版本化只读导出（文件契约 bots-contract/；消费 P0 spik
 
 design §3.9 ② 级清单全落地 + teams 展示面（bot 级办公室）随批完成。门禁：typecheck 0 / **212/212** / i18n 254 键 / 影子隔离实测。审查记录：U 批=advisor-2（放行带必改→修正波闭环回送复核）；teams=原 advisor（未通过→P0 事故恢复+15 项修正→回送复核）。拷码许可程序已执行（THIRD_PARTY_NOTICES 登记表 T1/T2/U 批行）。
 
-### T 批（自测试落地，2026-11-12 用户拍板立即执行）—— ✅ 完成（commit `bdbad21`）
+### T 批（自测试落地，2026-11-12 用户拍板立即执行）—— ✅ 完成（commit `0472cc9`）
 
 self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审计链回放/LR-3 registry 不变量/LR-5 窗口场景断言/LR-6 usage 形状+verdict 冒烟；node --experimental-strip-types，机器可读输出 `CASE|PASS|detail`，FATAL exit 1）+ `scripts/design-check.ts`（LD-1~5）+ npm scripts（self-check/design-check）+ **巡检 schedule v2**（`bots-plus-window-check-v2`，引用 05 用例 ID+结构化输出；旧巡检 6c5d98a7 不在可管理清单——v2 并行期内双跑无害，窗口结束旧者自然失效）。验证=对 Day 3 真实数据全跑一遍 + 全量门禁。
 
-### R 批（调试修复，2026-11-12 用户拍板；自测试/自验收发现 → 调试修复 → 审查）—— ✅ 完成（`329eee2` R1 + `7e70eb4` R2；advisor-2 复审通过，LV-11 视觉复验=发布前条件）
+### R 批（调试修复，2026-11-12 用户拍板；自测试/自验收发现 → 调试修复 → 审查）—— ✅ 完成（`3e2260c` R1 + `b6e5379` R2；advisor-2 复审通过，LV-11 视觉复验=发布前条件）
 
 **范围**（自测试/自验收暴露的代码级发现；性能优化与语义拍板项不入）：
 1. 写队列 no-op 检测——LV-4 实证：browser_fill 触发同值 patch 提交（revision+1 内容不变），mutate 结果与 current 全等时跳过 update
@@ -154,7 +154,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 **收尾验收**：修复含 office/client 文件 → 影子装载 → **LV-11 办公室面板验收补跑**（F24/F33 临时开）→ 生产 reload。
 **审查**：完成后按惯例送双 advisor（代码归 advisor-2 通道）。
 
-### V 批（UI 全面设计与优化，独立专项）——V1 模型选择器 C+A ✅（`591817a` 生产 running；两轮 advisor-2 审查通过；LV 视觉验收=发布前条件）；清单余项待 11-17 复盘定排期
+### V 批（UI 全面设计与优化，独立专项）——V1 模型选择器 C+A ✅（`7057584` 生产 running；两轮 advisor-2 审查通过；LV 视觉验收=发布前条件）；清单余项待 11-17 复盘定排期
 
 **定位**：UI 整体质量的专项批——不是功能新增，是设计/一致性/可用性的全面收口。**11-17 复盘时定排期**（P4 前独立跑，或与 P4 合并）。
 **已登记项**（来源标注）：
@@ -167,7 +167,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 7. 实机视觉验收问题清单归集（用户 App 验收反馈统一入口）
 **预估**：2-4 人日（清单级联合并后定）。**红线九条+⑩ 全程适用。**
 
-### P3（v1.6 拆分 P3a/P3b；来源：proposals-p3.md 排期节，advisor 裁定）——智能环（全部默认关）—— **P3a ✅ 三线闭环+编辑卡（`e8bac41`/`18c80d5`/`68452d9`/`62ce970`）+设置页 UX §3.12（`a8ff05d`+`8691e46`）；P3b 前置件批 ✅（`dbf5c77`）；**P2b ✅ 两步全交付**（第一步 outbox 通知 `0e6b0d0`/第二步 decisions 远程审批 `2b16218`+paseo-im `5ad3318`+第 24 RPC `2b48bb1`+pairing paseo-im `857be33`——TG 端到端实收+审计三行实锤）；**P2c ✅ v2+v3 交付在产**（回滚 `8ad77c1` 后重做：v2 `c27f93f` 24h TTL+resume、v3 `1172285` native 反解+归因；§3.14 全程在档；全量审查 P1-1 发现 paseo-im 正则不含冒号=聊天通道 permission 代批死路，修复派 im 侧线）；P3b 余量=dream 量化/晨报等数据门控项（11-17 复盘：F26 0/8、F22 0 试点——等样本/试点决策）**
+### P3（v1.6 拆分 P3a/P3b；来源：proposals-p3.md 排期节，advisor 裁定）——智能环（全部默认关）—— **P3a ✅ 三线闭环+编辑卡（`662d050`/`32593e6`/`b977ddd`/`e18e260`）+设置页 UX §3.12（`8dfe34d`+`0240d00`）；P3b 前置件批 ✅（`428b53f`）；**P2b ✅ 两步全交付**（第一步 outbox 通知 `67a5da9`/第二步 decisions 远程审批 `f8cfef3`+paseo-im `5ad3318`+第 24 RPC `2368518`+pairing paseo-im `857be33`——TG 端到端实收+审计三行实锤）；**P2c ✅ v2+v3 交付在产**（回滚 `267cb32` 后重做：v2 `e0f8403` 24h TTL+resume、v3 `1172285` native 反解+归因；§3.14 全程在档；全量审查 P1-1 发现 paseo-im 正则不含冒号=聊天通道 permission 代批死路，修复派 im 侧线）；P3b 余量=dream 量化/晨报等数据门控项（11-17 复盘：F26 0/8、F22 0 试点——等样本/试点决策）**
 
 **P3a（7-10 人日，无数据前置，可先做）**：F33 relay 子系统（streamable HTTP MCP server+每 chat HMAC token+端口持久化，2-3d）+ 三 provider 真实工具调用 spike + OMP ask 档审批语义 spike（go/no-go）→ F24（teams 存储/RPC/roster + F24 team room 办公室映射——**新设计项**，bot 级办公室已于加速计划落地；design §3.9.2 修正记录）→ F25（ask_bot/check_chat 工具+toolPolicy 预批+显式分类表+运行期归属 Map+多轮续聊+office role 扩展；设计=design §3.10）+ 稿二方案 A（道具状态扩展 0.5d，前置 `routines.status`）。
 **P3b（6-8 人日，数据门控=等 11-17 复盘 F15/F26 样本）**：dream（4 阶段+90 天+量化对比：固化前后 15 任务对照，沿 opendreams eval 方法）→ proactive（triage+晨报，跨设备去重）→ router → 团队包 → 跨 host → **F34 /nightmare（手动）**+ 稿二方案 C（公告板 1-2d，前置 `runs.tail`=第 17 RPC）。**F26 按 D-1 选项 1 检查 F15 手动样本（≥8 次）后晋级默认开**。
@@ -186,14 +186,14 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 | F27 proactive | F15/窗口数据 | 11-17 复盘后 |
 
 **推荐顺序**：F33 spike（OMP 审批语义 go/no-go + relay 三 provider 实证）→ F24 → F25 → 稿二 A → P2b（授权设计先行）→ 稿二 C。
-**批注待办（v1.6）→ ✅ 已落**：`docs/flags.md` 随 F25 `18c80d5` 更新——F25 行 metrics=askbot_requested/answered/timeout/perm-wait；F24/F25/F33 关闭后行为列在位（2026-11-12 验收轮 grep 核验）。
+**批注待办（v1.6）→ ✅ 已落**：`docs/flags.md` 随 F25 `32593e6` 更新——F25 行 metrics=askbot_requested/answered/timeout/perm-wait；F24/F25/F33 关闭后行为列在位（2026-11-12 验收轮 grep 核验）。
 
 ### P4（3–5 人日）——固化—— 未启动；前置「weeklyStats 剔除 baseline」✅ 已实现（11-17 复盘复算按该口径跑通——execution 本注记原过时已修）；收口清单含 i18n 完整性、client 纯函数测试、44pt 触控；**timeline 路线已实测 NO-GO 关闭（2026-11-11 spike，design §3.9 v1.5.2）——不再占 P4 工时**；UI 吸收已拆 U 批（不在此批）
 
 用量数据（F15）周汇总 → 晋级/降级/裁剪清单提案卡 → 文档（OVERVIEW.md 按 paseo 插件发布契约）→ i18n 完整性 → v0.1 发布候选（npm + registry，requirements 按 §3.7 的 `paseo-plugin.json`）。
 **验收**：TOP 高频特性清单 + 裁剪清单成形；`npm run typecheck && npm test && paseo plugin ls` 全绿。
 
-### E 批（计划外插补，2026-11-11，commit `2c8f3c8`）——插件 UI 面 ✅
+### E 批（计划外插补，2026-11-11，commit `55be461`）——插件 UI 面 ✅
 
 原计划 P0-P4 无任何 client UI 交付步骤（侧边栏入口全文档零规划）；用户质询后补。四阶段 pipeline：实施→自审查→顾问审查（驳回 5 项：dream apply 缺口/聊天入口缺失/设置页 ScrollView/写路径无确认/轮询残值）→复核全量采纳。交付：UI1-UI4 四屏 + sidebar header item + ⌘K + Settings 面 + memory-write 卡批准→dream.apply 接线（契约下沉 shared，零行为变化）。验证：typecheck 0 / 114/114 / daemon 注册面 19 法实锤 / 审计链完好。详见 p0-log「E 批」节。
 
