@@ -32,3 +32,8 @@ node scripts/check-redaction.mjs     # 脱敏守卫（真实 ID/本机路径/内
 ## 提交规范
 
 Conventional Commits（`feat:`/`fix:`/`test:`/`chore:`/`docs:`）；实机 bug 修复三件套：代码 + 回归测试 + p0-log 沉淀。
+
+**本仓风格补充**（制度化既有实践）：
+- 组合 type 允许：`docs+scripts(scope):`（一个 commit 跨文档与脚本两域时，语义清晰优先于单 type 教条）；
+- **详实型 subject 为本仓特色**：subject 可超 78 字符承载完整语境（超长细节放 body），不追求极简；
+- Revert/Merge 使用 git 原生 message 形态（保留 revert 指向语义）。
