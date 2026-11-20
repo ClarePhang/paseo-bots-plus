@@ -167,7 +167,7 @@ const FlagDef = z.object({
 - **kill-switch 语义**：OFF = 代码路径完全不启动（不建定时器/订阅/端口，不注册桥），数据保留。
 - **用量事件（F15，v1.3 对齐 03 schema）**：按 03「固化管线」的事件 schema 写 `usage/`（`event: enabled|triggered|disabled|metric` 等）；**判定规则以 03 固化管线为单一事实源**（30 天首评/60 天复评；四档量化；F26 预排晋级含 15 任务对照）。
 - **doctor（F16）**：`doctor.run` RPC 返回 `{ flags: [{id, effective, source, requiresUnmet}], auditTail, circuitStates, bridgeHealth }`；UI 呈现 + JSON 导出。
-  - **低危扫尾评估批注（2026-11-18；11-18 advisor 事实更正）——doctor.run 的 `botFlags` 固定传 `{}`**：doctor 的 flags 视图只反映 host 级 effective，bot 级覆盖不进报告（advisor 11-11 低危；同条「bridgeHealth 只看 flag 不看桥实际状态」已随 `724b20c` mtime 新鲜度闭合）。**评估**：完整修复=doctor.run 增可选 `botId` 输入+doctor 屏消费（0.5 人日，RPC 契约加性变更）；收益=bot 级覆盖生效时的诊断保真。**现状（生产只读实测更正）**：9 bot 中 8 个已有 bot 级 flags 覆盖（F19/F24/F25/F33），但覆盖值与 host 生效值恰好一致→「报告零偏差」今天仍成立；**触发条件**：首个产生**实际差异**的 bot 级覆盖（覆盖值≠host 生效值）即触发修复。
+  - **低危扫尾评估批注（2026-11-18；11-18 advisor 事实更正）——doctor.run 的 `botFlags` 固定传 `{}`**：doctor 的 flags 视图只反映 host 级 effective，bot 级覆盖不进报告（advisor 11-11 低危；同条「bridgeHealth 只看 flag 不看桥实际状态」已随 `907a479` mtime 新鲜度闭合）。**评估**：完整修复=doctor.run 增可选 `botId` 输入+doctor 屏消费（0.5 人日，RPC 契约加性变更）；收益=bot 级覆盖生效时的诊断保真。**现状（生产只读实测更正）**：9 bot 中 8 个已有 bot 级 flags 覆盖（F19/F24/F25/F33），但覆盖值与 host 生效值恰好一致→「报告零偏差」今天仍成立；**触发条件**：首个产生**实际差异**的 bot 级覆盖（覆盖值≠host 生效值）即触发修复。
 
 ### 3.3 调度与生命周期（F05–F07，F19）
 
