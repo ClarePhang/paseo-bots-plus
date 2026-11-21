@@ -25,6 +25,16 @@ const CONFIRM_NOTE_KEYS: Record<string, string> = {
   F33: "flags.confirm.note.F33",
 };
 
+/** L1 UX 对齐（上游 BotsSettings 文案风格）：高频 flag 行内 hint 用「语义+后果+去哪改」三段式
+ *  （flags.hint.<id>），其余沿用 flags.description——字典追加不改旧行。 */
+const NAV_HINT_KEYS: Record<string, string> = {
+  F10: "flags.hint.F10",
+  F21: "flags.hint.F21",
+  F24: "flags.hint.F24",
+  F25: "flags.hint.F25",
+  F33: "flags.hint.F33",
+};
+
 /** UI2：Flag 设置（全局 + bot 级）——挂 Settings → 插件设置；写路径=已审计 flags.set（F11）。
  *  host 设置面自带滚动（advisor E·复核 R3：不套 ScrollView）。
  *  H3：写期间按行禁用（busyIds per-flag 记账），确认弹窗提交共用同一记账，不再整组锁死。
@@ -128,12 +138,12 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
   return (
     <View style={{ gap: 12, paddingVertical: 8 }}>
       <SearchField colors={theme.colors} value={query} onChangeText={setQuery} placeholder={t("flags.search.placeholder")} clearLabel={t("flags.search.clear")} />
-      <SettingsSection title={t("flags.scope.section")}>
+      <SettingsSection title={t("flags.scope.section")} info={t("flags.scope.info")}>
         <SettingsSelect label={t("flags.scope.label")} value={scopeKey} options={scopeOptions} onValueChange={setScopeKey} disabled={scopeOptions.length <= 1} />
         {scopeOptions.length <= 1 ? (
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, marginTop: 4 }}>{t("flags.scope.empty")}</Text>
         ) : null}
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 4 }}>{t("flags.scope.hint")}</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 4 }}>{t("flags.scope.hintShort")}</Text>
       </SettingsSection>
       {flags.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{flags.error}</Text> : null}
       {flags.loading ? <Loading /> : null}
@@ -143,12 +153,12 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
         const rows = (flags.data?.flags ?? []).filter((f) => defs.some((d) => d.id === f.id));
         if (rows.length === 0) return null;
         return (
-          <SettingsSection key={ring} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: defs.length })}>
+          <SettingsSection key={ring} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: defs.length })} info={t(`flags.ringInfo.${ring}`)}>
             {rows.map((f) => {
               const def = FLAG_BY_ID.get(f.id);
               const unmet = f.requiresUnmet;
               const locked = unmet.length > 0 && !f.effective;
-              const description = def ? t(`flags.description.${def.id}`) : "";
+              const description = def ? t(NAV_HINT_KEYS[f.id] ?? `flags.description.${def.id}`) : "";
               return (
                 <SettingsSwitch
                   key={f.id}
