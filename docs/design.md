@@ -545,3 +545,19 @@ $BOTS_PLUS_DIR/
 - **审计观测面**：permission.before 增 `qName/qTitle`（question 未反解时记原始 name+title 首行，120 截断，禁 input/metadata 正文）——原生形态漂移的上线验证锚。
 - **验收脚本**：scripts/delegated-assert.ts（文件落盘+审计归属+时间线 write completed+应答，退出码消费）；复现链 scripts/lv7-run.ts→delegated-assert.ts（**lv7-round2.ts 已删（advisor M1：含真实 owner channelUser+decisions 注入=提权工具不得入仓）**——决策注入一律走 paseo-im 正路（TG owner 回批），实验注入仅限会话内临时脚本不入仓）。
 - **红线遵从**：全部验证在 lv 实验 bot（bot-lv-verify7 新建+lv-verify6 asker）；bot_window_probe 只读其数据；零 commit/零 reload。**端到端活体证据**：ask_bot 三环 respond 全生效（12:02/12:08/12:13 决策代批→挂起逐环解除）+ lv-write-test3.txt 落盘烟测 ASSERT PASS（write 批→写执行→审计归属全链）——native notify 的机制面闭环实锤；not-notified-permission 负路径（12:14）=防线③ fail-closed 正确拒（notify 未及的早到决策）。
+
+### 3.15 Presets 预设系统（2026-11-22；上游 paseo-bots@0.2.0 Preset 对齐实装）
+
+> **范围**：上游 bot 卡菜单「Save as preset」→ 设置文档持久化 → 设置页管理 → 新建 bot 从预设起步，四环照抄形态、存储换宿主插件级 settings 文档。预设是模板非生产 bot——**无 server RPC、无审计**（区别于 registry bots.*）。
+
+**存储（shared/settings-presets.ts）**：`defineSettings({ id: "bots-plus-presets", scope: "host", version: 1 })` 宿主插件级 settings 文档（client 本地持久化，上游 botSettings.presets 同位）。单条 `preset = { id, name, createdAt, draft }`，id 沿上游 `newPresetId`（`pr-` + ts36 + rand）。**draft 字段集=botSchema 可投影的「身份+教学」字段**（宁少勿多）：`name/title/description/avatar/soul/playbooks/voice`——不含 provider/skillIds/routines/flags 等运行面（provider 由创建者选；技能走 F12 评审面不随模板带过；routines 属调度非人格）。
+
+**入口（bot 详情）**：详情头部 kebab（MenuProvider 已挂载）加「存为预设」——`presetFromBot(bot)` 投影 → commit 追加 → toast（上游 BotsSurface onSaveAsPreset 同构，无确认弹窗）。
+
+**应用（新建 bot）**：Bots 屏新增「新建 bot」面板（Modal，沿 teams-editor 表单形态）：预设 chips 单选起步（选中预填 draft 字段；用户手填的 name/id/provider 优先，preset draft 仅补其余）+ id（SAFE_ID 前置校验，同 server assertSafeId）/name/provider 三必填；`bots.create` input 其余字段走 botSchema 默认（服务端 botSchemaWithIronLaws 把关）。
+
+**管理（设置页）**：`client/presets-settings.tsx` 注册 addSettingsScreen `bots-plus-presets`——照抄上游 Presets 节形态：SettingsSection（组级 info）+ SettingsCard + 空态 CardNote + SettingsAction（label=preset.name / hint=title‖description / actionLabel=删除 / confirmDialog destructive）。**删除语义**：删预设只删模板，已由它创建的 bot 不受影响（上游同款文案语义）。
+
+**写路径**：`usePresetsSettings` 串行 commit 队列——上游 useBotSettings.commit 同构（写前读 latest revision，冲突 reload 重试 3 次，toast error fail-visible）；bot 详情存预设与设置页删除两个写入面共用同一队列语义，settings revision 乐观锁防互踩。
+
+**i18n**：`presets.*` 键域追加（zh/en 同步，不改既有行）。

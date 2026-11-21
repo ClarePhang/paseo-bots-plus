@@ -9,6 +9,7 @@ import { ApprovalsScreen } from "./client/approvals-screen.tsx";
 import { DoctorScreen } from "./client/doctor-screen.tsx";
 import { FlagsSettingsScreen } from "./client/flags-settings.tsx";
 import { CompatSettingsScreen } from "./client/compat-settings.tsx";
+import { PresetsSettingsScreen } from "./client/presets-settings.tsx";
 import { OfficePanel } from "./client/office-panel.tsx";
 import { fmt } from "./client/editors/index.ts";
 
@@ -69,6 +70,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSidebarHeaderItem({ id: "bots", title: "Bots+", Component: BotsItem }),
     client.addSettingsScreen({ id: "bots-plus-flags", title: t("screen.flags.title"), icon: "Bot", Component: (p) => <FlagsSettingsScreen {...p} client={client} /> }),
     client.addSettingsScreen({ id: "bots-plus-compat", title: t("compat.screen.title"), icon: "Bot", Component: (p) => <CompatSettingsScreen {...p} client={client} /> }),
+    client.addSettingsScreen({ id: "bots-plus-presets", title: t("presets.screen.title"), icon: "Bot", Component: (p) => <PresetsSettingsScreen {...p} /> }),
     client.addCommandCenterItem({
       id: "bots-plus",
       title: t("command.bots.title"),

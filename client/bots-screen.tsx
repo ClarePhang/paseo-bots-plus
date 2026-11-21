@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { usePaseo } from "@getpaseo/plugin/client";
-import { Icon, Loading, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Modal, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { PaseoProviderSnapshotResult } from "@getpaseo/client";
 import {
   approvalsPendingRpc,
   auditTailRpc,
+  botsCreateRpc,
   botsGetRpc,
   botsListRpc,
   doctorRunRpc,
@@ -16,6 +17,7 @@ import {
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
+import { blankNewBotDraft, botIdError, newBotFormError, newBotInput, presetFromBot, type NewBotDraft } from "../shared/settings-presets.ts";
 import { t } from "../shared/locales.ts";
 import {
   AccessEditor,
@@ -34,9 +36,10 @@ import {
 } from "./editors/index.ts";
 import { Avatar } from "./avatar.tsx";
 import { TeamsSection } from "./teams-editor.tsx";
-import { Button, InputField, MenuProvider, SearchField, StatusBadge } from "./controls/index.ts";
-import { confirmDialog, MONO_FONT, MONO_PROPS, nativeTokens, useHover } from "./controls/native.ts";
+import { Alert, Button, InputField, KebabButton, MenuProvider, RowText, SearchField, SheetFooter, StatusBadge, useMenu } from "./controls/index.ts";
+import { confirmDialog, errorText, MONO_FONT, MONO_PROPS, nativeTokens, useHover } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
+import { usePresetsSettings, type PresetsSettingsState } from "./presets-settings.tsx";
 
 const pollMs = 5_000;
 
@@ -224,6 +227,9 @@ function useModelCatalog(): ModelCatalog {
 export function BotsScreen({ theme, layout, client }: PluginScreenProps & { client: PluginClientContext }) {
   const bots = useRpcPoll(client, botsListRpc, {}, pollMs);
   const approvals = useRpcPoll(client, approvalsPendingRpc, {}, pollMs);
+  // 预设（L3）：新建 bot 面板的起步选项（只读；写入面在 bot 详情存预设/设置页删除，各自 commit 队列）。
+  const presets = usePresetsSettings();
+  const [creating, setCreating] = useState(false);
   // Teams 区门控（F24，register-then-verify 口径沿 office-panel）：host 级 effective 30s 轮询，
   // off=整体不渲染；teams.* RPC 只在 TeamsSection 挂载（即 F24 on）时发生。
   const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
@@ -255,6 +261,13 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
         label={t("bots.doctorEntry")}
         onPress={() => client.openScreen({ screenId: "doctor" })}
       />
+      <EntryRow
+        theme={theme}
+        icon="Plus"
+        tint={theme.colors.foregroundMuted}
+        label={t("presets.new.title")}
+        onPress={() => setCreating(true)}
+      />
       {f24On ? <TeamsSection theme={theme} client={client} bots={filtered} /> : null}
       {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
       {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
@@ -282,11 +295,134 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
           />
         );
       })}
+      {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} /> : null}
       {!bots.loading && sorted.length === 0 && !bots.error ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.empty")}</Text>
       ) : null}
       </ScrollView>
     </MenuProvider>
+  );
+}
+
+/** 新建 bot 面板（L3 §3.15）：预设 chips 单选起步（选中即 draft 预填）+ id/name/provider 三必填；
+ *  其余 bot 字段走 botSchema 默认（服务端 botSchemaWithIronLaws 把关）。预设文档只读——非 ready
+ *  时预设节降级为 Loading/error 文案，创建主路径不受预设文档健康状况牵连。dirty 取消确认沿
+ *  teams M4（editors.dirty.*）；provider 取 providers.snapshot 目录（useModelCatalog 同源）。 */
+function NewBotSheet({ theme, client, settings, onClose }: {
+  theme: PluginScreenProps["theme"];
+  client: PluginClientContext;
+  settings: PresetsSettingsState;
+  onClose(): void;
+}) {
+  const colors = theme.colors;
+  const toast = useToast();
+  const catalog = useModelCatalog();
+  const [draft, setDraft] = useState<NewBotDraft>(blankNewBotDraft);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const presets = settings.status === "ready" ? settings.values.presets : [];
+  const dirty = JSON.stringify(draft) !== JSON.stringify(blankNewBotDraft());
+
+  /** 预设单选：再点取消；name 只在空时被预填（用户手填的 name/id/provider 恒优先，preset draft 只补其余）。 */
+  function selectPreset(presetId: string | null) {
+    if (busy) return;
+    setDraft((d) => {
+      const preset = presetId !== null ? (presets.find((entry) => entry.id === presetId) ?? null) : null;
+      if (preset === null) return { ...d, presetId: null };
+      return { ...d, presetId, name: d.name.trim().length > 0 ? d.name : preset.draft.name };
+    });
+  }
+
+  async function closeForm() {
+    if (busy) return;
+    if (dirty) {
+      const discard = await confirmDialog({
+        title: t("editors.dirty.title"),
+        message: t("editors.dirty.body"),
+        confirmLabel: t("editors.dirty.discard"),
+        cancelLabel: t("editors.dirty.keep"),
+        destructive: true,
+      });
+      if (!discard) return;
+    }
+    onClose();
+  }
+
+  async function create() {
+    if (busy || newBotFormError(draft) !== null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const input = newBotInput(draft, presets);
+      await client.rpc(botsCreateRpc, { bot: input });
+      toast.show(fmt(t("presets.create.toast"), { name: input.name }), { variant: "success" });
+      onClose();
+    } catch (e) {
+      const message = errorText(e);
+      setError(message);
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onOpenChange={(open) => { if (!open) void closeForm(); }} title={t("presets.new.title")}>
+      <Modal.Content>
+        <View style={{ gap: 4 }}>
+          <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 8 }}>
+            <RowText colors={colors} label={t("presets.new.preset.label")} hint={t("presets.new.preset.hint")} />
+            {settings.status !== "ready" ? (
+              settings.status === "loading" ? <Loading /> : <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>{t("presets.doc.error")}</Text>
+            ) : presets.length === 0 ? (
+              <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>{t("presets.new.preset.none")}</Text>
+            ) : (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {presets.map((preset) => (
+                  <Chip key={preset.id} theme={theme} label={preset.name} selected={draft.presetId === preset.id} onPress={() => selectPreset(draft.presetId === preset.id ? null : preset.id)} />
+                ))}
+              </View>
+            )}
+          </View>
+          <InputField
+            colors={colors}
+            label={t("presets.new.id")}
+            hint={t("presets.new.id.hint")}
+            error={draft.id.trim().length > 0 ? botIdError(draft.id) : null}
+            initialValue={draft.id}
+            onChangeText={(id) => setDraft((d) => ({ ...d, id }))}
+            disabled={busy}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <InputField
+            colors={colors}
+            label={t("presets.new.name")}
+            error={draft.name.trim().length === 0 ? t("presets.new.name.required") : null}
+            initialValue={draft.name}
+            onChangeText={(name) => setDraft((d) => ({ ...d, name }))}
+            disabled={busy}
+          />
+          <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+            <SettingsSelect
+              label={t("bots.label.provider")}
+              hint={catalog.loading ? t("presets.new.provider.loading") : catalog.providers.length === 0 ? (catalog.error ?? t("presets.new.provider.empty")) : undefined}
+              value={draft.provider}
+              options={catalog.providers.map((entry) => ({ label: entry.label, value: entry.id }))}
+              onValueChange={(provider) => setDraft((d) => ({ ...d, provider }))}
+              disabled={busy || catalog.loading || catalog.providers.length === 0}
+            />
+          </View>
+          {error !== null ? <View style={{ paddingHorizontal: 16 }}><Alert colors={colors} variant="error" description={error} /></View> : null}
+          <View style={{ paddingHorizontal: 16, paddingVertical: 16 }}>
+            <SheetFooter>
+              <Button colors={colors} label={t("editors.cancel")} onPress={() => void closeForm()} variant="ghost" disabled={busy} style={{ flex: 1 }} />
+              <Button colors={colors} label={t("presets.new.create")} onPress={() => void create()} variant="default" loading={busy} disabled={busy || newBotFormError(draft) !== null} style={{ flex: 1 }} />
+            </SheetFooter>
+          </View>
+        </View>
+      </Modal.Content>
+    </Modal>
   );
 }
 
@@ -534,6 +670,9 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
   const queue = useWriteQueue(client);
   const toast = useToast();
   const catalog = useModelCatalog();
+  const menu = useMenu();
+  // 存为预设（L3 §3.15）：详情头部 kebab → presetFromBot 投影 → 预设文档 commit 追加。
+  const presets = usePresetsSettings();
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<SectionGroup | null>(null);
   // doctor.run 映射：一次性拉取（沿 DoctorScreen 手动触发语义），只取本 bot 的熔断态。
@@ -562,6 +701,14 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
   const onCommit = useCallback<BotCommit>((mutate) => queue.commit(botId, mutate), [queue, botId]);
   const onError = useCallback((message: string) => toast.error(message), [toast]);
   const canOpenAgent = typeof navigation?.openAgent === "function";
+
+  /** 存为预设（L3 §3.15）：当前 bot 投影 draft 追加（上游 onSaveAsPreset 同构，无确认弹窗）；
+   *  失败/not-ready 由 commit 内 toast（fail-visible）。 */
+  async function saveAsPreset() {
+    if (!bot) return;
+    const saved = await presets.commit((values) => ({ presets: [...values.presets, presetFromBot(bot)] }));
+    if (saved) toast.show(fmt(t("presets.save.toast"), { name: bot.name }), { variant: "success" });
+  }
 
   const problems = useMemo(() => {
     if (!bot) return [];
@@ -799,6 +946,19 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
               {/* U 批 ⑦：详情头部同渲染器（bot 全量在 bots.get，imageUrl 优先）。 */}
               <Avatar avatar={bot.avatar} size={44} dark={nativeTokens(theme.colors).dark} />
               <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700", flexShrink: 1 }}>{bot.title || bot.name}</Text>
+              {/* L3 §3.15：存为预设入口（上游 bot 卡菜单 Save as preset 同构，菜单暂只此一项）。 */}
+              <KebabButton
+                colors={theme.colors}
+                label={t("presets.menu.a11y")}
+                onOpen={(anchor) =>
+                  menu.open({
+                    anchor,
+                    title: t("presets.menu.a11y"),
+                    closeLabel: t("editors.menuClose"),
+                    entries: [{ label: t("presets.menu.save"), icon: "BookmarkPlus", onSelect: () => void saveAsPreset() }],
+                  })
+                }
+              />
             </View>
           {/* 顶部 problems 行：doctor.run 检查项在本 bot 的映射（无轮询，进入详情页取一次）。 */}
           <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 6 }}>
