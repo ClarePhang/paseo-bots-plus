@@ -112,3 +112,26 @@ test("routineId 路径段消毒：穿越 id 被 schema 拒绝（advisor 11-18 �
     assert.equal(r.success, true, `合法 id 应通过：${good}`);
   }
 });
+
+test("M8：daily.time 非法 / weekdays 空 / once.at 非法日期 → 静默死 routine 拒存（与 cron 同口径）", () => {
+  const base = { id: "r", name: "r", prompt: "p" };
+  assert.throws(
+    () => botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { daily: { time: "25:00", weekdays: [1] } } }] })),
+    /daily\.time 非法/,
+  );
+  assert.throws(
+    () => botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { daily: { time: "9:5", weekdays: [1] } } }] })),
+    /daily\.time 非法/,
+  );
+  assert.throws(
+    () => botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { daily: { time: "09:00", weekdays: [] } } }] })),
+    /永不到点/,
+  );
+  assert.throws(
+    () => botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { once: { at: "not-a-date" } } }] })),
+    /once\.at 非法/,
+  );
+  // 合法形态放行（"9:05" 单数字补齐形态合法；once 合法 ISO）
+  botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { daily: { time: "9:05", weekdays: [1] } } }] }));
+  botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { once: { at: "2026-12-01T00:00:00Z" } } }] }));
+});

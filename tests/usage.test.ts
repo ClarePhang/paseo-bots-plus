@@ -153,3 +153,17 @@ test("currentWeek：ISO 周（UTC），已知日期锚点", () => {
   assert.equal(currentWeek(new Date("2026-12-31T00:00:00Z")), "2026-W53");
   assert.match(currentWeek(), /^\d{4}-W\d{2}$/);
 });
+
+test("M9：metric 事件 outcome=fail 不计入 failures（可观测性缺失≠特性失败）", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "usage-m9-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const lines = [
+    JSON.stringify(ev({ flag: "F17", event: "triggered", outcome: "fail", ts: "2026-11-16T10:00:00Z" })),
+    JSON.stringify(ev({ flag: "F17", event: "metric", outcome: "fail", ts: "2026-11-16T11:00:00Z" })),
+    JSON.stringify(ev({ flag: "F17", event: "metric", outcome: "fail", ts: "2026-11-16T12:00:00Z" })),
+  ];
+  const file = path.join(dir, "2026-W47.jsonl");
+  await fs.writeFile(file, `${lines.join("\n")}\n`, "utf8");
+  const [stat] = await weeklyStats(dir, "2026-W47");
+  assert.equal(stat?.failures, 1, "只计 triggered fail；metric fail 不算");
+});

@@ -265,16 +265,19 @@ export default function contribute(server: PluginServerContext) {
     delete (patch as Record<string, unknown>).routineChatId;
     const mergedFlags = { ...current.bot.flags, ...(patch.flags ?? {}) };
     const f10 = computeFlags(mergedFlags, host).find((f) => f.id === "F10")?.effective ?? true;
-    const poCheck = assertProviderOptionsSafe(current.bot.provider, patch.providerOptions, f10);
+    // M7（2026-11-30 全量审查）：provider 切换时 clamp 基准必须是目标 provider——用旧 provider 校验
+    // 会错误拒绝合法配置（omp→codex 带 approval_policy），也可能放过对旧 provider 危险的值。
+    const targetProvider = patch.provider ?? current.bot.provider;
+    const poCheck = assertProviderOptionsSafe(targetProvider, patch.providerOptions, f10);
     if (poCheck.strippedKeys.length > 0) {
-      await auditClampRejected({ botId: patch.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: current.bot.provider });
+      await auditClampRejected({ botId: patch.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: targetProvider });
     }
     if ("modeId" in patch) {
       const mergedModeId = patch.modeId ?? null;
       try {
-        assertModeIdSafe(current.bot.provider, mergedModeId, f10);
+        assertModeIdSafe(targetProvider, mergedModeId, f10);
       } catch (error) {
-        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: patch.id, key: "modeId", valueKind: mergedModeId ?? "null", provider: current.bot.provider } });
+        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: patch.id, key: "modeId", valueKind: mergedModeId ?? "null", provider: targetProvider } });
         throw error;
       }
     }

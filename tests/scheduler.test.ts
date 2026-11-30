@@ -895,3 +895,21 @@ test("parity：RunState（scheduler）↔ contracts state 枚举=同一单一来
   assert.ok(contracts.RUN_STATE_VALUES.includes("circuit-open"));
   assert.ok(contracts.RUN_STATE_VALUES.includes("disabled"));
 });
+
+test("M6：dispatch 后首个新 turn 归属 run——用户 turn 不冒领结果", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick(); // execute 同步成功 → 占位转正（sent=true，runTurnId 未登记）
+  // run 自身 turn 先启动并被捕获
+  h.scheduler.noteTurnStart("bot-1", "run-turn");
+  // 用户随后在 routine chat 上发言：不得覆盖 run turn 归属
+  h.scheduler.noteTurnStart("bot-1", "user-turn");
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", "user-turn", { kind: "completed" }), false, "用户 turn 冒领被拒");
+  const st = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(st?.state, "running", "run 未被用户 turn 终结");
+  assert.equal(await h.scheduler.reportTurnOutcome("bot-1", "run-turn", { kind: "completed" }), true, "run turn 正常 finalize");
+  const rec = await readJson<{ state: string }>(stateFileOf(h));
+  assert.equal(rec?.state, "done");
+  await h.scheduler.stop();
+});

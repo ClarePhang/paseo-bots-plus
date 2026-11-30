@@ -141,6 +141,10 @@ interface PendingRun {
   preTurnId: string | null;
   /** 原子单飞占位（P2 修复）：check+set 同步完成后=true；send 失败回收。占位期间 turn.after 只解绑 preTurnId。 */
   dispatching: boolean;
+  /** M6（2026-11-30 全量审查）：send 成功后置 true；此后首个新 turn.before 登记 runTurnId。
+   *  runTurnId 已登记时，仅该 turn 参与 finalize——routine chat 上的用户 turn 不得冒领 run 结果。 */
+  sent: boolean;
+  runTurnId: string | null;
 }
 
 function toRecord(st: PersistedState): RunRecord {
@@ -280,9 +284,14 @@ export class Scheduler {
     }
   }
 
-  /** turn.before 登记（index.server 转发）：dispatch 用它判定 pre-turn 归属。 */
+  /** turn.before 登记（index.server 转发）：dispatch 用它判定 pre-turn 归属；M6 另为已投递的 run
+   *  捕获"send 之后首个新 turn"作为 run turn（dispatching 窗口内的 turn 不捕获——无法与用户 turn 区分）。 */
   noteTurnStart(agentId: string, turnId: string | null): void {
     if (turnId) this.turnStarts.set(agentId, turnId);
+    const pending = this.pendingByAgent.get(agentId);
+    if (pending && pending.sent && pending.dispatching === false && pending.runTurnId === null && turnId) {
+      pending.runTurnId = turnId;
+    }
   }
 
   /** 铁律 3 第②层（permission.after 核销/置位）：allow 且 write/sensitive 且该 agent 有例行 pending → 置位；
@@ -446,7 +455,7 @@ export class Scheduler {
     const dispatchNow = new Date();
     const preTurnId = this.turnStarts.get(agentKey) ?? null;
     // 原子单飞占位（P2 修复）：check+set 同步完成（无 await 间隔），send 窗口内第二个 dispatch 一律 agent-busy skipped
-    this.pendingByAgent.set(agentKey, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras, preTurnId, dispatching: true });
+    this.pendingByAgent.set(agentKey, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras, preTurnId, dispatching: true, sent: false, runTurnId: null });
     // 占位贯穿整个投递循环；异常路径必须回收（否则 bot 永久 agent-busy）
     try {
       const outcome = await this.dispatchLoop(ref, rec, extras, now, report, agentKey, max, dispatchNow, event);
@@ -486,7 +495,10 @@ export class Scheduler {
       if (sendError === null) {
         // 投递成功：占位转正为 pending，等 turn.after → reportTurnOutcome finalize；孤儿由租约对账兜底（铁律 4）。
         const entry = this.pendingByAgent.get(agentKey);
-        if (entry) entry.dispatching = false;
+        if (entry) {
+          entry.dispatching = false;
+          entry.sent = true;
+        }
         return "pending";
       }
       const outcome = await this.finalizeSendFailure(ref, rec, extras, now, report, sendError);
@@ -610,6 +622,11 @@ export class Scheduler {
     if (pending.preTurnId !== null && turnId !== null && turnId === pending.preTurnId) {
       // dispatch 前已在跑的旧 turn 结束：解除 pre-turn 绑定，pending 保留（本 run prompt 排入下一 turn）
       pending.preTurnId = null;
+      return false;
+    }
+    // M6：run turn 已登记时仅该 turn 参与 finalize——用户/无关 turn 一律忽略（防冒领 run 结果与误熔断）。
+    // runTurnId 未登记（turnId=null 或平台不发 turn.before 的旧形态）保持既有"首个 turn.after 即结果"语义。
+    if (pending.sent && pending.runTurnId !== null && turnId !== null && turnId !== pending.runTurnId) {
       return false;
     }
     this.pendingByAgent.delete(agentId);

@@ -95,7 +95,10 @@ export async function weeklyStats(usageDir: string, week: string): Promise<FlagW
       enabledSamples: enabledTs.length,
       retained7d,
       triggered: list.filter((e) => e.event === "triggered").length,
-      failures: list.filter((e) => e.outcome === "fail").length,
+      // M9（2026-11-30 全量审查）：failures 只统计 triggered 事件的真实失败——metric 事件的
+      // outcome=fail（如 F17 停因不可得、F15 dream.run 失败）是可观测性/数据面缺失，不是特性失败；
+      // 计入会让周评审把"桥未运行"误报成"存在 N 次失败，降级观察"。
+      failures: list.filter((e) => e.event === "triggered" && e.outcome === "fail").length,
       avgLatencyMs: latencies.length > 0 ? latencies.reduce((sum, v) => sum + v, 0) / latencies.length : null,
     });
   }

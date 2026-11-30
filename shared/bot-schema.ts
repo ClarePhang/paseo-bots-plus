@@ -117,7 +117,7 @@ export const botSchemaWithIronLaws = botSchema.superRefine((bot, ctx) => {
       ctx.addIssue({ code: "custom", path: ["routines", i, "id"], message: `routine id 重复：${rt.id}` });
     }
     seen.add(rt.id);
-    const schedule = rt.schedule as { cron?: { expr?: string } };
+    const schedule = rt.schedule as { cron?: { expr?: string }; daily?: { time?: string; weekdays?: number[] }; once?: { at?: string } };
     if (schedule && typeof schedule.cron?.expr === "string") {
       const { minGapMinutes, matchesInYear } = cronFrequency(schedule.cron.expr);
       if (matchesInYear === 0) {
@@ -125,6 +125,19 @@ export const botSchemaWithIronLaws = botSchema.superRefine((bot, ctx) => {
       } else if (minGapMinutes !== null && minGapMinutes < 15) {
         ctx.addIssue({ code: "custom", path: ["routines", i, "schedule"], message: `cron 最小触发间隔 ${minGapMinutes}min < 15min（铁律 2）` });
       }
+    }
+    // M8（2026-11-30 全量审查）：铁律补口——daily/once 的"静默死 routine"与 cron 同口径拒绝
+    // （dueSlot 对非法 time/at 恒 null；此前只有 cron 被校验，compat 导入/手工写入会静默通过）。
+    if (schedule?.daily) {
+      const time = schedule.daily.time ?? "";
+      if (!/^([01]?\d|2[0-3]):([0-5]\d)$/.test(time)) {
+        ctx.addIssue({ code: "custom", path: ["routines", i, "schedule"], message: `daily.time 非法（需 HH:MM 24 小时制）：${JSON.stringify(time)}` });
+      } else if (Array.isArray(schedule.daily.weekdays) && schedule.daily.weekdays.length === 0) {
+        ctx.addIssue({ code: "custom", path: ["routines", i, "schedule"], message: "daily.weekdays 为空=永不到点（静默死 routine）" });
+      }
+    }
+    if (schedule?.once && typeof schedule.once.at === "string" && Number.isNaN(Date.parse(schedule.once.at))) {
+      ctx.addIssue({ code: "custom", path: ["routines", i, "schedule"], message: `once.at 非法日期时间：${JSON.stringify(schedule.once.at)}` });
     }
   });
 });
