@@ -958,3 +958,23 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 ### 门禁
 
 typecheck 0 / 396 tests / i18n 551 键+未翻译 0（含新盲区检查）/ design-check LD-1~5 / redaction 通过。
+
+## push 解堵 + 发布候选落地（2026-11-30；第六批）
+
+> 盘点余项收口：推送远端、发布候选 tag、文档口径清尾。npm publish 需凭据（ENEEDAUTH），如实未做。
+
+### pre-push 确认闸缺陷实锤与修复（08d18b0）
+
+- **实锤**：git 把 ref 列表写入 pre-push hook 的 stdin——`read answer` 读到的是 ref 行而非用户键入，**交互确认路径从建仓起即不可达**（远端恒空的真实原因；此前所有"推送"均被静默取消）。
+- **修复选型**（用户授权"按决策建议"）：`PASEO_PUSH_CONFIRM=YES` 环境变量确认位；脱敏 `--message` 全量扫描仍在前面 fail-closed；无 env 时默认取消（负向验证：无 env push → 未确认取消）。
+- 首推落地：`main`（08d18b0 及全部历史）+ `v0.1.0-rc.1` tag → github.com/ClarePhang/paseo-bots-plus。
+
+### 发布候选状态
+
+- `v0.1.0-rc.1` = 25 RPC / 396 tests / 全量审查修复批 / 44pt+LV 走查闭环。
+- **npm publish 未做**：本机无 npm 登录（ENEEDAUTH）——需 `npm login` 或改走 plugins.paseo.sh registry 通道（凭据在用户侧）。
+
+### 授权下拍板（接线批）
+
+- F12/F13/F14/F19 → 立为独立接线批（不摘矩阵、不并入收口批），范围与理由记 execution.md「接线批」节；F22/F27/F28/F30–F32/F34 维持未实现标注等决策。
+- self-test.md「视觉层待恢复」随 44pt/LV 通道闭环作废（已标注）。

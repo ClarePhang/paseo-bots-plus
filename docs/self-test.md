@@ -270,7 +270,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 
 ### §9.7 paseo web 自测验收·机器层全量（2026-11-18，HEAD `b0f0f99` 生产）
 
-> 触发：用户「paseo web 自测验收」。**通道变更记录**：agent-browser 宿主已从 Desktop 内置 webview 换为独立 Chromium（连接 app.paseo.sh 云端=另一台在线主机 <cloud-host>，非本机 daemon）；本机 daemon（127.0.0.1:6767，0.16.1 起 serve HTML）经 Chromium 访问不可达（网络隔离+宿主侧 6767 为其它服务 404）。**故本轮=机器层全量（UI 数据源逐面 RPC 验收），视觉层待 Desktop webview 通道恢复**。工具=scripts/self-test-accept.mts（ST 判据表，可复跑）。
+> 触发：用户「paseo web 自测验收」。**通道变更记录**：agent-browser 宿主已从 Desktop 内置 webview 换为独立 Chromium（连接 app.paseo.sh 云端=另一台在线主机 <cloud-host>，非本机 daemon）；本机 daemon（127.0.0.1:6767，0.16.1 起 serve HTML）经 Chromium 访问不可达（网络隔离+宿主侧 6767 为其它服务 404）。**故本轮=机器层全量（UI 数据源逐面 RPC 验收），视觉层待 Desktop webview 通道恢复**。工具=scripts/self-test-accept.mts（ST 判据表，可复跑）。**通道恢复（2026-11-30）**：daemon 0.18.1 + relay 配对后，app.paseo.sh 浏览器宿主可直达本机 daemon——44pt/LV 视觉走查已在该通道闭环（p0-log 2026-11-30 第五批），本条"视觉层待恢复"作废。
 
 | ID | 目标（UI 数据源面） | 结果 | 证据 |
 |---|---|---|---|

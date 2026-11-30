@@ -193,6 +193,10 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 用量数据（F15）周汇总 → 晋级/降级/裁剪清单提案卡 → 文档（OVERVIEW.md 按 paseo 插件发布契约）→ i18n 完整性 → v0.1 发布候选（npm + registry，requirements 按 §3.7 的 `paseo-plugin.json`）。
 **验收**：TOP 高频特性清单 + 裁剪清单成形；`npm run typecheck && npm test && paseo plugin ls` 全绿。**当前进度**：周评审面与「清单成形」已落地（宿主级设置页，含 F15 门控与提案卡）；逐条 flag 的晋级/降级应用仍为人工 `flags.set`；发布候选与实机验收未做。
 
+### 接线批（候选；2026-11-30 用户授权下拍板——不摘矩阵、接线待排期）
+
+F12/F13/F14（library RPC 族 `library.skills.add/review/enable` + `library.mcp.*` + `/learn` 入口；`server/library.ts` 已写零接线）与 F19（Interrupted 显式重试——scheduler 增 retry 入口 + 例行清单重试按钮）立为独立接线批；F22/F27/F28/F30/F31/F32/F34 维持未实现标注（等数据/凭据/试点决策，见 P3b 余量）。理由：摘除破坏 34-flag 矩阵不变量（LD-1/LD-2）与文档面；接线是新 RPC 族（LD-4 集合+契约+client 面），应走独立"实施→审查"循环，不并入收口批。
+
 ### E 批（计划外插补，2026-11-11，commit `55be461`）——插件 UI 面 ✅
 
 原计划 P0-P4 无任何 client UI 交付步骤（侧边栏入口全文档零规划）；用户质询后补。四阶段 pipeline：实施→自审查→顾问审查（驳回 5 项：dream apply 缺口/聊天入口缺失/设置页 ScrollView/写路径无确认/轮询残值）→复核全量采纳。交付：UI1-UI4 四屏 + sidebar header item + ⌘K + Settings 面 + memory-write 卡批准→dream.apply 接线（契约下沉 shared，零行为变化）。验证：typecheck 0 / 114/114 / daemon 注册面 19 法实锤 / 审计链完好。详见 p0-log「E 批」节。
