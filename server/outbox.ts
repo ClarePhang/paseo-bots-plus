@@ -42,13 +42,30 @@ function prune(entries: OutboxEntry[], now: number): OutboxEntry[] {
   return fresh.length > OUTBOX_MAX_ENTRIES ? fresh.slice(fresh.length - OUTBOX_MAX_ENTRIES) : fresh;
 }
 
+/** H1（2026-11-30 全量审查）：appendEntry 是 read-modify-write，通知可并发（permission hook `void`
+ *  notifyPermission 与 approvals.propose 的 notifyApproval 重叠）——无锁会互相覆盖丢条目/seq 回退。
+ *  per-file 进程内串行链（audit.ts/teams.ts 同款：链上存已吞错尾巴，错误只传当次调用方）。 */
+const appendChains = new Map<string, Promise<unknown>>();
+function serializedAppend<T>(file: string, op: () => Promise<T>): Promise<T> {
+  const prev = appendChains.get(file) ?? Promise.resolve();
+  const next = prev.then(() => op(), () => op());
+  const stored = next.then(() => undefined, () => undefined);
+  appendChains.set(file, stored);
+  void stored.finally(() => {
+    if (appendChains.get(file) === stored) appendChains.delete(file);
+  });
+  return next;
+}
+
 async function appendEntry(file: string, entry: Omit<OutboxEntry, "seq">): Promise<OutboxEntry> {
-  const doc = await readOutbox(file);
-  const seq = doc.seq + 1;
-  const full: OutboxEntry = { ...entry, seq };
-  const kept = prune([...doc.entries, full], Date.parse(entry.ts));
-  await writeJsonAtomic(file, { version: OUTBOX_CONTRACT_VERSION, seq, entries: kept }, 0o600);
-  return full;
+  return serializedAppend(file, async () => {
+    const doc = await readOutbox(file);
+    const seq = doc.seq + 1;
+    const full: OutboxEntry = { ...entry, seq };
+    const kept = prune([...doc.entries, full], Date.parse(entry.ts));
+    await writeJsonAtomic(file, { version: OUTBOX_CONTRACT_VERSION, seq, entries: kept }, 0o600);
+    return full;
+  });
 }
 
 export interface ApprovalNotifyInput {

@@ -184,3 +184,17 @@ test("P3-3：{seq:0} 回退（缺文件）→ console.warn；坏文件探针 →
     console.warn = origWarn;
   }
 });
+
+test("H1 并发 appendEntry：串行化后无丢条目、seq 严格递增", async () => {
+  const dir = await tmpRoot();
+  const file = outboxFile(dir);
+  await Promise.all(
+    Array.from({ length: 12 }, (_, i) =>
+      _appendEntry(file, { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: `t${i}`, agentId: null, routineId: "r", failures: i, expiresAt: null, ts: new Date().toISOString() }),
+    ),
+  );
+  const doc = await _readOutboxAt(file);
+  assert.equal(doc.entries.length, 12, "12 个并发追加全部落盘");
+  assert.deepEqual(doc.entries.map((e) => e.seq), Array.from({ length: 12 }, (_, i) => i + 1), "seq 严格 1..12");
+  assert.equal(doc.seq, 12);
+});

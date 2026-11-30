@@ -10,10 +10,26 @@ export async function loadHostFlags(file: string): Promise<Record<string, boolea
   return raw ?? {};
 }
 
+/** M1（2026-11-30 全量审查）：saveHostFlag 是 read-modify-write——多个 client 并发 flags.set(host)
+ *  会整份互相覆盖丢 flag。per-file 进程内串行链（audit.ts/teams.ts 同款：链上存已吞错尾巴）。 */
+const saveChains = new Map<string, Promise<unknown>>();
+function serializedSave<T>(file: string, op: () => Promise<T>): Promise<T> {
+  const prev = saveChains.get(file) ?? Promise.resolve();
+  const next = prev.then(() => op(), () => op());
+  const stored = next.then(() => undefined, () => undefined);
+  saveChains.set(file, stored);
+  void stored.finally(() => {
+    if (saveChains.get(file) === stored) saveChains.delete(file);
+  });
+  return next;
+}
+
 export async function saveHostFlag(file: string, id: string, value: boolean | null) {
-  const current = await loadHostFlags(file);
-  if (value === null) delete current[id];
-  else current[id] = value;
-  await writeJsonAtomic(file, current);
-  return current;
+  return serializedSave(file, async () => {
+    const current = await loadHostFlags(file);
+    if (value === null) delete current[id];
+    else current[id] = value;
+    await writeJsonAtomic(file, current);
+    return current;
+  });
 }
