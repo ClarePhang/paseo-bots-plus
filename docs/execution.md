@@ -121,7 +121,7 @@ graph LR
 
 **回退检查点（v1.2 重定义）**：spike ①或② fail → 回退 **"fork + 0.15 移植"**（升 SDK、修 timeline、换 node:test，另估 3–5 人日，非"先跑"；fork 的真实理由是无 flag 体系/单文档存储/无 CI——兼容理由已被旧钩子 alias 存续削弱）。
 
-### P1（6–9 人日）——核心环 ✅ 实施完成，经 A/B/C/D 修复批（顾问审查 pipeline）收敛；窗口 11-17 复盘完成：4 天全绿+3 天网关 WARN（异常期标注），连败清零自动恢复——守护链全程按设计工作
+### P1（6–9 人日）——核心环 ✅ 实施完成，经 A/B/C/D 修复批（顾问审查 pipeline）收敛；窗口 11-17 复盘完成：4 天全绿+3 天网关 WARN（异常期标注），连败清零自动恢复——守护链全程按设计工作。**更正（2026-11-30 全量审查）**：F12/F13/F14 运行时**未接线**（server/library.ts 零引用、/learn 无入口）——doctor.unimplementedFlags 已标注，见 flags.md 未实现注记；接线或摘除待排期
 
 scheduler（铁律 1–5 + 熔断）→ memory（MEMORY.md ≤200 行 + 聊天日志 + **undo journal `journal/<botId>.ndjson` KEEP=200**（v1.4 起在控制面，bot cwd 外））→ approvals/policyGate（**按 v1.3 时序实现：插件只应答权限**）→ audit → library（SHA 评审门）→ `/learn`。**终审约束（v1.4）**：turn.after/R13 对账的写类扫描**复用 policyGate 同一分类表且覆盖整个 turn**（SDK history 分页取全）。
 **验收**：daily routine 连跑 7 天零堆积；人工触发熔断（连败 10 次）自动停用+提案卡；审计 JSONL 可回放一次完整动作链；`/learn` 产出的技能默认关、评审后可开；**"先写后失败"用例→不自动重试（writeOccurred 置位），含三个变体：未经预批的写工具（permission.before 置位）、F09 预批写工具（permission.after/history 兜底置位）、静默丢 turn.after（R13 对账兜底置位）**；**每个默认开 flag 的采集器存在且能写出 metric 事件**。
@@ -148,7 +148,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 3. model catalog waitForReady+加载态空 chip——advisor-2 P2：懒发现未完成时空 chip 行/零 model 锁死已修但加载态仍空白
 4. Avatar 深色适配（dark 传入）+ PixelSprite memo + imageUrl onError 回退——advisor-2 P2
 5. mode/providerOptions clamp 对齐——design §3.9 ② 实现要求"只呈现允许值"未落地：mode 选项按 policy-gate safe 语义过滤、providerOptions 增删限定允许键
-6. office i18n 全量（office-panel/office-view 文案进 t()）——残余 #17
+6. office i18n 全量（office-panel/office-view 文案进 t()）—— ✅ **残余 #17 已清零**（2026-11-30 AST 独立审计 0 处用户可见硬编码；check-i18n 补带插值模板字面量盲区）
 7. **office 注册时序缺陷**（LV-11 实测 FAIL，2026-11-12）：registerOffice 在 contribute 同步期调 flagsListRpc——RPC 通道未就绪→失败→「不注册」**静默吞掉**，F24 开启后面板永不出现（影子实测：client 已载/F24 生效/刷新两次/面板缺席）。修：异步注册+有限重试，或 register-then-verify（先注册后按 flags 收起）
 **不入批（记录）**：PNG 重编码分批（性能非缺陷，红线③保持降级声明）；DeskCell 命中区重叠（advisor P3 判可接受）；flags.set 入 history（语义拍板项）；iron laws daily weekdays（需迁移设计）。
 **收尾验收**：修复含 office/client 文件 → 影子装载 → **LV-11 办公室面板验收补跑**（F24/F33 临时开）→ 生产 reload。
@@ -159,8 +159,8 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 **定位**：UI 整体质量的专项批——不是功能新增，是设计/一致性/可用性的全面收口。**11-17 复盘时定排期**（P4 前独立跑，或与 P4 合并）。
 **已登记项**（来源标注）：
 1. **模型选择器 C+A 落地**（design §3.9.1：收敛触发器+搜索式选择面板；前置=catalog 去重+family 分组；估 0.5 人日）——用户实机截图驱动
-2. office i18n 全量（`t()` 接线+check:i18n 代码覆盖率扫描扩展；design §3.9 残余 #17）
-3. 44pt 触控/a11y 全量校验（office 已做，编辑器族与 4 屏复核）
+2. office i18n 全量（`t()` 接线+check:i18n 代码覆盖率扫描扩展；design §3.9 残余 #17）—— ✅ 已清零（同上；AST 扫描扩展=带插值模板字面量 CJK 检查，负向探针验证）
+3. 44pt 触控/a11y 全量校验（office 已做，编辑器族与 4 屏复核）—— ✅ 2026-11-30（app.paseo.sh 390×844 compact：插件面全部交互控件 ≥44，35 switch 均 44×44；豁免=SearchField 32px 容器（上游几何照抄+hitSlop）与宿主壳 tabs/info 字形；记录 p0-log）
 4. controls 缺口恢复评估（Tooltip DOM 桥、Menu Escape 捕获——随 web.ts 桥）
 5. 深浅主题全量校验（avatar dark 传入、PixelSprite memo、imageUrl onError——U 批 advisor-2 P2 清单）
 6. 移动端 compact 布局全量走查（4 屏+办公室+面板）
@@ -188,7 +188,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 **推荐顺序**：F33 spike（OMP 审批语义 go/no-go + relay 三 provider 实证）→ F24 → F25 → 稿二 A → P2b（授权设计先行）→ 稿二 C。
 **批注待办（v1.6）→ ✅ 已落**：`docs/flags.md` 随 F25 `32593e6` 更新——F25 行 metrics=askbot_requested/answered/timeout/perm-wait；F24/F25/F33 关闭后行为列在位（2026-11-12 验收轮 grep 核验）。
 
-### P4（3–5 人日）——固化—— **进行中：F15 周评审 ✅（2026-11-30，第 25 RPC `usage.weekly` + 设置页 `bots-plus-usage` + 评审提案卡 + bot 详情占位替换；design §3.16）；i18n 硬编码扫描门禁 ✅ + `form-logic.ts` 纯函数测试 ✅（2026-11-30 第二批）；daemon 0.18.1 本机实装 + app.paseo.sh 验收 ✅（四设置页/Bots+ surface 全渲染，RPC 8/8；design §3.13）**，余项=44pt 实机走查 / 发布候选；前置「weeklyStats 剔除 baseline」✅ 已实现（11-17 复盘复算按该口径跑通——execution 本注记原过时已修）；**timeline 路线已实测 NO-GO 关闭（2026-11-11 spike，design §3.9 v1.5.2）——不再占 P4 工时**；UI 吸收已拆 U 批（不在此批）
+### P4（3–5 人日）——固化—— **进行中：F15 周评审 ✅（2026-11-30，第 25 RPC `usage.weekly` + 设置页 `bots-plus-usage` + 评审提案卡 + bot 详情占位替换；design §3.16）；i18n 硬编码扫描门禁 ✅ + `form-logic.ts` 纯函数测试 ✅（2026-11-30 第二批）；daemon 0.18.1 本机实装 + app.paseo.sh 验收 ✅（四设置页/Bots+ surface 全渲染，RPC 8/8；design §3.13）；44pt/compact 走查 ✅ + LV 视觉 ✅（2026-11-30 第四批：五屏 390×844 截图无破版，插件控件全部 ≥44，豁免=SearchField 上游几何/宿主壳 tabs+info 字形）；全量代码审查修复批 ✅（2H/9M/8L → 2H+8M+7L 修复入库，3 项接受残余入 p0-log）**，余项=发布候选（v0.1.0-rc.1 推送/tag）；前置「weeklyStats 剔除 baseline」✅ 已实现（11-17 复盘复算按该口径跑通——execution 本注记原过时已修）；**timeline 路线已实测 NO-GO 关闭（2026-11-11 spike，design §3.9 v1.5.2）——不再占 P4 工时**；UI 吸收已拆 U 批（不在此批）
 
 用量数据（F15）周汇总 → 晋级/降级/裁剪清单提案卡 → 文档（OVERVIEW.md 按 paseo 插件发布契约）→ i18n 完整性 → v0.1 发布候选（npm + registry，requirements 按 §3.7 的 `paseo-plugin.json`）。
 **验收**：TOP 高频特性清单 + 裁剪清单成形；`npm run typecheck && npm test && paseo plugin ls` 全绿。**当前进度**：周评审面与「清单成形」已落地（宿主级设置页，含 F15 门控与提案卡）；逐条 flag 的晋级/降级应用仍为人工 `flags.set`；发布候选与实机验收未做。

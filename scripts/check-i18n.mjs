@@ -117,6 +117,11 @@ for (const file of [...walk(join(repoRoot, "client")), join(repoRoot, "index.cli
       !insideKeywords(node)
     ) {
       report(node, "字面量");
+    } else if (ts.isTemplateExpression(node) && !insideTCall(node) && !insideKeywords(node)) {
+      // office i18n 审计（2026-11-30）发现的盲区：带插值的模板字面量（`剩余 ${n} 项`）此前漏扫——
+      // 拼接首尾静态段判 CJK；t(`...`) 直接实参已在 insideTCall 豁免。
+      const literal = node.head.text + node.templateSpans.map((span) => span.literal.text).join("");
+      if (cjk.test(literal)) report(node, "模板");
     }
     ts.forEachChild(node, visit);
   };

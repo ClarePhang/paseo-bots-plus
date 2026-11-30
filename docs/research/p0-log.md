@@ -928,3 +928,33 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 - **接受②（Low）**：M6 的 runTurnId 捕获在 send 返回与 run 自身 turn 启动之间的窗口内仍可能捕到用户 turn——需要平台 send→turn 关联才能根除，登记为残余（严格优于修复前）。
 - **接受③（Low）**：`interruptPendingByQuestion` 未接 run 归属——routine chat 上用户 turn 触发的 question 仍会中断 pending run（保守偏置 writeOccurred=true，安全方向）；需 question hook 带 turnId 才能收口。
 - **接受④（Low）**：M8 使存量非法 daily/once 的 bot 在任意 `bots.update` 被拒（读路径不受影响，报错可操作）——fail-closed 语义，发布说明告知需先修 schedule。
+
+## 44pt/LV 走查 + 残余 #17 关闭 + i18n 门禁盲区（2026-11-30；第五批）
+
+> P4 发布前置批：44pt 触控与 LV 视觉（R 批/V 批的"发布前条件"）、office i18n 残余 #17 独立裁决（subagent AST 审计）、走查暴露的扫描器盲区修复。
+
+### 44pt/compact 走查（app.paseo.sh 390×844，Chromium webview）
+
+| 屏 | 插件面交互控件 | <44 例外 |
+|---|---|---|
+| Bots surface | 待审批/Doctor/新建 bot 3 控件，全部 44×44 | 无 |
+| 用量评审 | 行/选择器/按钮全部 ≥44 | 无（插件面） |
+| Bots+ Flags | **35 个 switch 全部 44×44** | SearchField input 元素 h=20（容器 32） |
+| 预设 / 兼容导入导出 | 空 bot 态渲染正常 | 无 |
+| Doctor（surface/screen 路由） | 运行体检/重新体检 ≥44；**F12/F13/F14「未实现」标注可见**；`unimplementedFlags` 节渲染 | 无 |
+
+**豁免（记录在案）**：① SearchField 容器 32px——上游 SearchField 几何照抄（spacing 对齐 Paseo 尺度），不改；清除按钮 hitSlop=15 补足触达；代码注释已标注。② 宿主壳的 settings tabs（40h）与 Section「关于」info 字形（22×22）——宿主组件，不属插件仓。**路由注记**：doctor 是 screen（`/h/<id>/plugin/bots-plus/surface/doctor`）而非 settings 屏，`/settings/.../bots-plus-doctor` 深链显示"不可用"属预期。
+
+**LV 视觉**：usage/flags/doctor/presets/compat 五屏 390×844 全页截图无破版/无截断；R 批 LV-11 与 V 批视觉验收在此通道闭环（桌面端此前已验）。
+
+### 残余 #17 关闭（office i18n）
+
+独立 subagent AST 审计（覆盖 office-panel/office-view/office-model/controls/pixel，范围宽于 check-i18n：带插值模板/展示属性名/三元裸分支/数组常量）：**0 处用户可见硬编码文案**——命中项均为符号字形（±/└/·）、位图行、枚举 token、内部断言。execution U/R/V 批三处残余标注关闭。
+
+### 走查暴露的门禁盲区（已修）
+
+`check-i18n.mjs` 只扫无插值模板字面量——`剩余 ${n} 项` 形态漏扫。补 TemplateExpression 静态段 CJK 检查（t() 实参豁免）；负向探针（`剩余 ${n} 项待审批`）exit 1 命中，探针已删，仓内复跑 0 命中。
+
+### 门禁
+
+typecheck 0 / 396 tests / i18n 551 键+未翻译 0（含新盲区检查）/ design-check LD-1~5 / redaction 通过。

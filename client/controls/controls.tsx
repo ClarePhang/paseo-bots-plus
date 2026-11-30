@@ -231,7 +231,9 @@ export function InputField({ colors, label, hint, error, initialValue, monospace
 
 // ---------------------------------------------------------------- search
 
-/** Paseo's SearchField: 6/12 padding, radius 6, focus lifts to surface2 + borderAccent, clear X. */
+/** Paseo's SearchField: 6/12 padding, radius 6, focus lifts to surface2 + borderAccent, clear X.
+ *  44pt 走查豁免（2026-11-30）：容器 32px（<44）——**上游几何照抄**（spacing 对齐 Paseo 4/8/12/16/24），不改；
+ *  清除按钮 hitSlop=15 补足触达，输入属低频点击面。实机审计记录见 p0-log 2026-11-30。 */
 export function SearchField({ colors, value, onChangeText, placeholder, clearLabel = "Clear search" }: { colors: Colors; value: string; onChangeText(text: string): void; placeholder: string; clearLabel?: string }) {
   const [focused, setFocused] = useState(false);
   const tokens = nativeTokens(colors);
