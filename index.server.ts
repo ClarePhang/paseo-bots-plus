@@ -220,6 +220,8 @@ export default function contribute(server: PluginServerContext) {
     delete (input as Record<string, unknown>).primaryChatId;
     delete (input as Record<string, unknown>).routineChatId;
     const f10 = computeFlags(input.flags ?? {}, host).find((f) => f.id === "F10")?.effective ?? true;
+    // review 复核①：F11 锁死同样约束 bots.create 的 flags 载荷（仅拦显式 false；历史存储值不在此拦）。
+    if ((input.flags ?? {})["F11"] === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
     const poCheck = assertProviderOptionsSafe(input.provider, input.providerOptions, f10);
     if (poCheck.strippedKeys.length > 0) {
       await auditClampRejected({ botId: input.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: input.provider });
@@ -274,6 +276,9 @@ export default function contribute(server: PluginServerContext) {
     delete (patch as Record<string, unknown>).primaryChatId;
     delete (patch as Record<string, unknown>).routineChatId;
     const mergedFlags = { ...current.bot.flags, ...(patch.flags ?? {}) };
+    // review 复核①：F11 锁死同样约束 bots.update 的 flags patch（仅拦 patch 显式引入的 false；
+    // 历史存储值不拦——否则会让遗留 bot 的所有编辑失败）。
+    if (patch.flags && patch.flags["F11"] === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
     const f10 = computeFlags(mergedFlags, host).find((f) => f.id === "F10")?.effective ?? true;
     // M7（2026-11-30 全量审查）：provider 切换时 clamp 基准必须是目标 provider——用旧 provider 校验
     // 会错误拒绝合法配置（omp→codex 带 approval_policy），也可能放过对旧 provider 危险的值。

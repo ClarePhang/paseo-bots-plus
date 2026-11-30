@@ -918,3 +918,13 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 
 - typecheck 0 / **396 tests** 全绿 / i18n 551 键 + AST 未翻译 0 / design-check LD-1~5（25 rpc）/ rpc-smoke 8/8（Batch A 前基线）/ redaction 通过。
 - 未修（如实）：L5（turn 失败路径 circuitOpened 计数）——`reportTurnOutcome` 无 tick report 载体，改为接受现状并在此登记，不做假接口。
+
+### review 复核批（2026-11-30；subagent 复核 4 个修复 commit 的次生发现）
+
+复核结论：e10c74d/b0c3aa1/ad9df73/00440a2 四 commit 均 OK，门禁全绿；另出 5 项次生发现：
+
+- **已修①（Medium）**：F11 锁死被 `bots.update`/`bots.create` 的 flags 载荷绕过——两处补拦 patch 显式引入的 `F11:false`（历史存储值不拦，防遗留 bot 编辑被砖）。
+- **已修⑤（Low）**：L2 改造后坏 decisions 文件静默无限重试——补 console.warn。
+- **接受②（Low）**：M6 的 runTurnId 捕获在 send 返回与 run 自身 turn 启动之间的窗口内仍可能捕到用户 turn——需要平台 send→turn 关联才能根除，登记为残余（严格优于修复前）。
+- **接受③（Low）**：`interruptPendingByQuestion` 未接 run 归属——routine chat 上用户 turn 触发的 question 仍会中断 pending run（保守偏置 writeOccurred=true，安全方向）；需 question hook 带 turnId 才能收口。
+- **接受④（Low）**：M8 使存量非法 daily/once 的 bot 在任意 `bots.update` 被拒（读路径不受影响，报错可操作）——fail-closed 语义，发布说明告知需先修 schedule。

@@ -118,7 +118,9 @@ export async function consumeDecisions(state: DecisionsState, deps: DecisionsDep
     const envelope = raw !== null && typeof raw === "object" && "decisions" in raw ? raw : null;
     const decisionsUnknown = envelope === null ? null : (envelope as { decisions: unknown }).decisions;
     parsed = decisionEntryV1.array().nullish().parse(decisionsUnknown);
-  } catch {
+  } catch (error) {
+    // review 复核⑤：失败下轮重试，但必须可见——永久坏文件不能静默无限重读。
+    console.warn(`[decisions] decisions 文件读/解析失败（下轮重试）：${error instanceof Error ? error.name : "unknown"}`);
     return 0; // 读/解析失败：mtime 不推进，下一轮重试
   }
   state.lastMtimeMs = mtime;
