@@ -108,8 +108,8 @@ export function fileSecretsStore(secretsDir: string): SecretsStore {
     }
   };
   const writeOne = async (record: HookSecretRecord): Promise<void> => {
-    await writeJsonAtomic(fileOf(record.hookId), record);
-    await fs.chmod(fileOf(record.hookId), 0o600).catch(() => {});
+    // M4（2026-11-30 全量审查）：mode 0600 在写时生效——先写后 chmod 有全局可读窗口（relay saveState 同教训）。
+    await writeJsonAtomic(fileOf(record.hookId), record, 0o600);
   };
   return {
     get: readOne,

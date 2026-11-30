@@ -881,7 +881,12 @@ export default function contribute(server: PluginServerContext) {
     for (const ref of hookable) {
       const { record, created } = await webhookSecrets.ensure(ref.botId, ref.routine.id);
       if (created) {
-        console.warn(`[webhook] 新签发 hook ${record.hookId}（${ref.botId}/${ref.routine.id}）secret（仅此一次展示）：${record.secret}`);
+        // M5（2026-11-30 全量审查）：secret 不写持久化插件日志（paseo plugin logs 长期可读，"仅此一次展示"
+        // 名不副实）——改写一次性展示文件（0600），日志只记路径；用户读取并删除后即消失。
+        const displayFile = path.join(secretsDir, "hooks", `${record.hookId}.display`);
+        await fs.mkdir(path.dirname(displayFile), { recursive: true });
+        await fs.writeFile(displayFile, `hookId=${record.hookId}\nbot=${ref.botId}\nroutine=${ref.routine.id}\nsecret=${record.secret}\n`, { encoding: "utf8", mode: 0o600 });
+        console.warn(`[webhook] 新签发 hook ${record.hookId}（${ref.botId}/${ref.routine.id}）——secret 写入 ${displayFile}（0600，读取后请删除该文件）`);
         await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.secret-issued", payload: { hookId: record.hookId, botId: ref.botId, routineId: ref.routine.id } });
       }
     }

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   WebhookServer,
   hookIdOf,
@@ -215,4 +218,13 @@ test("调度器拒绝触发（未启用/持租约）→ 409", async () => {
     assert.deepEqual(await res.json(), { ok: false, error: "not-runnable" });
   });
   assert.equal(calls.length, 1);
+});
+
+test("M4 fileSecretsStore：secret 文件写时 0600（无全局可读窗口）", async () => {
+  const { fileSecretsStore } = await import("../server/webhook.ts");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bp-hooks-"));
+  const store = fileSecretsStore(dir);
+  const { record } = await store.ensure("bot-1", "r1");
+  const stat = await fs.stat(path.join(dir, "hooks", `${record.hookId}.json`));
+  assert.equal(stat.mode & 0o777, 0o600);
 });
