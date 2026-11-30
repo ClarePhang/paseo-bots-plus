@@ -5,6 +5,7 @@
  * 上游 <15min interval 会得到明确错误而非静默放宽）；导出 routines 以 paused（enabled:false）交付。
  * 旧"裸 Bot 对象"自造形状已废除（P0/P1 审查 F-1：与真实上游双向不互通）。 */
 import { z } from "zod";
+import { randomBytes } from "node:crypto";
 import { parseCron } from "../shared/cron.ts";
 import { avatarSchema, botSchemaWithIronLaws, type Bot } from "../shared/bot-schema.ts";
 
@@ -110,7 +111,8 @@ export function importUpstream(json: string): Bot {
   const ts = new Date().toISOString();
   const avatar = parsed.bot.avatar ? avatarSchema.safeParse(parsed.bot.avatar) : null;
   const bot = botSchemaWithIronLaws.parse({
-    id: `imported-${Date.now().toString(36)}`,
+    // L7（2026-11-30 全量审查）：同毫秒两次导入曾同 id（第二次 createBot 报"已存在"）——加随机后缀。
+    id: `imported-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`,
     name: parsed.bot.name,
     title: parsed.bot.title,
     description: parsed.bot.description,

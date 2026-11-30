@@ -165,6 +165,7 @@ const FlagDef = z.object({
 - **解析序与生效闭包（v1.3）**：`effective = requested && all(requires 的 effective)`——requires 未满足时，即使被显式置 on 该 flag **也不生效**，doctor 报 requiresUnmet（杜绝"关 F11 仍跑 F08/F09"）。
 - **requires 语义**：启用带未满足依赖的 flag 时**不自动级联开启**（fail-closed），doctor 报告缺口 + UI 提案卡提示，由用户显式开启依赖。
 - **kill-switch 语义**：OFF = 代码路径完全不启动（不建定时器/订阅/端口，不注册桥），数据保留。
+- **flag off 语义落地（2026-11-30 全量审查 M2/M3）**：F11 **锁死**（显式 off 被 flags.set 拒绝——铁律 5"审计先于动作"优先于矩阵 off 语义）；F15 off 不写 usage JSONL、F17 off 不读 observatory 停因桥（此前 off 完全 no-op，与"运行时权威"相悖）；F12/F13/F14/F19/F22/F27/F28/F30–F32/F34 矩阵在册但无运行时实现——`doctor.run` 增 `unimplementedFlags` 标注（UI 同步提示），避免"开了没效果"误导。
 - **用量事件（F15，v1.3 对齐 03 schema）**：按 03「固化管线」的事件 schema 写 `usage/`（`event: enabled|triggered|disabled|metric` 等）；**判定规则以 03 固化管线为单一事实源**（30 天首评/60 天复评；四档量化；F26 预排晋级含 15 任务对照）。
 - **doctor（F16）**：`doctor.run` RPC 返回 `{ flags: [{id, effective, source, requiresUnmet}], auditTail, circuitStates, bridgeHealth }`；UI 呈现 + JSON 导出。
   - **低危扫尾评估批注（2026-11-18；11-18 advisor 事实更正）——doctor.run 的 `botFlags` 固定传 `{}`**：doctor 的 flags 视图只反映 host 级 effective，bot 级覆盖不进报告（advisor 11-11 低危；同条「bridgeHealth 只看 flag 不看桥实际状态」已随 `9a8a92a` mtime 新鲜度闭合）。**评估**：完整修复=doctor.run 增可选 `botId` 输入+doctor 屏消费（0.5 人日，RPC 契约加性变更）；收益=bot 级覆盖生效时的诊断保真。**现状（生产只读实测更正）**：9 bot 中 8 个已有 bot 级 flags 覆盖（F19/F24/F25/F33），但覆盖值与 host 生效值恰好一致→「报告零偏差」今天仍成立；**触发条件**：首个产生**实际差异**的 bot 级覆盖（覆盖值≠host 生效值）即触发修复。

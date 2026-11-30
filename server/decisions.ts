@@ -98,7 +98,9 @@ async function persistConsumed(state: DecisionsState, dataRoot: string): Promise
   await writeJsonAtomic(decisionsConsumedFile(dataRoot), ids, 0o600);
 }
 
-/** 单轮消费：读 decisions → 逐条四检 → 代批 → receipt → 审计。返回处理条数。 */
+/** 单轮消费：读 decisions → 逐条四检 → 代批 → receipt → 审计。返回处理条数。
+ *  L2（2026-11-30 全量审查）：mtime 只在成功读+解析后推进——瞬时读失败/坏 JSON 的文件
+ *  下一轮会重试（此前先记 mtime 再读，失败后该版内容永不被消费）。 */
 export async function consumeDecisions(state: DecisionsState, deps: DecisionsDeps): Promise<number> {
   const file = decisionsFile(deps.dataRoot);
   let mtime = 0;
@@ -108,18 +110,18 @@ export async function consumeDecisions(state: DecisionsState, deps: DecisionsDep
     return 0;
   }
   if (mtime === state.lastMtimeMs) return 0;
-  state.lastMtimeMs = mtime;
-  let raw: unknown;
+  let parsed: Array<z.infer<typeof decisionEntryV1>> | null | undefined;
   try {
-    raw = JSON.parse(await fs.readFile(file, "utf8"));
+    const raw: unknown = JSON.parse(await fs.readFile(file, "utf8"));
+    // decisions 外层信封由 paseo-im 写方保证（version/watermark/decisions）；读侧只取 decisions 字段，
+    // 下行 decisionEntryV1 对其全量 schema 校验——cast 只承载取字段，不承载信任。
+    const envelope = raw !== null && typeof raw === "object" && "decisions" in raw ? raw : null;
+    const decisionsUnknown = envelope === null ? null : (envelope as { decisions: unknown }).decisions;
+    parsed = decisionEntryV1.array().nullish().parse(decisionsUnknown);
   } catch {
-    return 0;
+    return 0; // 读/解析失败：mtime 不推进，下一轮重试
   }
-  // decisions 外层信封由 paseo-im 写方保证（version/watermark/decisions）；读侧只取 decisions 字段，
-  // 下行 decisionEntryV1 对其全量 schema 校验——cast 只承载取字段，不承载信任。
-  const envelope = raw !== null && typeof raw === "object" && "decisions" in raw ? raw : null;
-  const decisionsUnknown = envelope === null ? null : (envelope as { decisions: unknown }).decisions;
-  const parsed = decisionEntryV1.array().nullish().parse(decisionsUnknown);
+  state.lastMtimeMs = mtime;
   // P1-6：先并入落盘去重集，再过滤本轮待处理（重启后同批决策不重放）。
   await mergeConsumed(state, deps.dataRoot);
   const pending = (parsed ?? []).filter((d) => !state.processed.has(d.decisionId));

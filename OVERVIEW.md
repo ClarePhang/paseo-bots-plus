@@ -28,7 +28,7 @@ Bots Plus 是 Paseo 的个人 bot 插件：为每个助理 bot 提供专属 work
 - **审批卡**：Bots 面板顶部常驻待审批入口（带计数）。memory-write 卡支持批准并应用与拒绝；应用失败保留幂等重试入口。
 - **Doctor 自检**：手动触发，报告 flag 生效与依赖、routine 熔断态、桥健康（paseo-im、observatory）与审计尾。
 - **审计红线**：一切写动作先审计后执行；UI 暴露的写路径为 flags.set、approvals.decide 与 bots.update（bot 编辑器族——服务端审计+clamp 后落盘），不提供绕过审计的操作；bot 配置变更另留 update 前快照（每 bot 20 条、60s 合并窗口，恢复=走同样的 bots.update 审计路径）。
-- 已知仅全局生效的 flag：F11 审计、F15 遥测、F17 observatory、F21 webhook；bot 作用域切换这些无运行时效果。
+- 已知仅全局生效的 flag：F11 审计（铁律锁死，显式关闭被拒绝）、F15 遥测（off=不写 JSONL）、F17 observatory（off=不读停因桥）、F21 webhook（off=不建端口）；bot 作用域切换这些无运行时效果。F12–F14、F19、F22、F27–F32、F34 在矩阵在册但尚无运行时实现（doctor 标注「未实现」，开启无效果）。
 
 ## 已声明限制
 

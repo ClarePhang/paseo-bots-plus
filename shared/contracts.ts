@@ -173,6 +173,7 @@ export const doctorRunRpc = defineRpc({
     auditTail: z.array(z.string()),
     circuitStates: z.record(z.string(), z.string()),
     bridgeHealth: z.record(z.string(), z.string()),
+    unimplementedFlags: z.array(z.string()),
   }),
 });
 

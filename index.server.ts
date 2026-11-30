@@ -120,7 +120,7 @@ export default function contribute(server: PluginServerContext) {
         getRow: async (botId) => getBot(registryDir, botId, await hostFlags()),
         listRows: async () => listBots(registryDir, await hostFlags()),
         audit: auditAskbot,
-        usage: (entry) => recordUsage(usageDir, entry).catch(() => {}),
+        usage: (entry) => usageWrite(entry).catch(() => {}),
         delegated: delegatedChats,
         mountTools: (botId, agentId) => relay.mountTools(botId, agentId),
       }),
@@ -138,6 +138,16 @@ export default function contribute(server: PluginServerContext) {
       await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "result", payload: { ...payload, ok: false, error: String(error).slice(0, 200) } });
       throw error;
     }
+  };
+
+  // ── M2（2026-11-30 全量审查）：F15/F17 off 语义落地（仅全局生效，host 生效值即最终值）──
+  // F15 off → 不写 usage JSONL（周评审无数据）；F17 off → 不读 observatory 桥（停因不可见）。
+  // 此前两个 flag off 完全 no-op，与 flags.md「运行时权威」相悖。
+  const f15On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F15")?.effective ?? true;
+  const f17On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F17")?.effective ?? false;
+  const usageWrite = async (entry: Parameters<typeof recordUsage>[1]): Promise<void> => {
+    if (!(await f15On())) return;
+    await recordUsage(usageDir, entry);
   };
   /** clamp 拒绝必须留痕（F11）：危险配置被拒是最重要的安全事件。 */
   const auditClampRejected = async (payload: { botId: string; key: string; valueKind: string; provider: string }): Promise<never> => {
@@ -223,7 +233,7 @@ export default function contribute(server: PluginServerContext) {
     await auditMutation("bots.create", { botId: input.id }, async () => createBot(registryDir, input));
     const bot = await getBot(registryDir, input.id, {});
     if (!bot) throw new Error(`bot 创建后读取失败：${input.id}`);
-    await recordUsage(usageDir, { flag: "F01", botId: bot.bot.id, event: "metric", value: "create" });
+    await usageWrite({ flag: "F01", botId: bot.bot.id, event: "metric", value: "create" });
     // walking skeleton：create 即幂等建主聊天（失败不回滚创建，doctor 可见）；provision 成败都有审计。
     try {
       const botFlags = computeFlags(bot.bot.flags, host);
@@ -291,7 +301,7 @@ export default function contribute(server: PluginServerContext) {
     } catch (error) {
       console.warn(`[history] 快照落盘失败（best-effort 跳过）：bot=${patch.id}：${String(error).slice(0, 160)}`);
     }
-    await recordUsage(usageDir, { flag: "F01", botId: bot.id, event: "metric", value: "update" });
+    await usageWrite({ flag: "F01", botId: bot.id, event: "metric", value: "update" });
     syncImTargetsSafe("bots.update");
     return { bot };
   });
@@ -352,7 +362,7 @@ export default function contribute(server: PluginServerContext) {
   // ── teams.*（F24：团队 CRUD；audit 先于动作；roster 校验在写层 fail-closed）──
   server.handle(teamsCreateRpc, async ({ team }, context) => {
     const created = await auditMutation("teams.create", { teamId: team.id, leadId: team.leadId }, async () => createTeam(dataRoot, team));
-    await recordUsage(usageDir, { flag: "F24", botId: created.leadId, event: "metric", value: "teams.create" });
+    await usageWrite({ flag: "F24", botId: created.leadId, event: "metric", value: "teams.create" });
     void context;
     return { team: created };
   });
@@ -436,7 +446,7 @@ export default function contribute(server: PluginServerContext) {
       payload: { botId, primaryChatId: provisioned.primaryChatId },
     });
     await sendPrompt(context.paseo, provisioned.primaryChatId, text);
-    await recordUsage(usageDir, { flag: "F02", botId, event: "triggered", outcome: "ok" });
+    await usageWrite({ flag: "F02", botId, event: "triggered", outcome: "ok" });
     return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
   });
 
@@ -482,9 +492,9 @@ export default function contribute(server: PluginServerContext) {
     // OMP question-kind 反解命中不计 F10 usage（isToolCall=false）=已知口径：question 面只有反解出的
     // bots-plus read 工具可能 autoAllow（F09 白名单），其放行经 answers 载荷、审计行已足额（cls/respond/tool 全在）。
     if (d.isToolCall) {
-      await recordUsage(usageDir, { flag: "F10", botId: bot.id, event: "triggered", value: { cls: d.cls, respond: d.respond } });
+      await usageWrite({ flag: "F10", botId: bot.id, event: "triggered", value: { cls: d.cls, respond: d.respond } });
       if (d.autoAllow) {
-        await recordUsage(usageDir, { flag: "F09", botId: bot.id, event: "triggered", outcome: "ok", value: "whitelist-auto-allow" });
+        await usageWrite({ flag: "F09", botId: bot.id, event: "triggered", outcome: "ok", value: "whitelist-auto-allow" });
       }
     }
     // 铁律 3 置位：OMP ask 写审批 = kind:"question"（A 批烟测钉死）→ 例行期间等人工，立即 interrupted 转人工；
@@ -586,6 +596,9 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(flagsSetRpc, async ({ scope, botId, id, value }) => {
     if (!FLAG_BY_ID.has(id)) throw new Error(`未知 flag：${id}`);
+    // M2（2026-11-30 全量审查）：F11 锁死——审计先于动作是铁律 5，允许显式 off 等于给绕过面留门
+    // （flags.md off 语义改为"不允许关闭"；value=null 清覆盖回落默认 on 仍允许）。
+    if (id === "F11" && value === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
     const previous = scope === "host"
       ? (await loadHostFlags(hostFlagsFile))[id] ?? null
       : (await getBot(registryDir, botId ?? "", {}))?.bot.flags[id] ?? null;
@@ -603,7 +616,7 @@ export default function contribute(server: PluginServerContext) {
       const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
       return { ok: bot.flags[id] === value };
     });
-    await recordUsage(usageDir, { flag: id, botId: scope === "host" ? "__host__" : botId ?? "__host__", event: value === true ? "enabled" : value === false ? "disabled" : "cleared", value: { scope, previous } });
+    await usageWrite({ flag: id, botId: scope === "host" ? "__host__" : botId ?? "__host__", event: value === true ? "enabled" : value === false ? "disabled" : "cleared", value: { scope, previous } });
     // F21 运行时 kill-switch：OFF → 关监听器；ON → 签发+启动（§3.2 OFF=不建端口/不注册桥）。
     if (scope === "host" && id === "F21") {
       if (value === true) {
@@ -630,13 +643,14 @@ export default function contribute(server: PluginServerContext) {
       circuitStates,
       bridgeHealth: await bridgeHealth(),
     });
-    await recordUsage(usageDir, { flag: "F16", botId: "__doctor__", event: "triggered", outcome: "ok" });
-    await recordUsage(usageDir, { flag: "F11", botId: "__doctor__", event: "metric", outcome: report.bridgeHealth.audit ? "fail" : "ok", value: { chainBrokenAt: report.bridgeHealth.audit ?? null } });
+    await usageWrite({ flag: "F16", botId: "__doctor__", event: "triggered", outcome: "ok" });
+    await usageWrite({ flag: "F11", botId: "__doctor__", event: "metric", outcome: report.bridgeHealth.audit ? "fail" : "ok", value: { chainBrokenAt: report.bridgeHealth.audit ?? null } });
     return {
       flags: report.flags,
       auditTail: report.auditTail,
       circuitStates: report.circuitStates,
       bridgeHealth: report.bridgeHealth,
+      unimplementedFlags: report.unimplementedFlags,
     };
   });
 
@@ -651,8 +665,8 @@ export default function contribute(server: PluginServerContext) {
       bot.modeId = null;
       await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: bot.id, key: "modeId(import)", valueKind: "上游导入档位", provider: bot.provider } });
     }
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "compat.import", payload: { botId: bot.id } });
-    const created = await createBot(registryDir, bot);
+    // L8（2026-11-30 全量审查）：compat.import 与其他变更类动作同走 intent+result 双行审计（§3.4 口径）。
+    const created = await auditMutation("compat.import", { botId: bot.id }, () => createBot(registryDir, bot));
     void settings;
     syncImTargetsSafe("compat.import");
     return { botId: created.id };
@@ -747,11 +761,11 @@ export default function contribute(server: PluginServerContext) {
     try {
       const host = await hostFlags();
       for (const s of computeFlags({}, host, FLAGS)) {
-        if (s.effective) await recordUsage(usageDir, { flag: s.id, botId: "__host__", event: "enabled", value: { baseline: true, source: s.source } });
+        if (s.effective) await usageWrite({ flag: s.id, botId: "__host__", event: "enabled", value: { baseline: true, source: s.source } });
       }
       for (const r of await listBots(registryDir, host)) {
         for (const s of computeFlags(r.bot.flags, host, FLAGS)) {
-          if (s.effective) await recordUsage(usageDir, { flag: s.id, botId: r.bot.id, event: "enabled", value: { baseline: true, source: s.source } });
+          if (s.effective) await usageWrite({ flag: s.id, botId: r.bot.id, event: "enabled", value: { baseline: true, source: s.source } });
         }
       }
     } catch (error) {
@@ -843,14 +857,18 @@ export default function contribute(server: PluginServerContext) {
     journalDir,
     proposals: { createProposal: (input) => approvals.propose(input) },
     enabledRoutines,
-    stopReasons: async (agentId) => (await observatoryBridge.stopReasons()).filter((r) => r.agentId === agentId),
+    stopReasons: async (agentId) => {
+      // M2：F17 off → 停因不可见（不读 observatory 桥），flags.md off 语义落地。
+      if (!(await f17On())) return [];
+      return (await observatoryBridge.stopReasons()).filter((r) => r.agentId === agentId);
+    },
     routineInventory: routineInventoryOf,
     notifyRoutineFailure: async ({ botId, routineId, failures }) => {
       const row = await getBot(registryDir, botId, await hostFlags());
       return notifyRoutineFailure(dataRoot, { botId, botName: row?.bot.name ?? botId, routineId, failures });
     },
     usageCollector: (e) => {
-      void recordUsage(usageDir, { flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});
+      void usageWrite({ flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});
     },
     execute: async (botId, _routineId, prompt, agentId) => {
       const conn = await sharedConnection();
@@ -859,7 +877,7 @@ export default function contribute(server: PluginServerContext) {
       const chatId = agentId ?? row?.bot.routineChatId ?? row?.bot.primaryChatId;
       if (!chatId) throw new Error(`bot ${botId} 无例行/主聊天（未 provision）`);
       await sendPrompt(conn.api, chatId, prompt);
-      await recordUsage(usageDir, { flag: "F05", botId, event: "triggered", outcome: "ok" });
+      await usageWrite({ flag: "F05", botId, event: "triggered", outcome: "ok" });
       // turn 结果信号走 agent.turn.after → scheduler.reportTurnOutcome（异步 finalize）；send 失败直接抛进 failed 路径。
       return { writeOccurred: false };
     },
@@ -933,7 +951,7 @@ export default function contribute(server: PluginServerContext) {
       model: daemonDreamModel(conn, { provider: row.bot.provider, model: row.bot.dreamModel ?? row.bot.model ?? "", cwd: workspaceDir(botId) }),
       proposals: { createProposal: (input) => approvals.propose(input) },
       approvals: { loadCard: (cardId) => readJson(path.join(dataRoot, "approvals", botId, `${cardId}.json`)) },
-      record: (e) => recordUsage(usageDir, { flag: "F15", botId, event: "triggered", outcome: e.outcome, latencyMs: e.latencyMs, value: "dream.run" }),
+      record: (e) => usageWrite({ flag: "F15", botId, event: "triggered", outcome: e.outcome, latencyMs: e.latencyMs, value: "dream.run" }),
     };
   };
   server.handle(dreamRunRpc, async ({ botId }) => {
@@ -969,7 +987,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
     const result = await approvals.decide(cardId, approve, note);
-    await recordUsage(usageDir, { flag: "F08", botId: "__approvals__", event: "metric", outcome: result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status } });
+    await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status } });
     return result;
   });
 

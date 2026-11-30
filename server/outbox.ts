@@ -19,10 +19,12 @@ export function outboxFile(dataRoot: string) {
 }
 
 const TITLE_MAX = 120;
-/** 同 bot/routine 失败通知频控（1h 一次；防连败刷屏——沿 askbot 频控先例）。 */
+/** 同 bot/routine 失败通知频控（1h 一次；防连败刷屏）。
+ *  L4（2026-11-30 全量审查）：键=botId/routineId（与注释语义一致）——此前的全局单时间戳会让
+ *  一个 routine 的失败吞掉 1h 内其他 bot 的失败通知。Map 有界（>200 清最旧，插入序）。 */
 const FAILURE_DEDUPE_MS = 3600_000;
-
-let lastFailureNotifyAt = 0;
+const FAILURE_DEDUPE_CAP = 200;
+const failureNotifyAt = new Map<string, number>();
 
 async function readOutbox(file: string): Promise<{ seq: number; entries: OutboxEntry[] }> {
   const parsed = await readJson<unknown>(file);
@@ -93,8 +95,13 @@ export async function notifyApproval(dataRoot: string, input: ApprovalNotifyInpu
 
 export async function notifyRoutineFailure(dataRoot: string, input: { botId: string; botName: string; routineId: string; failures: number }): Promise<boolean> {
   const now = Date.now();
-  if (now - lastFailureNotifyAt < FAILURE_DEDUPE_MS) return false;
-  lastFailureNotifyAt = now;
+  const key = `${input.botId}/${input.routineId}`;
+  if (now - (failureNotifyAt.get(key) ?? 0) < FAILURE_DEDUPE_MS) return false;
+  failureNotifyAt.set(key, now);
+  if (failureNotifyAt.size > FAILURE_DEDUPE_CAP) {
+    const oldest = failureNotifyAt.keys().next().value;
+    if (oldest !== undefined) failureNotifyAt.delete(oldest);
+  }
   await appendEntry(outboxFile(dataRoot), {
     kind: "routine-failure",
     agentId: null,
@@ -143,7 +150,7 @@ export async function readOutboxSafe(dataRoot: string): Promise<{ seq: number; e
 
 /** 测试隔离：重置进程内频控状态（node:test 每文件独立进程，生产不调用）。 */
 export function _resetFailureDedupeForTest() {
-  lastFailureNotifyAt = 0;
+  failureNotifyAt.clear();
 }
 
 /** P2c：permission question 挂起通知（outbox 单向；TG owner「批/拒 <requestId>」→ decisions 读方代批）。

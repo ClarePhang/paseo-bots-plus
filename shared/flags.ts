@@ -53,6 +53,12 @@ export const FLAGS: FlagDef[] = [
 
 export const FLAG_BY_ID = new Map(FLAGS.map((f) => [f.id, f]));
 
+/** M3（2026-11-30 全量审查）：矩阵在册但尚无运行时实现的 flag——doctor/UI 标注"开了没效果"。
+ *  F29 头像已实现（client 确定性渲染）故不入列；语音字段仅存储未消费，随 F29 落地注记跟进。 */
+export const UNIMPLEMENTED_FLAGS: readonly string[] = [
+  "F12", "F13", "F14", "F19", "F22", "F27", "F28", "F30", "F31", "F32", "F34",
+];
+
 /** 生效闭包（v1.3）：effective = requested && 所有 requires 的 effective。未满足 → 不生效（doctor 报 requiresUnmet）。 */
 export function effectiveFlags(
   requested: Record<string, boolean>,

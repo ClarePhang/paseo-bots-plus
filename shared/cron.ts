@@ -70,6 +70,8 @@ export function cronMatches(f: CronFields, d: Date): boolean {
  * advisor 实测 7 天窗口对 dom/month 限制可绕过（dom=8、month=3、dom=29&month=2 的每分钟 crontab 均漏检）；全年枚举闭合。
  * 结果按 expr 记忆（create/update/provision 高频调用）。 */
 const gapMemo = new Map<string, { minGapMinutes: number | null; matchesInYear: number }>();
+/** L1（2026-11-30 全量审查）：memo 有界——表达式来自用户输入，无上限缓存会随历史编辑缓慢增长。 */
+const GAP_MEMO_CAP = 512;
 
 export function cronFrequency(expr: string): { minGapMinutes: number | null; matchesInYear: number } {
   const memo = gapMemo.get(expr);
@@ -94,5 +96,9 @@ export function cronFrequency(expr: string): { minGapMinutes: number | null; mat
     result = { minGapMinutes: min, matchesInYear: times.length };
   }
   gapMemo.set(expr, result);
+  if (gapMemo.size > GAP_MEMO_CAP) {
+    const oldest = gapMemo.keys().next().value;
+    if (oldest !== undefined) gapMemo.delete(oldest);
+  }
   return result;
 }

@@ -888,3 +888,33 @@ FlagDef(34, 含 metrics)/BotSchema v1/RPC 契约（★ 6 族 11 法）；storage
 1. **未创建测试 bot**：为避免在用户宿主产生 workspace/agent 副作用，提案卡的「选锚点→发卡」末段未点；空态与禁用逻辑已验证，发卡链路有单测/RPC 审计层覆盖。
 2. settings 深链 `/settings/hosts/<id>/plugins/bots-plus/<screen>` 对目录源插件可用（重载后实测），但 `/plugins/bots-plus` 详情页仍显示「未安装或上架」——目录源无 registry 元数据所致，不阻塞 tab 与 command 入口。
 3. 44pt 实机走查、发布候选仍未做；改动未 commit（工作区含本轮 SDK/安装修复）。
+
+## 全量代码审查修复批（2026-11-30；review-spd findings H1/M1–M9 + L1–L8 全清）
+
+> 用户触发 `/review-spd 全量审查`，产出 19 项 findings（2 High / 9 Medium / 8 Low）后拍板"按决策建议逐步进行"。分四批修复并分批 commit；每批走 typecheck+test，最终全门禁绿。
+
+### Batch A（H1/M1 并发丢数据）— commit e10c74d
+- `server/outbox.ts`：`appendEntry` per-file 串行链（audit/teams 同款）——permission hook 的 `void notifyPermission` 与 `notifyApproval` 并发时不再互相覆盖丢条目/seq 回退。
+- `server/host-flags.ts`：`saveHostFlag` 同款串行——多 client 并发 host flags.set 不再整份覆盖。
+- 测试：并发 append 12 条 seq 严格 1..12；并发 10 flag 全落盘（新增 tests/host-flags.test.ts）。
+
+### Batch B（M4/M5 secret 卫生）— commit b0c3aa1
+- webhook hook secret 写时 0600（删后置 chmod，relay saveState 同款）；测试断言文件权限。
+- 一次性展示不再写持久化插件日志（`paseo plugin logs` 长期可读）——改 `<secretsDir>/hooks/<hookId>.display`（0600），日志只记路径。
+
+### Batch C（M6–M9 正确性）— commit ad9df73
+- **M6 turn 归属**：dispatch 成功后首个新 `turn.before` 登记 runTurnId；`reportTurnOutcome` 仅该 turn 参与 finalize——routine chat 上的用户 turn 不再冒领 run 结果/误触熔断。null turnId 保持旧语义（测试兼容）。
+- **M7 clamp 基准**：`bots.update` 的 providerOptions/modeId 校验改用目标 provider（`patch.provider ?? current`）——omp→codex 携带 codex 选项不再被误拒。
+- **M8 铁律补口**：daily.time 非法 / weekdays 空 / once.at 不可解析 → 拒存（与 cron 永不触发同口径；此前 compat 导入/手工写入静默通过）。
+- **M9 verdict**：`failures` 只统计 `event==="triggered"` 的 fail——F17 停因不可得等 metric-fail 不再被周评审误报为"存在 N 次失败"。
+
+### Batch D（M2/M3 + 口径 + 顺手项）
+- **M2**：F11 锁死（`flags.set` 显式 off 拒绝——铁律 5 优先）；F15 off 不写 usage JSONL（`usageWrite` 包装 17 处调用点）；F17 off 不读停因桥；flags.md/OVERVIEW/design §3.2 同步 off 语义。
+- **M3**：`UNIMPLEMENTED_FLAGS`（11 项）单源 shared/flags.ts；doctor.run 增 `unimplementedFlags` 输出 + 设置页「未实现」标注/节；flags.md 增未实现注记。
+- **L1** cronFrequency memo 上限 512；**L2** decisions mtime 改为成功后才推进（坏文件下轮重试）；**L3** weeklyStats 留存窗口合并下一周文件的 disabled（周界不再虚高）；**L4** 失败通知频控键改 bot/routine（原全局 1h 互吞）；**L7** compat 导入 id 加随机后缀；**L8** compat.import 改走 intent+result 双行审计。
+- 文档：README 门禁基线/daemon 版本刷新（L6）。
+
+### 门禁（修复批终态）
+
+- typecheck 0 / **396 tests** 全绿 / i18n 551 键 + AST 未翻译 0 / design-check LD-1~5（25 rpc）/ rpc-smoke 8/8（Batch A 前基线）/ redaction 通过。
+- 未修（如实）：L5（turn 失败路径 circuitOpened 计数）——`reportTurnOutcome` 无 tick report 载体，改为接受现状并在此登记，不做假接口。

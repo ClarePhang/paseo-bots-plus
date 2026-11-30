@@ -80,7 +80,10 @@ export async function weeklyStats(usageDir: string, week: string): Promise<FlagW
       .filter((e) => e.event === "enabled" && !(typeof e.value === "object" && e.value !== null && "baseline" in e.value && e.value.baseline === true))
       .map((e) => Date.parse(e.ts))
       .filter((t) => Number.isFinite(t));
-    const disabledTs = list
+    // L3（2026-11-30 全量审查）：留存窗口跨周界——enable 在周内、disable 落在下一周文件时，
+    // 只读本周文件会漏掉该 disable（留存率高估）。合并下一周文件的 disabled 事件参与窗口判定。
+    const nextWeekEvents = await readWeek(usageDir, nextWeekLabel(week)).catch(() => []);
+    const disabledTs = [...list, ...nextWeekEvents]
       .filter((e) => e.event === "disabled")
       .map((e) => Date.parse(e.ts))
       .filter((t) => Number.isFinite(t));
@@ -156,4 +159,17 @@ export function currentWeek(now = new Date()): string {
   firstThursday.setUTCDate(firstThursday.getUTCDate() - firstDayNum + 3);
   const week = 1 + Math.round((target.getTime() - firstThursday.getTime()) / (7 * 24 * 3600 * 1000));
   return `${target.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+/** L3：ISO 周标签 → 下一周标签（留存窗口跨周界：disable 常落在 enable 的下一周文件里）。 */
+function nextWeekLabel(week: string): string {
+  const m = /^(\d{4})-W(\d{2})$/.exec(week);
+  if (!m) return week;
+  const year = Number(m[1]!);
+  const w = Number(m[2]!);
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const dayNum = (jan4.getUTCDay() + 6) % 7;
+  const monday = new Date(jan4);
+  monday.setUTCDate(jan4.getUTCDate() - dayNum + (w - 1) * 7);
+  return currentWeek(new Date(monday.getTime() + 8 * 24 * 3600 * 1000));
 }

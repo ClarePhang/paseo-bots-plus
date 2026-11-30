@@ -198,3 +198,12 @@ test("H1 并发 appendEntry：串行化后无丢条目、seq 严格递增", asyn
   assert.deepEqual(doc.entries.map((e) => e.seq), Array.from({ length: 12 }, (_, i) => i + 1), "seq 严格 1..12");
   assert.equal(doc.seq, 12);
 });
+
+test("L4 失败频控按 bot/routine：不同 routine 不互相吞通知", async () => {
+  const dir = await tmpRoot();
+  _resetFailureDedupeForTest();
+  assert.equal(await notifyRoutineFailure(dir, { botId: "b1", botName: "B", routineId: "r1", failures: 2 }), true);
+  assert.equal(await notifyRoutineFailure(dir, { botId: "b1", botName: "B", routineId: "r2", failures: 2 }), true, "不同 routine 不被 1h 频控吞掉");
+  assert.equal(await notifyRoutineFailure(dir, { botId: "b2", botName: "B", routineId: "r1", failures: 2 }), true, "不同 bot 同名 routine 不被吞");
+  assert.equal(await notifyRoutineFailure(dir, { botId: "b1", botName: "B", routineId: "r1", failures: 3 }), false, "同键 1h 内去重");
+});

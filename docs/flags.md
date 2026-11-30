@@ -27,13 +27,13 @@
 | F08 | 提案卡（改配置必批） | core | **ON** | 信任基线 | bot 可直改配置（UI 标红） | paseo-bots | F02+F11 | 处置耗时；批准率 |
 | F09 | 工具白名单 alwaysAllow | core | **ON** | 同上 | 每次都问 | paseo-bots | F10+F11 | 白名单命中率 |
 | F10 | 读写二分审批（v1.1：+sensitive 三级与参数模式） | core | **ON** | 同上 | 全靠白名单，无分类 | OpenDots | — | 审批耗时；误拒率 |
-| F11 | 审计日志（先于动作+哈希链） | core | **ON** | 同上 | 无审计（UI 标红；**F08/F09 依赖本项**） | OpenBot | — | 审计查询次数 |
+| F11 | 审计日志（先于动作+哈希链） | core | **ON** | 同上 | **不允许关闭**（M2：铁律 5 审计先于动作，显式 off 被拒绝；UI 标红） | OpenBot | — | 审计查询次数 |
 | F12 | 技能库+SHA 评审门 | core | **ON** | 导入默认关+评审门已内建安全 | 技能面板隐藏 | paseo-bots | F01 | 技能启用数；评审耗时 |
 | F13 | MCP 库+per-bot 授权 | core | **ON** | 同上 | MCP 面板隐藏 | paseo-bots | F01 | MCP 调用成功率 |
 | F14 | /learn 技能沉淀 | core | **ON** | 低成本高价值，有评审门兜底 | 面板隐藏 | paseo-bots | F12 | /learn 次数→技能被启用数 |
-| F15 | 本地用量遥测（JSONL） | core | **ON** | 固化管线数据来源；仅本地 | 无法数据驱动裁剪 | 自设计 | F01 | 计数完整率 |
+| F15 | 本地用量遥测（JSONL） | core | **ON** | 固化管线数据来源；仅本地 | off=不写 usage JSONL（周评审无数据） | 自设计 | F01 | 计数完整率 |
 | F16 | doctor 自检 | core | **ON** | 部署验收标配 | 无法自检 | OpenTag | F01 | doctor 通过率 |
-| F17 | observatory 停因桥（版本化只读导出，文件契约 bots-contract/） | guard | **ON** | 只读、安全 | 停因不可见 | observatory | — | 停因归因成功率 |
+| F17 | observatory 停因桥（版本化只读导出，文件契约 bots-contract/） | guard | **ON** | 只读、安全 | off=不读停因桥（停因不可见） | observatory | — | 停因归因成功率 |
 | F18 | 失败重试固化（**仅副作用前自动重试**） | guard | **ON** | 同因第二次固化=工作区纪律 | 失败仅记录不自愈 | 自设计 | F05+F17 | 固化提案采纳率 |
 | F19 | Interrupted 显式重试 | guard | **ON** | 崩溃安全语义 | 崩溃后按 Failed 处理（有隐式重试风险） | openmuse/OpenDots | F05 | Interrupted→重试成功率 |
 | F20 | IM 渠道（paseo-im 版本化 target） | channel | OFF | 需外部凭据，暴露面大 | 渠道菜单显示"未启用" | paseo-im | F01 | IM 审批闭环耗时 |
@@ -51,6 +51,8 @@
 | F32 | 跨 host 分派 | smart | OFF | 需多 host 注册 | 单 host | paseo-bots | —（多 host 由 doctor 检查） | 跨 host 任务成功率 |
 | F33 | Paseo 工具注入（编排权；注入名 `bots-plus`） | smart | OFF | **安全敏感**：bot 获得 host 编排权 | bot 无 Paseo 工具（上游默认同） | paseo-bots | — | Paseo 工具调用成功率。**变更仅对新 chat 生效（既有 chat config 已固化）** |
 | F34 | Nightmare 失败复盘（手动 /nightmare） | smart | OFF | 补 /learn 只沉淀成功的缺口；手动触发避免噪音 | 不产出雷区记忆 | DeepSeek v1.1 提案（附录 B） | F04+F17 | Pitfall 被引用次数；触发频率 |
+
+> **未实现标注（M3，2026-11-30 全量审查）**：F12/F13/F14/F19/F22/F27/F28/F30/F31/F32/F34 矩阵在册但**尚无运行时实现**——开启不产生运行时效果；doctor（`unimplementedFlags`）与设置页标注。F29 头像已实现（client 确定性渲染），语音字段仅存储未消费。
 
 ## requires 依赖边（与 execution §4.2 一致）
 

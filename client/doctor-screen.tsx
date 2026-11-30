@@ -44,10 +44,14 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
           <SettingsSection title={fmt(t("doctor.flags.title"), { on: report.flags.filter((f) => f.effective).length, total: report.flags.length })}>
             {report.flags.map((f) => {
               const unmet = f.requiresUnmet;
+              const unimplemented = report.unimplementedFlags.includes(f.id);
               return (
                 <View key={f.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5 }}>
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: f.effective ? theme.colors.statusSuccess : theme.colors.statusDanger }} />
-                  <Text style={{ color: theme.colors.foreground, fontSize: 13, flex: 1 }}>{f.id} {FLAGS.find((d) => d.id === f.id)?.title ?? f.id}</Text>
+                  <Text style={{ color: theme.colors.foreground, fontSize: 13, flex: 1 }}>
+                    {f.id} {FLAGS.find((d) => d.id === f.id)?.title ?? f.id}
+                    {unimplemented ? t("doctor.flags.unimplementedSuffix") : ""}
+                  </Text>
                   <Text style={{ color: unmet.length > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
                     {unmet.length > 0 ? fmt(t("doctor.flags.unmet"), { deps: unmet.join("、") }) : f.source}
                   </Text>
@@ -55,6 +59,12 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
               );
             })}
           </SettingsSection>
+          {report.unimplementedFlags.length > 0 ? (
+            <SettingsSection title={t("doctor.unimplemented.title")}>
+              <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{t("doctor.unimplemented.note")}</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{report.unimplementedFlags.join("、")}</Text>
+            </SettingsSection>
+          ) : null}
           <SettingsSection title={t("doctor.circuits.title")}>
             {Object.keys(report.circuitStates).length === 0 ? (
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("doctor.circuits.empty")}</Text>

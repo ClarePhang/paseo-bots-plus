@@ -167,3 +167,14 @@ test("M9：metric 事件 outcome=fail 不计入 failures（可观测性缺失≠
   const [stat] = await weeklyStats(dir, "2026-W47");
   assert.equal(stat?.failures, 1, "只计 triggered fail；metric fail 不算");
 });
+
+test("L3：留存窗口跨周界——下一周文件里的 disable 参与判定", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "usage-l3-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const lines = Array.from({ length: 8 }, () => JSON.stringify(ev({ flag: "F15", event: "enabled", ts: "2026-11-20T09:00:00Z" })));
+  await fs.writeFile(path.join(dir, "2026-W47.jsonl"), `${lines.join("\n")}\n`, "utf8");
+  // disable 在下一周（W48）：只读本周文件会漏掉 → 留存虚高
+  await fs.writeFile(path.join(dir, "2026-W48.jsonl"), `${JSON.stringify(ev({ flag: "F15", event: "disabled", ts: "2026-11-23T09:00:00Z" }))}\n`, "utf8");
+  const [stat] = await weeklyStats(dir, "2026-W47");
+  assert.equal(stat?.retained7d, 0, "周界后的 disable 计入 7 天窗口");
+});

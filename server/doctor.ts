@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { FlagDef } from "../shared/flags.ts";
+import { FlagDef, FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
 import { computeFlags } from "./flag-engine.ts";
 import { tailLines, verifyChain } from "./audit.ts";
 
@@ -8,6 +8,8 @@ export interface DoctorReport {
   auditTail: string[];
   circuitStates: Record<string, string>;
   bridgeHealth: Record<string, string>;
+  /** M3（2026-11-30 全量审查）：矩阵在册但无运行时实现的 flag——doctor 标注，避免"开了没效果"误导。 */
+  unimplementedFlags: string[];
 }
 
 export async function collectDoctor(input: {
@@ -18,7 +20,8 @@ export async function collectDoctor(input: {
   circuitStates?: Record<string, string>;
   bridgeHealth?: Record<string, string>;
 }): Promise<DoctorReport> {
-  const flags = computeFlags(input.botFlags, input.hostFlags, input.defs);
+  const defs = input.defs ?? FLAGS;
+  const flags = computeFlags(input.botFlags, input.hostFlags, defs);
   const auditTail = await tailLines(input.auditDir, 5);
   const chainBrokenAt = await verifyChain(input.auditDir);
   return {
@@ -29,6 +32,7 @@ export async function collectDoctor(input: {
       ...(chainBrokenAt === null ? {} : { audit: `哈希链第 ${chainBrokenAt} 行损坏` }),
       ...input.bridgeHealth,
     },
+    unimplementedFlags: UNIMPLEMENTED_FLAGS.filter((id) => defs.some((d) => d.id === id)),
   };
 }
 
