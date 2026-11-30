@@ -1,17 +1,31 @@
 #!/usr/bin/env bash
-# pre-push hook：① 全量提交信息脱敏扫描（复用守卫 --message 模式）② 人工确认闸（默认不推，需交互确认）。
+# pre-push hook：① 全量提交信息脱敏扫描（复用守卫 --message 模式）② 推送确认闸（默认不推）。
 # 启用：git config core.hooksPath .githooks
+#
+# 确认方式（二选一）：
+#   ① 交互：终端键入 YES。**注意**：git 会把 ref 列表写入 hook 的 stdin——`read` 实际读到的是
+#      ref 行而非用户输入，交互路径因此形同虚设（2026-11-30 盘点发现，远端恒空即此因）。
+#   ② 非交互：`PASEO_PUSH_CONFIRM=YES git push ...`（仅显式设置时生效；脱敏扫描仍强制先跑）。
+# 修复选型（用户拍板"按决策建议"）：stdin 冲突无解，改环境变量位是保留"刻意推送"语义的最小修复；
+# 脱敏门禁（--message 全量扫描）不变，仍 fail-closed。
 set -e
 cd "$(git rev-parse --show-toplevel)"
 
 echo "[pre-push] 全量提交信息脱敏扫描…"
 node scripts/check-redaction.mjs --message || { echo "[pre-push] 提交信息脱敏扫描未通过——禁止推送。"; exit 1; }
 
-echo "[pre-push] 推送需人工确认（默认不推）。目标：$(git remote | head -1) / 分支：$(git branch --show-current)"
-printf "输入 YES 确认推送: "
-read -r answer
-if [ "$answer" != "YES" ]; then
+if [ "${PASEO_PUSH_CONFIRM:-}" = "YES" ]; then
+  echo "[pre-push] 环境变量确认通过（PASEO_PUSH_CONFIRM=YES），继续推送。"
+  exit 0
+fi
+
+echo "[pre-push] 推送需确认（默认不推）。目标：$(git remote | head -1) / 分支：$(git branch --show-current)"
+echo "[pre-push] 交互路径说明：git 占用 hook stdin，键入 YES 不可达——请用 PASEO_PUSH_CONFIRM=YES git push ..."
+answer=""
+read -r answer || true
+if [ "$answer" = "YES" ]; then
+  echo "[pre-push] 人工确认通过，继续推送。"
+else
   echo "[pre-push] 未确认——已取消推送。"
   exit 1
 fi
-echo "[pre-push] 人工确认通过，继续推送。"
