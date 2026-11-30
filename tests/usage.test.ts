@@ -133,6 +133,16 @@ test("verdict：五档分支（样本不足 / 失败降级 / 晋级 / 保持 / �
     assert.equal(typeof g.reason, "string");
     assert.ok(g.reason.length > 0);
   }
+  // 稳定机器码：与五档分支一一对应（RPC 只暴露 code，不暴露中文 reason）。
+  assert.equal(byFlag.get("f-low")?.code, "insufficient-samples");
+  assert.equal(byFlag.get("f-fail")?.code, "failures");
+  assert.equal(byFlag.get("f-fail-zero-sample")?.code, "failures");
+  assert.equal(byFlag.get("f-promote")?.code, "promote-retention");
+  assert.equal(byFlag.get("f-keep-hi")?.code, "keep-retention");
+  assert.equal(byFlag.get("f-keep-lo")?.code, "keep-retention");
+  assert.equal(byFlag.get("f-demote")?.code, "demote-retention");
+  // 样本达标但 7 天窗口不可算（retained7d=null）走独立码，不与“样本不足”混用。
+  assert.equal(verdict([{ flag: "f-window", enabledSamples: 8, retained7d: null, triggered: 0, failures: 0, avgLatencyMs: null }])[0]?.code, "insufficient-window");
   assert.deepEqual(verdict([]), []);
 });
 

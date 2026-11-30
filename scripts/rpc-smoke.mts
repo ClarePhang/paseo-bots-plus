@@ -16,7 +16,7 @@ const client = new DaemonClient({
   url: `ws://${lock.listen}/ws`,
   clientId: "bots-plus-rpc-smoke",
   clientType: "cli",
-  appVersion: "0.15.2",
+  appVersion: "0.18.1",
   connectTimeoutMs: 8000,
   localCredential: async () => token,
 });
@@ -49,7 +49,9 @@ await probe("bots-plus", "flags.list", { botId: null }, (r) => `${n(r, "flags")}
 await probe("bots-plus", "approvals.pending", {}, (r) => `${n(r, "cards")} cards`);
 await probe("bots-plus", "audit.tail", { n: 5 }, (r) => `${n(r, "lines")} lines`);
 await probe("bots-plus", "doctor.run", {}, (r) => `${n(r, "flags")} flag rows`);
+await probe("bots-plus", "usage.weekly", {}, (r) => `${n(r, "stats")} stats / ${n(r, "verdicts")} verdicts`);
 await probe("bots-plus", "bots.get", { id: "bot_no_such" }, () => "unexpected", true);
+await probe("bots-plus", "usage.weekly", { week: "not-a-week" }, () => "unexpected", true);
 
 const shadowRunning = process.argv.includes("--shadow");
 if (shadowRunning) {

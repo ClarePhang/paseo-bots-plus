@@ -49,7 +49,8 @@ if (missingInEn.length > 0 || missingInZh.length > 0) {
 
 // 代码引用扫描：client/ 内 t("...")/fmt(t("...")…) 的字面键必须存在（advisor-2 复核 R4：键集一致≠引用全命中，盲绿）。
 import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import ts from "typescript";
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -74,4 +75,57 @@ if (missingUsed.length > 0) {
   process.exit(1);
 }
 
-console.log(`✓ i18n 键集一致：${zhKeys.size} 键（shared/i18n/zh-CN.json ⇄ shared/i18n/en.json）；代码引用 ${used.size} 键全命中`);
+// 硬编码文案扫描（P4·红线⑧）：TS AST 天然跳过注释；JSX 文本 / 可翻译属性 / 普通中文字面量
+// 未走 t() 即红。白名单：名为 keywords 的属性/字段（中英搜索词）与 t("...") 的直接实参。
+const cjk = /[\u4e00-\u9fff]/;
+function insideKeywords(node) {
+  for (let p = node.parent; p; p = p.parent) {
+    if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "keywords") return true;
+    if (ts.isJsxAttribute(p) && ts.isIdentifier(p.name) && p.name.text === "keywords") return true;
+  }
+  return false;
+}
+function insideTCall(node) {
+  const parent = node.parent;
+  return ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === "t" && parent.arguments.includes(node);
+}
+const hardcoded = [];
+for (const file of [...walk(join(repoRoot, "client")), join(repoRoot, "index.client.tsx")]) {
+  const source = readFileSync(file, "utf8");
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const report = (node, kind) => {
+    const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+    const text = node.getText(sf).replace(/\s+/g, " ").slice(0, 80);
+    hardcoded.push(`${relative(repoRoot, file)}:${line + 1}:${character + 1} ${kind} ${text}`);
+  };
+  const visit = (node) => {
+    if (ts.isJsxText(node) && cjk.test(node.text)) {
+      report(node, "JSX文本");
+    } else if (
+      ts.isJsxAttribute(node) &&
+      !(ts.isIdentifier(node.name) && node.name.text === "keywords") &&
+      node.initializer &&
+      ts.isStringLiteral(node.initializer) &&
+      cjk.test(node.initializer.text)
+    ) {
+      report(node, "属性");
+    } else if (
+      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+      cjk.test(node.text) &&
+      !ts.isJsxAttribute(node.parent) &&
+      !insideTCall(node) &&
+      !insideKeywords(node)
+    ) {
+      report(node, "字面量");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+}
+if (hardcoded.length > 0) {
+  for (const line of hardcoded) console.error(`✗ 未翻译文案: ${line}`);
+  console.error(`✗ 未翻译文案 ${hardcoded.length} 处——UI 文案必须走 t()/字典；搜索关键词请用 keywords 属性。`);
+  process.exit(1);
+}
+
+console.log(`✓ i18n 键集一致：${zhKeys.size} 键（shared/i18n/zh-CN.json ⇄ shared/i18n/en.json）；代码引用 ${used.size} 键全命中；未翻译文案 0`);

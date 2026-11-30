@@ -9,7 +9,7 @@
 | bots+ 组件 | 依赖的平台能力 | 版本要求 |
 |---|---|---|
 | F01/F02/F03（registry/executor） | 插件 SDK：`defineSettings`、RPC、`agents.ref().refresh()`、labels、`agents.list` 的 label 过滤（枚举 bot chats） | **≥0.15.2（manifest 下限）**；上游在 0.9.2 验证过同族 API，仅供溯源；实测基线 0.15.3 |
-| F05（scheduler） | **插件自建 tick + daemon client 直连**（读 `paseo.pid`+`local-credential`，沿 paseo-im `server/daemon.ts` 先例）。**PaseoApi 无 schedules 命名空间**（advisor 实证，observatory 代码自证）——v1.1"heartbeats/schedules API"假设作废 | requirements `>=0.15.2 <0.16.0`（对齐 paseo-im 下限；v1.2 原值，§3.13 起 `>=0.16.0 <0.17.0`） |
+| F05（scheduler） | **插件自建 tick + daemon client 直连**（读 `paseo.pid`+`local-credential`，沿 paseo-im `server/daemon.ts` 先例）。**PaseoApi 无 schedules 命名空间**（advisor 实证，observatory 代码自证）——v1.1"heartbeats/schedules API"假设作废 | requirements `>=0.15.2 <0.16.0`（对齐 paseo-im 下限；v1.2 原值，§3.13 演进；2026-11-30 起 `>=0.18.0 <0.19.0`） |
 | F08（提案卡） | timeline row append（pluginTimelineItems feature） | ≥0.11.2（lobby 依赖同级） |
 | F17（observatory 桥） | observatory **版本化只读导出（文件契约 bots-contract/）**（停因/需要处理；v1.4 措辞同步；「导出 RPC」系 v1.2 原措辞——SDK 无插件间 RPC，p0-log 11-11 勘误） | 随其 v2.18.x + `bots-contract/v1`（P0 spike 定稿） |
 | F20（IM 桥） | paseo-im **版本化 target**（携带 sensitiveCheck） | 随其在装版本 + `bots-contract/v1` |
@@ -64,7 +64,7 @@ graph LR
 
 | 风险 | 概率/影响 | 缓解 |
 |---|---|---|
-| R1 平台 API 快速演进（0.15.x 周更） | 高/中 | `requirements.paseo: ">=0.15.2 <0.16.0"`（v1.2 加上界；v1.2 原值，§3.13 起 `>=0.16.0 <0.17.0`）+ 周检 changelog + 最小兼容测试入门禁 |
+| R1 平台 API 快速演进（0.15.x 周更） | 高/中 | `requirements.paseo: ">=0.15.2 <0.16.0"`（v1.2 加上界；v1.2 原值，§3.13 演进；2026-11-30 起 `>=0.18.0 <0.19.0`）+ 周检 changelog + 最小兼容测试入门禁 |
 | R2 34 特性范围失控 | 高/高 | flag 即边界：P3 前不新增清单外特性；每 flag 独立可关 |
 | R3 多 bot token 成本 | 中/中 | token 观测走 observatory 的 provider usage（**非 F15 flag 计数**，v1.2 修正）+ routine 上限/频率下限 |
 | R4 IM 渠道凭据/封号（WhatsApp/微信非官方） | 中/高 | F20 默认 OFF + 渠道白名单 + secret write-only |
@@ -188,10 +188,10 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 **推荐顺序**：F33 spike（OMP 审批语义 go/no-go + relay 三 provider 实证）→ F24 → F25 → 稿二 A → P2b（授权设计先行）→ 稿二 C。
 **批注待办（v1.6）→ ✅ 已落**：`docs/flags.md` 随 F25 `32593e6` 更新——F25 行 metrics=askbot_requested/answered/timeout/perm-wait；F24/F25/F33 关闭后行为列在位（2026-11-12 验收轮 grep 核验）。
 
-### P4（3–5 人日）——固化—— 未启动；前置「weeklyStats 剔除 baseline」✅ 已实现（11-17 复盘复算按该口径跑通——execution 本注记原过时已修）；收口清单含 i18n 完整性、client 纯函数测试、44pt 触控；**timeline 路线已实测 NO-GO 关闭（2026-11-11 spike，design §3.9 v1.5.2）——不再占 P4 工时**；UI 吸收已拆 U 批（不在此批）
+### P4（3–5 人日）——固化—— **进行中：F15 周评审 ✅（2026-11-30，第 25 RPC `usage.weekly` + 设置页 `bots-plus-usage` + 评审提案卡 + bot 详情占位替换；design §3.16）；i18n 硬编码扫描门禁 ✅ + `form-logic.ts` 纯函数测试 ✅（2026-11-30 第二批）；daemon 0.18.1 本机实装 + app.paseo.sh 验收 ✅（四设置页/Bots+ surface 全渲染，RPC 8/8；design §3.13）**，余项=44pt 实机走查 / 发布候选；前置「weeklyStats 剔除 baseline」✅ 已实现（11-17 复盘复算按该口径跑通——execution 本注记原过时已修）；**timeline 路线已实测 NO-GO 关闭（2026-11-11 spike，design §3.9 v1.5.2）——不再占 P4 工时**；UI 吸收已拆 U 批（不在此批）
 
 用量数据（F15）周汇总 → 晋级/降级/裁剪清单提案卡 → 文档（OVERVIEW.md 按 paseo 插件发布契约）→ i18n 完整性 → v0.1 发布候选（npm + registry，requirements 按 §3.7 的 `paseo-plugin.json`）。
-**验收**：TOP 高频特性清单 + 裁剪清单成形；`npm run typecheck && npm test && paseo plugin ls` 全绿。
+**验收**：TOP 高频特性清单 + 裁剪清单成形；`npm run typecheck && npm test && paseo plugin ls` 全绿。**当前进度**：周评审面与「清单成形」已落地（宿主级设置页，含 F15 门控与提案卡）；逐条 flag 的晋级/降级应用仍为人工 `flags.set`；发布候选与实机验收未做。
 
 ### E 批（计划外插补，2026-11-11，commit `55be461`）——插件 UI 面 ✅
 

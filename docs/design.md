@@ -309,8 +309,9 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `teams.*` | P3a | 团队 CRUD 与 roster（F24；**`bots.askBot` RPC 已撤销**——bot 间委派唯一入口=MCP 工具，见 §3.10） |
 | `routines.status` | **P3a 前置** | 例行状态查询（最近 run 结果/consecutiveFailures/circuit；P1 规划项转正，§3.9.2 方案 A 数据源） |
 | `runs.tail` | **P3b 前置（第 17 RPC）** | run 历史尾部只读（§3.9.2 方案 C 数据源；实现后进下方全集锚） |
+| `usage.weekly` | **P4（第 25 RPC）** | F15 宿主级周聚合 + 评审建议（§3.16） |
 
-**RPC 全集（LD-4 校验锚，2026-11-13 实测 24 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）；`learn.capture` P1 未实现、`nightmare.run` P3 未实现——为规划项不计入全集断言）。
+**RPC 全集（LD-4 校验锚，2026-11-30 实测 25 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）；`learn.capture` P1 未实现、`nightmare.run` P3 未实现——为规划项不计入全集断言）。
 
 ### 3.7 工程结构与规范（D9）
 
@@ -320,9 +321,9 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 
 ```text
 $BOTS_PLUS_DIR/
-  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.15.2 <0.16.0" }, "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
+  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.18.0 <0.19.0" }, "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
                            # v1.2：>= 加上界（官方 >= 会接受未来 breaking release）；下限对齐 paseo-im 的 >=0.15.2；
-                           # （v1.2 原值；§3.13 起 >=0.16.0 <0.17.0——daemon 0.16.0 适配）
+                           # （v1.2 原值；§3.13 逐步演进——2026-11-30 起 >=0.18.0 <0.19.0，daemon 0.18.1 实装）
                            # build 字段沿 paseo-im 的 TS 源码发布模式（安装时 npm ci），P0 冒烟验证
   package.json / tsconfig.json / tsconfig.client.json   # 双 tsconfig，沿 paseo-im 模式
   index.client.tsx / index.server.ts                    # 双入口，default export contribute + cleanup
@@ -335,7 +336,7 @@ $BOTS_PLUS_DIR/
   client/                  # bots-screen.tsx（Bots 面板+Bot 详情）/ approvals-screen.tsx / doctor-screen.tsx
                            # flags-settings.tsx（Settings 面）/ use-rpc-poll.ts（E 批实落命名；原规划 bots-panel/bot-detail/doctor-page 已合并整理）
   tests/                   # 顶层 tests/ 目录：*.test.ts（node --test，假传输注入，沿 paseo-im 门禁）
-  locales/                 # en.json / zh-CN.json（i18n 完整性检查入门禁）
+  locales/                 # en.json / zh-CN.json（i18n 完整性检查入门禁：键集/引用/AST 硬编码扫描）
   docs/flags.md            # 34 行全矩阵（P0 产出；母本=flags.md v1.2）
 ```
 
@@ -510,6 +511,8 @@ $BOTS_PLUS_DIR/
 
 **适配实装记录（2026-11-16 spike→实装）**：SDK 双包 0.15.2→**0.16.0**（bots+/paseo-im）；requirements 双仓 `>=0.16.0 <0.17.0`；**type 层零 breaking**（typecheck 0——0.16 的插件进程消息 schema 变化是**运行时形态**：SDK 0.16 组装的进程消息过 0.16 daemon 严格 schema——0.15.2 SDK 组装的旧形态被拒=本次 failed 根因）；双插件 reload running+RPC 冒烟 6/6+320/443 测试全绿。
 
+**0.18.1 适配与本机实装（2026-11-30）**：daemon 升级 0.18.1 后沿用同一程序——SDK 双包 0.16.0→**0.18.1**（与 daemon 内置版本一致），requirements `>=0.18.0 <0.19.0`；**type 层零 breaking**（双 tsconfig typecheck 0；0.18 的 d.ts 差异为新增 API——worktree/notification/process/usage 字段与 AgentMessageReceipt，未改既有签名）。本机 `paseo plugin install <dir>` → `running`；app.paseo.sh 经 relay 配对后 **Bots+ surface + 四个设置页（Flags/Compat/Presets/Usage）全部渲染**；RPC 冒烟 **8/8**（新增 `usage.weekly` 形状 + 非法 week 拒绝）；测试 387/387。**实装暴露并修复 1 处 L3 缺陷**：presets 只在 client `defineSettings`，server 未 `registerSettings` → 预设页恒「预设文档不可用，更改未保存」；`index.server.ts` 补注册（schema 单源 `shared/settings-presets.ts`）。另增第二个 command center 项「用量评审」→ `openSettings("bots-plus-usage")`：目录源插件在 web 端无 registry 详情页，设置屏需要显式入口（settings tab 组同屏可用）。
+
 ### 3.14 P2c：permission question 远程批准（2026-11-16 立项；用户拍板）
 
 > **范围**：F10 审批面挂起的 permission question（omp delegated/chat 写与敏感工具）转发 Telegram 远程批准——复用 P2b outbox/decisions 机制（kind 枚举扩展+读方 permission 分支）。**与 ProposalCard 审批的关键差异**：permission 是**实时挂起**（agent turn 阻塞等待），TTL 必须短（**5 分钟**，超时=维持挂起转人工，决策到达即作废），且关联键=**daemon requestId**（非 cardId）。
@@ -561,3 +564,20 @@ $BOTS_PLUS_DIR/
 **写路径**：`usePresetsSettings` 串行 commit 队列——上游 useBotSettings.commit 同构（写前读 latest revision，冲突 reload 重试 3 次，toast error fail-visible）；bot 详情存预设与设置页删除两个写入面共用同一队列语义，settings revision 乐观锁防互踩。
 
 **i18n**：`presets.*` 键域追加（zh/en 同步，不改既有行）。
+
+### 3.16 F15 周评审面（P4，2026-11-30；用量周汇总 → 评审提案卡）
+
+> **范围**：`server/usage.ts` 既有的 `readWeek/weeklyStats/verdict/currentWeek` 首次获得用户可见出口——宿主级设置页「用量评审」+ 第 25 个 RPC `usage.weekly`。评审是**只读聚合 + 人工结论**，不改 flag、不自动应用。
+
+**为何在设置页而非 bot 详情**：`weeklyStats` 的分母是宿主级 `enabled/disabled` 样本（插件启动基线已剔除）；按 bot 过滤后绝大多数 flag 恒为 `insufficient`。P4 验收的「TOP 高频特性清单 + 裁剪清单」是宿主口径，故设置页为唯一评审面。bot 详情 audit 节只保留一行提示（`bots.usage.settingsHint`），不再承诺「随 ③ 批提供」。
+
+**契约（`usage.weekly`）**：input `{ week?: /^\d{4}-W\d{2}$/ }`（缺省 `currentWeek()`），output `{ week, stats[], verdicts[] }`。`verdicts` 只带稳定机器码 `code`（`failures` / `insufficient-samples` / `insufficient-window` / `promote-retention` / `keep-retention` / `demote-retention`），中文 `reason` 留在服务端供测试/自检，不进契约——文案由 client i18n 渲染。`server/usage.ts` 的 `verdict()` 在同一分支产出 `verdict`、`code`、`reason` 三件套（单源，不二次推导）。
+
+**UI（`client/usage-review.tsx`，addSettingsScreen `bots-plus-usage`）**：
+- 本周概览：`rankByTriggered(stats, 5)`（triggered 降序、flag 升序、零触发剔除），行 hint=判定 + 理由（含留存百分比/失败次数）。
+- 调整建议：`splitVerdicts` 的 promote/demote（`retire` 并入 demote；当前一周期口径不可达），空态 CardNote。
+- 生成评审提案卡：`SettingsSelect` 选真实 bot 作锚点 + `SettingsAction`；F15 关闭、无锚点、无可执行建议或无数据时禁用。正文=晋级/降级 flag 列表 + 样本不足计数 + 「批准仅记录结论，不自动改 flag」注记。
+
+**卡语义**：复用 `approvals.propose`（`kind: "flag-promotion"`）——审计由 propose 内部先写（§5 审计先于动作）；`decide()` 只改卡状态，**不会调用 `flags.set`**。锚点 bot 仅决定卡片的存储归属（`approvals/<botId>/`），避免非法伪 id（`SAFE_ID` 不允许 `__host__` 形态），也不扩 `SAFE_ID`/decisions 契约。
+
+**已知边界**：仅当前 ISO 周（无周切换）；`retire` 需跨两周期，当前不可达；评审不自动晋级/降级——应用动作仍走 `flags.set`（人工）。

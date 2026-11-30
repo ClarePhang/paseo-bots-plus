@@ -29,6 +29,7 @@ import {
   teamsGetRpc,
   teamsListRpc,
   teamsUpdateRpc,
+  usageWeeklyRpc,
 } from "./shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
 import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir, relayStateFile } from "./server/paths.ts";
@@ -56,6 +57,8 @@ import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
 import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
 import { ApprovalService } from "./server/approvals.ts";
+import { currentWeek, verdict, weeklyStats } from "./server/usage.ts";
+import { presetsSettings } from "./shared/settings-presets.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
 
@@ -77,6 +80,9 @@ const botsPlusSettings = defineSettings({
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(botsPlusSettings);
+  // L3 修复（2026-11-30 本机实装发现）：client 的 useSettings(presetsSettings) 需要 server 侧同 id
+  // 注册文档，否则设置页恒 "文档不可用"（client-only defineSettings 不够）。schema 单源 shared。
+  server.registerSettings(presetsSettings);
 
   const hostFlags = () => loadHostFlags(hostFlagsFile);
 
@@ -658,6 +664,17 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(auditTailRpc, async ({ n }) => {
     return { lines: await tailLines(auditDir, n) };
+  });
+
+  // P4·F15 周评审：宿主级只读聚合（无审计/无写路径）；week 缺省=当前 ISO 周。
+  server.handle(usageWeeklyRpc, async ({ week }) => {
+    const target = week ?? currentWeek();
+    const stats = await weeklyStats(usageDir, target);
+    return {
+      week: target,
+      stats,
+      verdicts: verdict(stats).map(({ flag, verdict: v, code }) => ({ flag, verdict: v, code })),
+    };
   });
 
   // ── P1 集成：scheduler（铁律 5：不依赖 App；自建 tick）+ approvals ──

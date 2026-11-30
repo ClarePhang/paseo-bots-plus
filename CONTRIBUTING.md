@@ -6,7 +6,7 @@
 
 - Node ≥ 22.18（项目使用 strip-only 直跑 TS）
 - `npm install`
-- 本地 Paseo daemon（`paseo daemon status` 可达）；0.16.0 语义对齐（见 THIRD_PARTY_NOTICES 上游快照节）
+- 本地 Paseo daemon（`paseo daemon status` 可达）；0.18.1 语义对齐（见 THIRD_PARTY_NOTICES 上游快照节）
 
 ## 门禁（每个 PR 必须全绿）
 

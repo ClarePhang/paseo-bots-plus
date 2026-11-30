@@ -105,31 +105,41 @@ export async function weeklyStats(usageDir: string, week: string): Promise<FlagW
 /** 四档判定（单用户分母告示：样本 <8 → "insufficient"）。 */
 export type Verdict = "promote" | "keep" | "demote" | "retire" | "insufficient";
 
-export function verdict(stats: FlagWeeklyStats[]): Array<{ flag: string; verdict: Verdict; reason: string }> {
+/** 判定理由的稳定机器码：RPC/UI 走此码 + i18n 渲染，避免服务端中文 reason 进入契约。 */
+export type VerdictCode =
+  | "failures"
+  | "insufficient-samples"
+  | "insufficient-window"
+  | "promote-retention"
+  | "keep-retention"
+  | "demote-retention";
+
+export function verdict(stats: FlagWeeklyStats[]): Array<{ flag: string; verdict: Verdict; code: VerdictCode; reason: string }> {
   return stats.map((s) => {
     // 失败证据独立于启用样本（advisor-2 复核 R2：baseline 剔除后默认开 flag 恒 0 样本，
     // 若样本门在前则失败降级永久不可达）——failures 先判，留存/晋级仍只对显式启用样本成立。
     if (s.failures > 0) {
-      return { flag: s.flag, verdict: "demote" as const, reason: `存在 ${s.failures} 次 outcome=fail，降级观察` };
+      return { flag: s.flag, verdict: "demote" as const, code: "failures" as const, reason: `存在 ${s.failures} 次 outcome=fail，降级观察` };
     }
     if (s.enabledSamples < MIN_SAMPLES) {
       return {
         flag: s.flag,
         verdict: "insufficient" as const,
+        code: "insufficient-samples" as const,
         reason: `启用样本 ${s.enabledSamples} < ${MIN_SAMPLES}，单用户分母不足，不下结论（失败证据已在上方前置判定）`,
       };
     }
     if (s.retained7d === null) {
-      return { flag: s.flag, verdict: "insufficient" as const, reason: "7 天窗口启用样本不足，不下结论" };
+      return { flag: s.flag, verdict: "insufficient" as const, code: "insufficient-window" as const, reason: "7 天窗口启用样本不足，不下结论" };
     }
     const pct = Math.round(s.retained7d * 100);
     if (s.retained7d > 0.6) {
-      return { flag: s.flag, verdict: "promote" as const, reason: `7 天持续启用率 ${pct}% > 60%，可晋级默认开` };
+      return { flag: s.flag, verdict: "promote" as const, code: "promote-retention" as const, reason: `7 天持续启用率 ${pct}% > 60%，可晋级默认开` };
     }
     if (s.retained7d >= 0.2) {
-      return { flag: s.flag, verdict: "keep" as const, reason: `7 天持续启用率 ${pct}% 在 20%–60% 区间，保持默认关` };
+      return { flag: s.flag, verdict: "keep" as const, code: "keep-retention" as const, reason: `7 天持续启用率 ${pct}% 在 20%–60% 区间，保持默认关` };
     }
-    return { flag: s.flag, verdict: "demote" as const, reason: `7 天持续启用率 ${pct}% < 20%，降级/标实验` };
+    return { flag: s.flag, verdict: "demote" as const, code: "demote-retention" as const, reason: `7 天持续启用率 ${pct}% < 20%，降级/标实验` };
   });
 }
 

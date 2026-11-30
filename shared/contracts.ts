@@ -196,6 +196,41 @@ export const auditTailRpc = defineRpc({
   output: z.object({ lines: z.array(z.string()) }),
 });
 
+/** ── usage.weekly（P4·F15 周评审：宿主级只读聚合；判定理由走稳定 code，文案由 client i18n 渲染）── */
+const verdictCodeSchema = z.enum([
+  "failures",
+  "insufficient-samples",
+  "insufficient-window",
+  "promote-retention",
+  "keep-retention",
+  "demote-retention",
+]);
+
+export const usageWeeklyRpc = defineRpc({
+  name: "usage.weekly",
+  input: z.object({ week: z.string().regex(/^\d{4}-W\d{2}$/).optional() }).strict(),
+  output: z.object({
+    week: z.string(),
+    stats: z.array(
+      z.object({
+        flag: z.string(),
+        enabledSamples: z.number().int().min(0),
+        retained7d: z.number().min(0).max(1).nullable(),
+        triggered: z.number().int().min(0),
+        failures: z.number().int().min(0),
+        avgLatencyMs: z.number().nullable(),
+      }).strict(),
+    ),
+    verdicts: z.array(
+      z.object({
+        flag: z.string(),
+        verdict: z.enum(["promote", "keep", "demote", "retire", "insufficient"]),
+        code: verdictCodeSchema,
+      }).strict(),
+    ),
+  }).strict(),
+});
+
 /** ── approvals.pending/decide（C⑦：F08 审批表面；SDK PaseoApi 层无 timeline append 面，RPC 即表面）── */
 export const approvalsPendingRpc = defineRpc({
   name: "approvals.pending",

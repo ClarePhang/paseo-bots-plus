@@ -16,7 +16,7 @@ Bots Plus 是 Paseo 的个人 bot 插件：为每个助理 bot 提供专属 work
 
 ## 环境与启用
 
-- Paseo daemon 0.15.2 及以上（0.16.0 以下，见插件 manifest requirements）；Node 22.18 及以上。
+- Paseo daemon 0.18.0 及以上（0.19.0 以下，见插件 manifest requirements）；Node 22.18 及以上。
 - 在 Paseo 的插件入口加载本仓库并启用；Paseo 按 manifest 的 build 步骤安装生产依赖，reload 后侧边栏出现 Bots+ 入口。
 - 最小实机样例为 scripts/seed-window-bot.ts（窗口 bot）：创建 bot_window_probe，provision 专属 workspace 与主聊天，挂一条 daily 08:50 例行，prompt 只要求回复 OK 加当前时间，不调用任何工具；脚本幂等可重跑。验收窗口内该 bot 每日例行运行，作为 scheduler 到 executor 全链的探针，至 2026-11-17 复盘。
 

@@ -917,7 +917,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
                   </Text>
                 ))
               )}
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 6 }}>{t("bots.usage.later")}</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 6 }}>{t("bots.usage.settingsHint")}</Text>
             </View>
           ),
         },

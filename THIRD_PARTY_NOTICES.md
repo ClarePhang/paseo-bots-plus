@@ -58,4 +58,4 @@ SOFTWARE.
 | 项目 | 许可证 | 使用方式 |
 | --- | --- | --- |
 | [paseo-im](https://github.com/ClarePhang/paseo-im) | MIT | 同作者姊妹插件：双插件契约文件通信协议（`bots-contract.ts` 单源）与 `server/daemon.ts` 直连先例；本插件消费其审批卡片/通知链 |
-| Paseo 宿主（[getpaseo/cli](https://www.npmjs.com/package/@getpaseo/cli)） | 见其许可 | 运行时宿主：plugin API（manifest/client/server 布局、`@getpaseo/client` DaemonClient）与本插件 SDK 0.16.0 语义对齐的来源 |
+| Paseo 宿主（[getpaseo/cli](https://www.npmjs.com/package/@getpaseo/cli)） | 见其许可 | 运行时宿主：plugin API（manifest/client/server 布局、`@getpaseo/client` DaemonClient）与本插件 SDK 0.18.1 语义对齐的来源 |

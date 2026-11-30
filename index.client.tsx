@@ -10,6 +10,7 @@ import { DoctorScreen } from "./client/doctor-screen.tsx";
 import { FlagsSettingsScreen } from "./client/flags-settings.tsx";
 import { CompatSettingsScreen } from "./client/compat-settings.tsx";
 import { PresetsSettingsScreen } from "./client/presets-settings.tsx";
+import { UsageReviewScreen } from "./client/usage-review.tsx";
 import { OfficePanel } from "./client/office-panel.tsx";
 import { fmt } from "./client/editors/index.ts";
 
@@ -71,6 +72,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSettingsScreen({ id: "bots-plus-flags", title: t("screen.flags.title"), icon: "Bot", Component: (p) => <FlagsSettingsScreen {...p} client={client} /> }),
     client.addSettingsScreen({ id: "bots-plus-compat", title: t("compat.screen.title"), icon: "Bot", Component: (p) => <CompatSettingsScreen {...p} client={client} /> }),
     client.addSettingsScreen({ id: "bots-plus-presets", title: t("presets.screen.title"), icon: "Bot", Component: (p) => <PresetsSettingsScreen {...p} /> }),
+    client.addSettingsScreen({ id: "bots-plus-usage", title: t("usage.screen.title"), icon: "Bot", Component: (p) => <UsageReviewScreen {...p} client={client} /> }),
     client.addCommandCenterItem({
       id: "bots-plus",
       title: t("command.bots.title"),
@@ -78,6 +80,14 @@ export default function contribute(client: PluginClientContext) {
       context: "global",
       keywords: ["bots", "bot", "routine", "flags", "doctor", "审批", "机器人"],
       onSelect: (context) => context.openScreen({ screenId: "bots" }),
+    }),
+    client.addCommandCenterItem({
+      id: "bots-plus-usage",
+      title: t("usage.screen.title"),
+      icon: "Bot",
+      context: "global",
+      keywords: ["usage", "用量", "review", "评审", "flags"],
+      onSelect: (context) => context.openSettings("bots-plus-usage"),
     }),
     registerOffice(client),
   ];
