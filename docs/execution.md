@@ -9,7 +9,7 @@
 | bots+ 组件 | 依赖的平台能力 | 版本要求 |
 |---|---|---|
 | F01/F02/F03（registry/executor） | 插件 SDK：`defineSettings`、RPC、`agents.ref().refresh()`、labels、`agents.list` 的 label 过滤（枚举 bot chats） | **≥0.15.2（manifest 下限）**；上游在 0.9.2 验证过同族 API，仅供溯源；实测基线 0.15.3 |
-| F05（scheduler） | **插件自建 tick + daemon client 直连**（读 `paseo.pid`+`local-credential`，沿 paseo-im `server/daemon.ts` 先例）。**PaseoApi 无 schedules 命名空间**（advisor 实证，observatory 代码自证）——v1.1"heartbeats/schedules API"假设作废 | requirements `>=0.15.2 <0.16.0`（对齐 paseo-im 下限；v1.2 原值，§3.13 演进；2026-11-30 起 `>=0.18.0 <0.19.0`） |
+| F05（scheduler） | **插件自建 tick + daemon client 直连**（读 `paseo.pid`+`local-credential`，沿 paseo-im `server/daemon.ts` 先例）。**PaseoApi 无 schedules 命名空间**（advisor 实证，observatory 代码自证）——v1.1"heartbeats/schedules API"假设作废 | requirements `>=0.18.0`（2026-12-05 起去上界，宿主加载模式；此前 `>=0.18.0 <0.19.0`，§3.13 演进） |
 | F08（提案卡） | timeline row append（pluginTimelineItems feature） | ≥0.11.2（lobby 依赖同级） |
 | F17（observatory 桥） | observatory **版本化只读导出（文件契约 bots-contract/）**（停因/需要处理；v1.4 措辞同步；「导出 RPC」系 v1.2 原措辞——SDK 无插件间 RPC，p0-log 11-11 勘误） | 随其 v2.18.x + `bots-contract/v1`（P0 spike 定稿） |
 | F20（IM 桥） | paseo-im **版本化 target**（携带 sensitiveCheck） | 随其在装版本 + `bots-contract/v1` |
@@ -64,7 +64,7 @@ graph LR
 
 | 风险 | 概率/影响 | 缓解 |
 |---|---|---|
-| R1 平台 API 快速演进（0.15.x 周更） | 高/中 | `requirements.paseo: ">=0.15.2 <0.16.0"`（v1.2 加上界；v1.2 原值，§3.13 演进；2026-11-30 起 `>=0.18.0 <0.19.0`）+ 周检 changelog + 最小兼容测试入门禁 |
+| R1 平台 API 快速演进（0.15.x 周更） | 高/中 | requirements 去上界（2026-12-05 起 `>=0.18.0`；上界会被 daemon 升级立即拒装）+ **直连宿主加载**（运行时加载 daemon 自带 `@getpaseo/client`，握手恒匹配）+ 安装形态门禁 `tests/install-shape.test.ts` + 周检 changelog |
 | R2 34 特性范围失控 | 高/高 | flag 即边界：P3 前不新增清单外特性；每 flag 独立可关 |
 | R3 多 bot token 成本 | 中/中 | token 观测走 observatory 的 provider usage（**非 F15 flag 计数**，v1.2 修正）+ routine 上限/频率下限 |
 | R4 IM 渠道凭据/封号（WhatsApp/微信非官方） | 中/高 | F20 默认 OFF + 渠道白名单 + secret write-only |

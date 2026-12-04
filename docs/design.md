@@ -322,9 +322,10 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 
 ```text
 $BOTS_PLUS_DIR/
-  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.18.0 <0.19.0" }, "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
+  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.18.0" }, "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
                            # v1.2：>= 加上界（官方 >= 会接受未来 breaking release）；下限对齐 paseo-im 的 >=0.15.2；
-                           # （v1.2 原值；§3.13 逐步演进——2026-11-30 起 >=0.18.0 <0.19.0，daemon 0.18.1 实装）
+                           # 2026-12-05 起去上界（沿 paseo-im 0.19.1 实证：高下载量插件全部只写下界；直连改宿主加载
+                           # server/daemon-client.ts——握手永远匹配运行中 daemon，兼容由门禁 tests/install-shape.test.ts 守护）
                            # build 字段沿 paseo-im 的 TS 源码发布模式（安装时 npm ci），P0 冒烟验证
   package.json / tsconfig.json / tsconfig.client.json   # 双 tsconfig，沿 paseo-im 模式
   index.client.tsx / index.server.ts                    # 双入口，default export contribute + cleanup

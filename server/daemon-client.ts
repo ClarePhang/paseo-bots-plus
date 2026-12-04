@@ -1,20 +1,88 @@
-/** spike② 产物：本地 daemon 直连（paseo.pid + local-credential），沿 paseo-im server/daemon.ts 先例。 */
-import { readFile } from "node:fs/promises";
-import { join, isAbsolute } from "node:path";
-import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+/** 本地 daemon 直连（paseo.pid + local-credential），宿主加载模式（沿 paseo-im server/daemon.ts 先例）。
+ * Paseo 从源码编译插件且仅注入 `@getpaseo/plugin`，因此运行时动态加载宿主自带的
+ * `@getpaseo/client`（永不打包副本，握手永远匹配运行中的 daemon），`appVersion` 取自
+ * 该副本的 manifest；解析不到时连接响亮失败，而不是用过期协议通信。 */
+import { access, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { PaseoApi } from "@getpaseo/client";
 
-function localTarget(listen: string): { url: string; socketPath?: string } {
-  if (listen.startsWith("unix://")) listen = listen.slice(7);
-  if (isAbsolute(listen)) {
-    return { url: `ws+unix://${listen}:/ws`, socketPath: listen };
+interface HostClientModule {
+  createHostClient(
+    connection: string,
+    config: {
+      clientId: string;
+      clientType: string;
+      appVersion: string;
+      localCredential?: () => string | undefined | Promise<string | undefined>;
+      connectTimeoutMs?: number;
+      logger?: { debug?(): void; info?(): void; warn?(): void; error?(): void };
+    },
+  ): { connect(): Promise<void>; close(): Promise<void> };
+}
+
+interface HostApiModule {
+  createPaseoApi(client: unknown): PaseoApi;
+}
+
+/** 宿主锚点：本进程入口（由 @getpaseo/server 拉起），其次 PATH 上的 `paseo`。 */
+export async function installAnchors(
+  env: NodeJS.ProcessEnv = process.env,
+  argv: readonly string[] = process.argv,
+): Promise<string[]> {
+  const anchors: string[] = [];
+  if (argv[1]) anchors.push(argv[1]);
+  for (const directory of (env.PATH ?? "").split(delimiter)) {
+    if (!directory) continue;
+    const candidate = join(directory, "paseo");
+    try {
+      await access(candidate);
+      anchors.push(candidate);
+      break;
+    } catch {
+      // 不在此目录。
+    }
   }
-  const match = /^(?:tcp:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):(\d{1,5})$/.exec(listen);
-  if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) {
-    throw new Error("本地 Paseo daemon 没有可用的回环监听地址");
+  return anchors;
+}
+
+/** 宿主 `@getpaseo/client` 的 node/root 入口及版本。 */
+export async function resolveHostClient(
+  anchors: readonly string[],
+): Promise<{ nodeEntry: string; rootEntry: string; version: string | null }> {
+  for (const anchor of anchors) {
+    const require = createRequire(anchor);
+    let nodeEntry: string;
+    let rootEntry: string;
+    try {
+      nodeEntry = require.resolve("@getpaseo/client/node");
+      rootEntry = require.resolve("@getpaseo/client");
+    } catch {
+      continue;
+    }
+    return { nodeEntry, rootEntry, version: await packageVersion(nodeEntry, "@getpaseo/client") };
   }
-  const host = match[1] === "0.0.0.0" ? "127.0.0.1" : match[1];
-  return { url: `ws://${host}:${match[2]}/ws` };
+  throw new Error("未找到 Paseo 自带的 @getpaseo/client（插件应运行在 Paseo daemon 内，或 PATH 上应有 paseo）");
+}
+
+async function packageVersion(file: string, name: string): Promise<string | null> {
+  let directory = dirname(file);
+  for (let depth = 0; depth < 8; depth += 1) {
+    try {
+      const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as {
+        name?: string;
+        version?: string;
+      };
+      if (manifest.name === name) return manifest.version ?? null;
+    } catch {
+      // 继续向上找。
+    }
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  return null;
 }
 
 export interface DaemonConnection {
@@ -31,12 +99,14 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
   if (!Number.isSafeInteger(lock.pid) || typeof lock.listen !== "string") {
     throw new Error("等待本地 Paseo daemon 监听信息");
   }
-  const target = localTarget(lock.listen);
-  const client = new DaemonClient({
-    url: target.url,
+  const { nodeEntry, rootEntry, version } = await resolveHostClient(await installAnchors());
+  // 动态 import：打包器不处理，Node 以宿主自带副本及其依赖加载。
+  const host = (await import(pathToFileURL(nodeEntry).href)) as HostClientModule;
+  const apiModule = (await import(pathToFileURL(rootEntry).href)) as HostApiModule;
+  const client = host.createHostClient(lock.listen, {
     clientId: "paseo-bots-plus",
     clientType: "cli",
-    appVersion: "0.15.2",
+    appVersion: version ?? "0.0.0",
     connectTimeoutMs: 8000,
     localCredential: async () => {
       const current: { pid?: number; listen?: string } = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8"));
@@ -52,9 +122,8 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
     },
   });
   await client.connect();
-  const api = createPaseoApi(client);
   return {
-    api,
+    api: apiModule.createPaseoApi(client),
     serverId: lock.serverId ?? null,
     close: async () => {
       await client.close();

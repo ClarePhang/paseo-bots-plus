@@ -1,5 +1,5 @@
 import path from "node:path";
-import { FlagDef, FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
+import { type FlagDef, FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
 import { computeFlags } from "./flag-engine.ts";
 import { tailLines, verifyChain } from "./audit.ts";
 

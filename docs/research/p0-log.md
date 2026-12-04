@@ -978,3 +978,17 @@ typecheck 0 / 396 tests / i18n 551 键+未翻译 0（含新盲区检查）/ desi
 
 - F12/F13/F14/F19 → 立为独立接线批（不摘矩阵、不并入收口批），范围与理由记 execution.md「接线批」节；F22/F27/F28/F30–F32/F34 维持未实现标注等决策。
 - self-test.md「视觉层待恢复」随 44pt/LV 通道闭环作废（已标注）。
+## 版本兼容策略改造：去上界 + 宿主加载（2026-12-05；第七批）
+
+> 问题：`requirements.paseo: ">=0.18.0 <0.19.0"` 上界会让 daemon 升级立即拒装（paseo-im 已踩过同一坑）。
+> 调研（本机 21 个已装插件实测 + 参考 agent 5b0df8a8 paseo-im 0.19.1 验收）：高下载量插件**全部只写下界无上界**（`>=0.8.0` 到 `>=0.16.0` 各档），且在 0.19.1 上照常运行——daemon WS 握手协议跨 minor 稳定。两条已验证路径：superagent 打包旧 client（协议稳定所以能跑）；paseo-im 宿主加载（运行时加载 daemon 自带 `@getpaseo/client`，握手恒匹配）。
+
+### 决策（沿 paseo-im 模式）
+1. requirements 去上界：`>=0.18.0 <0.19.0` → `>=0.18.0`。上层兼容职责移交「宿主加载 + 失败响亮报错 + 门禁」。
+2. `server/daemon-client.ts` 改宿主加载（移植 paseo-im `server/daemon.ts`）：`installAnchors`（本进程入口 → PATH 上的 paseo）→ `resolveHostClient`（`createRequire` 解析宿主 `@getpaseo/client/node` + root，manifest 推导 `appVersion`——顺带修掉硬编码 `"0.15.2"`）→ 动态 `import` + `createHostClient`（`parseHostTarget` 覆盖 host:port/unix/绝对路径，原 `localTarget` 删除）。消除 `/internal/daemon-client` 内部路径静态导入。
+3. 生产树零 `@getpaseo/client` 运行时依赖（保持 devDep 仅供 typecheck）；server/shared 链全部 type-only（strip 模式验证）。
+4. 新门禁 `tests/install-shape.test.ts`（6 条）：omit=dev 树（仅注入 plugin+zod）加载 index.server.ts 与 daemon-client.ts；负向护栏证明树确实缺 client；requirements 无上界不变量；client 不入 prod deps；server/shared 链无 client 运行时值导入静态扫描。
+5. 顺带修（门禁要求，语义零变化）：`server/doctor.ts` `import { FlagDef, ... }` → `import { type FlagDef, ... }`——具名类型导入无 inline `type` 修饰时 Node strip 模式链接失败（daemon esbuild 编译掩盖了这一可移植性缺陷）。
+
+### 门禁
+typecheck 0（双 tsconfig）；**402/402** 测试（新增 6）；redaction 通过。实机验收见下批注。

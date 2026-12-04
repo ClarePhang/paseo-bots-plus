@@ -1,0 +1,110 @@
+/** 安装形态门禁：registry/git 安装走 `npm ci --omit=dev`，devDeps（含 @getpaseo/client）不存在，
+ * daemon 运行时仅注入 `@getpaseo/plugin` + zod。本文件模拟该形态加载 server 入口，防止
+ * 对 `@getpaseo/client` 的运行时静态导入回归——直连必须走宿主加载（server/daemon-client.ts，
+ * 沿 paseo-im 先例；版本兼容决策见 docs/research/p0-log.md）。 */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** omit=dev 树：源码复制 + 仅宿主注入包（@getpaseo/plugin + zod）的 node_modules。 */
+async function makeOmitDevTree(): Promise<string> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bots-plus-install-"));
+  await fs.cp(path.join(repo, "index.server.ts"), path.join(root, "index.server.ts"));
+  await fs.cp(path.join(repo, "server"), path.join(root, "server"), { recursive: true });
+  await fs.cp(path.join(repo, "shared"), path.join(root, "shared"), { recursive: true });
+  await fs.mkdir(path.join(root, "node_modules", "@getpaseo"), { recursive: true });
+  await fs.symlink(
+    path.join(repo, "node_modules", "@getpaseo", "plugin"),
+    path.join(root, "node_modules", "@getpaseo", "plugin"),
+  );
+  await fs.symlink(path.join(repo, "node_modules", "zod"), path.join(root, "node_modules", "zod"));
+  return root;
+}
+
+const LOAD_OK = (url: string, probe: string) => `const mod = await import(${JSON.stringify(url)}); ${probe};`;
+
+test("omit=dev 安装形态：server 入口在无 @getpaseo/client 的树上可加载", async () => {
+  const root = await makeOmitDevTree();
+  const url = pathToFileURL(path.join(root, "index.server.ts")).href;
+  const probe = `assert.equal(typeof mod.default, "function")`;
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", LOAD_OK(url, probe)], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  assert.equal(run.status, 0, `加载失败：${run.stderr || run.stdout}`);
+});
+
+test("omit=dev 安装形态：daemon-client 无 @getpaseo/client 运行时静态导入", async () => {
+  const root = await makeOmitDevTree();
+  const url = pathToFileURL(path.join(root, "server", "daemon-client.ts")).href;
+  const probe = [
+    `assert.equal(typeof mod.connectLocalDaemon, "function")`,
+    `assert.equal(typeof mod.resolveHostClient, "function")`,
+    `assert.equal(typeof mod.installAnchors, "function")`,
+    `assert.equal(typeof mod.sharedConnection, "function")`,
+  ].join("; ");
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", LOAD_OK(url, probe)], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  assert.equal(run.status, 0, `加载失败：${run.stderr || run.stdout}`);
+});
+
+test("负向护栏：omit=dev 树确实缺 @getpaseo/client（防假通过）", async () => {
+  const root = await makeOmitDevTree();
+  const code = `try { await import("@getpaseo/client"); process.exit(0); } catch { process.exit(3); }`;
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+    encoding: "utf8",
+    cwd: root,
+    timeout: 30_000,
+  });
+  assert.equal(run.status, 3, "该树上 @getpaseo/client 意外可解析——门禁环境失真，先修环境");
+});
+
+test("requirements 只写下界（无 `<` 上界）——daemon 升级不拒装", async () => {
+  const manifest = JSON.parse(await fs.readFile(path.join(repo, "paseo-plugin.json"), "utf8")) as {
+    requirements?: { paseo?: string };
+  };
+  const req = manifest.requirements?.paseo ?? "";
+  assert.match(req, /^>=/, "requirements.paseo 应为下界语义");
+  assert.doesNotMatch(req, /</, "禁止上界——上层兼容由宿主加载 + 验收保证，上界会让 daemon 升级立即拒装");
+});
+
+test("@getpaseo/client 保持 devDep——生产树永不打包 client 副本", async () => {
+  const pkg = JSON.parse(await fs.readFile(path.join(repo, "package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  assert.equal(pkg.dependencies?.["@getpaseo/client"], undefined);
+  assert.ok(pkg.devDependencies?.["@getpaseo/client"], "typecheck 仍需 client 类型（devDep）");
+});
+
+test("server/shared 链无 @getpaseo/client 运行时值导入（静态扫描护栏）", async () => {
+  const files: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (/\.tsx?$/.test(entry.name)) files.push(full);
+    }
+  };
+  await walk(path.join(repo, "server"));
+  await walk(path.join(repo, "shared"));
+  files.push(path.join(repo, "index.server.ts"));
+  const TYPE_BLOCK = /import\s+type\s*\{[^}]*\}\s*from\s*"[^"]*"\s*;?/g;
+  for (const file of files) {
+    const source = await fs.readFile(file, "utf8");
+    const withoutTypeImports = source.replace(TYPE_BLOCK, "");
+    assert.doesNotMatch(
+      withoutTypeImports,
+      /from\s*["']@getpaseo\/client/,
+      `${path.relative(repo, file)} 存在 @getpaseo/client 运行时导入——改为宿主加载或 type-only`,
+    );
+  }
+});
