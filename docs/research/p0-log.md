@@ -999,3 +999,15 @@ typecheck 0（双 tsconfig）；**402/402** 测试（新增 6）；redaction 通
 - 门禁测试同步收紧：静态扫描升级为**任何形态导入均禁止**（type-only 也算）。
 - 全新安装复验（`rsync 去node_modules → npm ci --omit=dev → plugin add`）：**running / Plugin ready / 无 error**；RPC `bots.list`+`flags.list`(34)+`audit.tail` 通；`bots.create` 落库（审计链有行）；`bots.send` 报 daemon 侧 `agent_request_key_conflict`——**插件自身宿主加载连接已握手并调到 daemon agent API**（若宿主加载失败会报「未找到 Paseo 自带的 @getpaseo/client」，而非到达 daemon）。隔离 daemon 已停、临时目录已清。
 - 门禁：typecheck 0（双 tsconfig）；402/402 测试；redaction 通过。
+## 插件 logo（2026-12-05；第八批）
+
+> 需求：设计插件 logo 并入库应用。调研本机高下载量插件 manifest：`icon` 字段指 512×512 PNG（superagent/trail/lobby），`media` 为商店截图列表。生态视觉惯例：渐变圆角方底 + 白色简洁主图形（trail 实测）。
+
+### 设计与实现
+- 母题：白色极简机器人头（圆眼/口条/侧耳）+ 天线顶端「+」——"bots plus" 单一符号；底 = 蓝→紫三段对角渐变圆角方（r=112），与生态渐变风协调。
+- 生成器 `scripts/make-icon.mjs`（零依赖，node 内置 zlib）：SDF 距离场 + 2× 超采样盒式降采样 + 最小 truecolor PNG 编码（IHDR/IDAT/IEND 手写 CRC）。产物 `assets/icon.png`（512×512，17KB）。
+- 踩坑 2 处：① SDF **并集是 `Math.min`**（形内为负）——首版误用 `Math.max`（交集）导致图形整体消失，靠回读 PNG 像素+插桩定位；② 手写 CRC 表初版循环写错，产物 CRC 非法——补全 chunk CRC 校验脚本验证。
+- 应用：manifest `"icon": "assets/icon.png"`（插件列表/registry 展示）；README 顶部嵌入（128px）。
+
+### 门禁
+typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running（manifest 解析含 icon 字段无拒），rpc-smoke 8/8。

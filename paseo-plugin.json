@@ -8,5 +8,6 @@
   "build": [
     ["npm", "ci", "--omit=dev", "--ignore-scripts"]
   ],
+  "icon": "assets/icon.png",
   "media": []
 }

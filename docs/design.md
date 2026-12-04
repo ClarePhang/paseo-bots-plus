@@ -322,7 +322,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 
 ```text
 $BOTS_PLUS_DIR/
-  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.18.0" }, "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
+  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.18.0" }, "icon": "assets/icon.png", "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
                            # v1.2：>= 加上界（官方 >= 会接受未来 breaking release）；下限对齐 paseo-im 的 >=0.15.2；
                            # 2026-12-05 起去上界（沿 paseo-im 0.19.1 实证：高下载量插件全部只写下界；直连改宿主加载
                            # server/daemon-client.ts——握手永远匹配运行中 daemon，兼容由门禁 tests/install-shape.test.ts 守护）

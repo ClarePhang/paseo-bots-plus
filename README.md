@@ -1,5 +1,9 @@
 # paseo-bots-plus
 
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="Bots Plus logo" />
+</p>
+
 Personal bots for Paseo: flags-first features, routines, memory, approvals, skills/MCP library, and bridges to paseo-im (IM channels) and Agent Observatory (stop-reason watchdog & telemetry).
 
 方案与调研文档：`docs/`（design = 分层架构+设计细节；execution = 批次计划与状态；self-test = 方法论与用例；flags = 特性矩阵运行时权威）与 `docs/research/`（README = 总览+D1–D10 决策；landscape = 调研全景；p0-log = 过程日志；proposals-p3 = 过程稿；sources/ = 证据存档；reference/ = 上游快照索引）。上游 0.2.0 快照：`third_party/paseo-bots@0.2.0/`。
