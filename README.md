@@ -1,7 +1,7 @@
 # paseo-bots-plus
 
 <p align="center">
-  <img src="assets/icon.png" width="128" alt="Bots Plus logo" />
+  <img src="assets/icon.svg" width="128" alt="Bots Plus logo" />
 </p>
 
 Personal bots for Paseo: flags-first features, routines, memory, approvals, skills/MCP library, and bridges to paseo-im (IM channels) and Agent Observatory (stop-reason watchdog & telemetry).

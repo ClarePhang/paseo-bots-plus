@@ -1015,3 +1015,7 @@ typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running�
 - 全部 8 个 UI 图标位（sidebar 行、office header 按钮、office 面板、4 设置屏、2 command center 项）由 Lucide `"Bot"` 换为品牌 icon：`client/logo-icon.tsx` 组件版（`PluginIcon` 的 ComponentType 形态，接收宿主 `{size,color}` 跟随主题着色；与 icon.png 同形——机器人头 + 天线「+」Lucide 线条风）。彩色渐变版仅留 manifest/README。
 - 实机验证（app.paseo.sh，relay 配对通道）：sidebar「Bots+」行 DOM 实锤渲染我们的 SVG（viewBox 24×24 + 特征 path `M9.5 4.5`，9 子节点，无 Lucide class）；插件日志 0 error（注册期无 icon 校验拒绝）。设置屏 tab 列表因 web 会话 relay 配对过期（「插件主机离线」）未截图——同契约字段（typecheck 通过 + Plugin ready），后续走查补验即可。
 - 门禁：typecheck 0 / 402 tests / i18n 551 键 0 未翻译 / design-check LD-3~5 PASS / reload running / rpc-smoke 8/8 / redaction 通过。
+### 矢量母版 assets/icon.svg（2026-12-05，同日续 2）
+- 补齐缺失的 SVG 形态：`make-icon.mjs` 同几何参数双产物——`icon.png`（栅格，manifest icon，已在 0.19.1 实机验证）+ `icon.svg`（矢量母版 1.0KB，README 嵌入与任意尺寸场景）。渐变 `userSpaceOnUse` 对角铺满，眼/口以渐变填充复现 PNG「挖孔透底」观感。
+- 目检验证：SVG 经本机 HTTP 服务在浏览器渲染，与 PNG 逐特征一致（圆角方渐变底/头/耳/天线+/挖孔眼口）。XML well-formed（ElementTree 解析）。
+- manifest icon 保持 PNG 不动（实机已验证；registry 对 svg 的缩略图管线未验证，better-paseo 有 svg 先例但保守起见不动）。UI 内联组件（client/logo-icon.tsx）与两份资产解耦——它是主题色线条变体，不是同一文件的引用。

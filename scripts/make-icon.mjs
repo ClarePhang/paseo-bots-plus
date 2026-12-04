@@ -126,7 +126,36 @@ const png = Buffer.concat([
   chunk("IDAT", deflateSync(raw, { level: 9 })),
   chunk("IEND", Buffer.alloc(0)),
 ]);
-const out = join(dirname(fileURLToPath(import.meta.url)), "..", "assets", "icon.png");
-mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, png);
-console.log(`written ${out} (${(png.length / 1024).toFixed(0)}KB)`);
+const outDir = join(dirname(fileURLToPath(import.meta.url)), "..", "assets");
+mkdirSync(outDir, { recursive: true });
+
+// --- PNG（栅格版，manifest icon 用） ---
+writeFileSync(join(outDir, "icon.png"), png);
+console.log(`written ${join(outDir, "icon.png")} (${(png.length / 1024).toFixed(0)}KB)`);
+
+// --- SVG（矢量母版，与 PNG 同几何参数；README/任意尺寸场景用） ---
+// 渐变 userSpaceOnUse 对角铺满 512；眼/口用渐变填充复现 PNG 的「挖孔透底」观感。
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="0.5" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#g)"/>
+  <g fill="#FFFFFF" stroke="#FFFFFF" stroke-linecap="round">
+    <rect x="156" y="197" width="200" height="150" rx="44" stroke="none"/>
+    <rect x="124" y="257" width="48" height="30" rx="10" stroke="none"/>
+    <rect x="340" y="257" width="48" height="30" rx="10" stroke="none"/>
+    <path d="M256 197 V168" stroke-width="14" fill="none"/>
+    <path d="M234 140 H278" stroke-width="17" fill="none"/>
+    <path d="M256 118 V162" stroke-width="17" fill="none"/>
+  </g>
+  <circle cx="214" cy="268" r="17" fill="url(#g)"/>
+  <circle cx="298" cy="268" r="17" fill="url(#g)"/>
+  <rect x="216" y="309" width="80" height="14" rx="7" fill="url(#g)"/>
+</svg>
+`;
+writeFileSync(join(outDir, "icon.svg"), svg);
+console.log(`written ${join(outDir, "icon.svg")} (${(svg.length / 1024).toFixed(1)}KB)`);
