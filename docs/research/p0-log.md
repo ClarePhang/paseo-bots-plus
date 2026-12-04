@@ -1011,3 +1011,7 @@ typecheck 0（双 tsconfig）；**402/402** 测试（新增 6）；redaction 通
 
 ### 门禁
 typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running（manifest 解析含 icon 字段无拒），rpc-smoke 8/8。
+### logo UI 应用（2026-12-05，同日续）
+- 全部 8 个 UI 图标位（sidebar 行、office header 按钮、office 面板、4 设置屏、2 command center 项）由 Lucide `"Bot"` 换为品牌 icon：`client/logo-icon.tsx` 组件版（`PluginIcon` 的 ComponentType 形态，接收宿主 `{size,color}` 跟随主题着色；与 icon.png 同形——机器人头 + 天线「+」Lucide 线条风）。彩色渐变版仅留 manifest/README。
+- 实机验证（app.paseo.sh，relay 配对通道）：sidebar「Bots+」行 DOM 实锤渲染我们的 SVG（viewBox 24×24 + 特征 path `M9.5 4.5`，9 子节点，无 Lucide class）；插件日志 0 error（注册期无 icon 校验拒绝）。设置屏 tab 列表因 web 会话 relay 配对过期（「插件主机离线」）未截图——同契约字段（typecheck 通过 + Plugin ready），后续走查补验即可。
+- 门禁：typecheck 0 / 402 tests / i18n 551 键 0 未翻译 / design-check LD-3~5 PASS / reload running / rpc-smoke 8/8 / redaction 通过。

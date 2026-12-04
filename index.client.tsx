@@ -13,10 +13,11 @@ import { PresetsSettingsScreen } from "./client/presets-settings.tsx";
 import { UsageReviewScreen } from "./client/usage-review.tsx";
 import { OfficePanel } from "./client/office-panel.tsx";
 import { fmt } from "./client/editors/index.ts";
+import { LogoIcon } from "./client/logo-icon.tsx";
 
 function BotsItem(props: PluginSidebarItemProps) {
   const active = props.currentScreen?.screenId === "bots" || props.currentScreen?.screenId === "bot-detail";
-  return <SidebarRow icon="Bot" label="Bots+" active={active} onPress={() => props.openScreen({ screenId: "bots" })} />;
+  return <SidebarRow icon={LogoIcon} label="Bots+" active={active} onPress={() => props.openScreen({ screenId: "bots" })} />;
 }
 
 /**
@@ -31,7 +32,7 @@ function OfficePanelMount(props: PluginWorkspacePanelProps & { client: PluginCli
       workspaceId,
       button: {
         title: t("office.panel.title"),
-        icon: "Bot",
+        icon: LogoIcon,
         behavior: { kind: "action", onPress: () => client.openPanel("bots-plus-office", { workspaceId }) },
       },
     });
@@ -50,7 +51,7 @@ function registerOffice(client: PluginClientContext): () => void {
   return client.addWorkspacePanel({
     id: "bots-plus-office",
     title: t("office.panel.title"),
-    icon: "Bot",
+    icon: LogoIcon,
     // explorer 侧栏旁的工作室面板；要全宽 surface 另议（v1 不做）。
     locations: ["explorer"],
     Component: (panelProps) => <OfficePanelMount {...panelProps} client={client} />,
@@ -69,14 +70,14 @@ export default function contribute(client: PluginClientContext) {
     client.addScreen({ id: "approvals", title: t("screen.approvals.title"), Component: (p) => <ApprovalsScreen {...p} client={client} /> }),
     client.addScreen({ id: "doctor", title: t("screen.doctor.title"), Component: (p) => <DoctorScreen {...p} client={client} /> }),
     client.addSidebarHeaderItem({ id: "bots", title: "Bots+", Component: BotsItem }),
-    client.addSettingsScreen({ id: "bots-plus-flags", title: t("screen.flags.title"), icon: "Bot", Component: (p) => <FlagsSettingsScreen {...p} client={client} /> }),
-    client.addSettingsScreen({ id: "bots-plus-compat", title: t("compat.screen.title"), icon: "Bot", Component: (p) => <CompatSettingsScreen {...p} client={client} /> }),
-    client.addSettingsScreen({ id: "bots-plus-presets", title: t("presets.screen.title"), icon: "Bot", Component: (p) => <PresetsSettingsScreen {...p} /> }),
-    client.addSettingsScreen({ id: "bots-plus-usage", title: t("usage.screen.title"), icon: "Bot", Component: (p) => <UsageReviewScreen {...p} client={client} /> }),
+    client.addSettingsScreen({ id: "bots-plus-flags", title: t("screen.flags.title"), icon: LogoIcon, Component: (p) => <FlagsSettingsScreen {...p} client={client} /> }),
+    client.addSettingsScreen({ id: "bots-plus-compat", title: t("compat.screen.title"), icon: LogoIcon, Component: (p) => <CompatSettingsScreen {...p} client={client} /> }),
+    client.addSettingsScreen({ id: "bots-plus-presets", title: t("presets.screen.title"), icon: LogoIcon, Component: (p) => <PresetsSettingsScreen {...p} /> }),
+    client.addSettingsScreen({ id: "bots-plus-usage", title: t("usage.screen.title"), icon: LogoIcon, Component: (p) => <UsageReviewScreen {...p} client={client} /> }),
     client.addCommandCenterItem({
       id: "bots-plus",
       title: t("command.bots.title"),
-      icon: "Bot",
+      icon: LogoIcon,
       context: "global",
       keywords: ["bots", "bot", "routine", "flags", "doctor", "审批", "机器人"],
       onSelect: (context) => context.openScreen({ screenId: "bots" }),
@@ -84,7 +85,7 @@ export default function contribute(client: PluginClientContext) {
     client.addCommandCenterItem({
       id: "bots-plus-usage",
       title: t("usage.screen.title"),
-      icon: "Bot",
+      icon: LogoIcon,
       context: "global",
       keywords: ["usage", "用量", "review", "评审", "flags"],
       onSelect: (context) => context.openSettings("bots-plus-usage"),
