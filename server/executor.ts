@@ -1,6 +1,6 @@
 /** walking skeleton 执行器：bot → workspace → primary chat agent（D3 身份模型的运行时投影）。 */
 import { createHash } from "node:crypto";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./paseo-types.ts";
 import { ensureDir } from "./storage.ts";
 import { workspaceDir } from "./paths.ts";
 import { derivePreapproved, knownProvider, safeModeId, projectProviderOptions } from "./policy-gate.ts";

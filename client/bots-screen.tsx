@@ -4,7 +4,7 @@ import { usePaseo } from "@getpaseo/plugin/client";
 import { Icon, Loading, Modal, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
-import type { PaseoProviderSnapshotResult } from "@getpaseo/client";
+import type { PaseoProviderSnapshotResult } from "./host-types.ts";
 import {
   approvalsPendingRpc,
   auditTailRpc,

@@ -1,4 +1,4 @@
-import type { PaseoAgent } from "@getpaseo/client";
+import type { PaseoAgent } from "./host-types.ts";
 import { RUN_STATE_VALUES } from "../shared/contracts.ts";
 import { PROPS, PROP_USES } from "./pixel/props.ts";
 import { FEED_CAP } from "./feed-plan.ts";

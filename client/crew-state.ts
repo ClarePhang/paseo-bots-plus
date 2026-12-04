@@ -1,9 +1,4 @@
-import type {
-  PaseoAgent,
-  PaseoAgentUpdate,
-  PaseoAgentUpdateHandler,
-  PaseoApi,
-} from "@getpaseo/client";
+import type { PaseoAgent, PaseoAgentUpdate, PaseoAgentUpdateHandler, PaseoApi } from "./host-types.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_AFTER_MS, wakeDelay } from "./wake.ts";
 

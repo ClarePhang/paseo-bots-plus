@@ -85,7 +85,10 @@ test("@getpaseo/client 保持 devDep——生产树永不打包 client 副本", 
   assert.ok(pkg.devDependencies?.["@getpaseo/client"], "typecheck 仍需 client 类型（devDep）");
 });
 
-test("server/shared 链无 @getpaseo/client 运行时值导入（静态扫描护栏）", async () => {
+test("server/shared/client 链无任何 @getpaseo/client 导入（type-only 也算）", async () => {
+  // daemon 的 client boundary 构建要求所有导入可解析——omit=dev 树上 client 不是注入包，
+  // 连 import type 都会编译失败（0.19.1 隔离安装实证）。类型一律走本地派生模块
+  // （server/paseo-types.ts / client/host-types.ts）。
   const files: string[] = [];
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
@@ -96,15 +99,14 @@ test("server/shared 链无 @getpaseo/client 运行时值导入（静态扫描护
   };
   await walk(path.join(repo, "server"));
   await walk(path.join(repo, "shared"));
-  files.push(path.join(repo, "index.server.ts"));
-  const TYPE_BLOCK = /import\s+type\s*\{[^}]*\}\s*from\s*"[^"]*"\s*;?/g;
+  await walk(path.join(repo, "client"));
+  files.push(path.join(repo, "index.server.ts"), path.join(repo, "index.client.tsx"));
   for (const file of files) {
     const source = await fs.readFile(file, "utf8");
-    const withoutTypeImports = source.replace(TYPE_BLOCK, "");
     assert.doesNotMatch(
-      withoutTypeImports,
+      source,
       /from\s*["']@getpaseo\/client/,
-      `${path.relative(repo, file)} 存在 @getpaseo/client 运行时导入——改为宿主加载或 type-only`,
+      `${path.relative(repo, file)} 导入了 @getpaseo/client——改走本地派生模块（类型）或宿主加载（运行时）`,
     );
   }
 });

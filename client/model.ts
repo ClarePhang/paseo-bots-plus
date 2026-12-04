@@ -1,4 +1,4 @@
-import type { PaseoAgent } from "@getpaseo/client";
+import type { PaseoAgent } from "./host-types.ts";
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/form-logic.ts";
 

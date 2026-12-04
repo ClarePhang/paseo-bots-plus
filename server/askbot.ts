@@ -7,7 +7,7 @@
  *  - 红线：审计先于动作（askbot.start/finish）；127.0.0.1/token 不入日志（relay 层负责）；插件故障=MCP error 交 asker（铁律 3）。
  */
 import { randomUUID } from "node:crypto";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./paseo-types.ts";
 import {
   BOT_LABEL,
   BOT_ROLE_LABEL,

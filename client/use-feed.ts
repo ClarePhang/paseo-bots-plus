@@ -1,4 +1,4 @@
-import type { PaseoAgent, PaseoAgentUpdate, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgent, PaseoAgentUpdate, PaseoApi } from "./host-types.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hubFor, type FeedHub, type TimelineSource } from "./feed-hub.ts";
 import { FEED_CAP, FEED_RETRY_MS, isWanted, planFeed, type FeedCandidate } from "./feed-plan.ts";

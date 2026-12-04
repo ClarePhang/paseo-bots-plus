@@ -992,3 +992,10 @@ typecheck 0 / 396 tests / i18n 551 键+未翻译 0（含新盲区检查）/ desi
 
 ### 门禁
 typecheck 0（双 tsconfig）；**402/402** 测试（新增 6）；redaction 通过。实机验收见下批注。
+
+### 实机验收（0.19.1 隔离 PASEO_HOME，2026-12-05）
+- 首次全新安装**实测暴露 1 处额外障碍**：daemon 的 esbuild client boundary 构建要求**所有导入可解析（含 `import type`）**——client 6 处 type-only 导入在 omit=dev 树上编译失败（`paseo-plugin-client-runtime-boundary` 插件报 "Could not resolve type dependency"）。这正是 paseo-im 建本地类型派生模块的原因。
+- 修复：`server/paseo-types.ts`（`PaseoApi = PluginHandlerContext["paseo"]`，沿 paseo-im）+ `client/host-types.ts`（`PaseoApi = PluginPaseoApi`；`PaseoAgent` 经 `agents.ref().current()` 派生——注意 `list()` entries 是 `{agent,project}` 包装非快照本体，首版派生走错已被 typecheck 拦截；`PaseoAgentUpdate*` 经 `subscribe` 参数派生；`PaseoProviderSnapshotResult` 经 `providers.snapshot()`）。9 个文件改走本地模块，shipped 代码零 `@getpaseo/client` 导入。
+- 门禁测试同步收紧：静态扫描升级为**任何形态导入均禁止**（type-only 也算）。
+- 全新安装复验（`rsync 去node_modules → npm ci --omit=dev → plugin add`）：**running / Plugin ready / 无 error**；RPC `bots.list`+`flags.list`(34)+`audit.tail` 通；`bots.create` 落库（审计链有行）；`bots.send` 报 daemon 侧 `agent_request_key_conflict`——**插件自身宿主加载连接已握手并调到 daemon agent API**（若宿主加载失败会报「未找到 Paseo 自带的 @getpaseo/client」，而非到达 daemon）。隔离 daemon 已停、临时目录已清。
+- 门禁：typecheck 0（双 tsconfig）；402/402 测试；redaction 通过。
