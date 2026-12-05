@@ -1033,3 +1033,4 @@ typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running�
 - **L5 数字漂移**：README 403（commit 信息写 403 但 diff 实为 402）。
 - **L6 计数**：UI 图标位实为 9（sidebar 1 + header 1 + 面板 1 + 设置屏 4 + command center 2），此前文档/commit 写 8。另 installAnchors 不再首个命中即 break——收集全部 PATH 候选交 resolveHostClient 逐个尝试。
 已核实无问题：PNG 三 chunk CRC、两次生成字节一致、SDK 类型改名会 typecheck 报错（非静默宽化）、sharedConnection/close 语义未变。
+- 复核修复补验：`connectLocalDaemon` 非回环 listen 拒绝测试（ssh://、LAN IP、port 0 三形态在连接前 throw，paseo.pid 篡改防线有测试兜底）；PNG 黑白底合成目检通过（无黑角/晕边）。

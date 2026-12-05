@@ -88,6 +88,15 @@ test("installAnchors：PATH 上的 paseo 符号链接经 realpath 解析（fnm/n
   assert.match(resolved.nodeEntry, /@getpaseo[/\\]client/);
 });
 
+test("connectLocalDaemon：非回环 listen 在连接前拒绝（paseo.pid 篡改防线）", async () => {
+  const { connectLocalDaemon } = await import("../server/daemon-client.ts");
+  for (const listen of ["ssh://evil.example", "10.1.2.3:6767", "0.0.0.0:0"]) {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "bots-plus-listen-"));
+    await fs.writeFile(path.join(root, "paseo.pid"), JSON.stringify({ pid: 12345, listen }));
+    await assert.rejects(connectLocalDaemon(root), /回环/, `listen=${listen} 应被拒绝`);
+  }
+});
+
 test("requirements 只写下界（无 `<` 上界）——daemon 升级不拒装", async () => {
   const manifest = JSON.parse(await fs.readFile(path.join(repo, "paseo-plugin.json"), "utf8")) as {
     requirements?: { paseo?: string };
