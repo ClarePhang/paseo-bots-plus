@@ -2,7 +2,7 @@
  * Paseo 从源码编译插件且仅注入 `@getpaseo/plugin`，因此运行时动态加载宿主自带的
  * `@getpaseo/client`（永不打包副本，握手永远匹配运行中的 daemon），`appVersion` 取自
  * 该副本的 manifest；解析不到时连接响亮失败，而不是用过期协议通信。 */
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,7 +26,10 @@ interface HostApiModule {
   createPaseoApi(client: unknown): PaseoApi;
 }
 
-/** 宿主锚点：本进程入口（由 @getpaseo/server 拉起），其次 PATH 上的 `paseo`。 */
+/** 宿主锚点：本进程入口（daemon 的 plugin-process.js），其次 PATH 上的 `paseo`。
+ * PATH 命中必须 realpath：fnm/nvm/volta 的 paseo 是 symlink，`createRequire` 从
+ * 符号链接所在目录解析 node_modules 会 MODULE_NOT_FOUND（实测），realpath 后才落在
+ * 安装树的真实布局上。 */
 export async function installAnchors(
   env: NodeJS.ProcessEnv = process.env,
   argv: readonly string[] = process.argv,
@@ -38,7 +41,7 @@ export async function installAnchors(
     const candidate = join(directory, "paseo");
     try {
       await access(candidate);
-      anchors.push(candidate);
+      anchors.push(await realpath(candidate));
       break;
     } catch {
       // 不在此目录。

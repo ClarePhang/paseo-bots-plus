@@ -67,6 +67,27 @@ test("负向护栏：omit=dev 树确实缺 @getpaseo/client（防假通过）", 
   assert.equal(run.status, 3, "该树上 @getpaseo/client 意外可解析——门禁环境失真，先修环境");
 });
 
+test("installAnchors：PATH 上的 paseo 符号链接经 realpath 解析（fnm/nvm shim 布局）", async () => {
+  const { installAnchors, resolveHostClient } = await import("../server/daemon-client.ts");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bots-plus-anchor-"));
+  // 真实安装布局：<root>/real/node_modules/@getpaseo/client + <root>/real/bin/paseo
+  const nm = path.join(root, "real", "node_modules", "@getpaseo");
+  await fs.mkdir(nm, { recursive: true });
+  await fs.symlink(path.join(repo, "node_modules", "@getpaseo", "client"), path.join(nm, "client"));
+  const entry = path.join(root, "real", "bin", "paseo");
+  await fs.mkdir(path.dirname(entry), { recursive: true });
+  await fs.writeFile(entry, "#!/usr/bin/env node\n");
+  // PATH 上的 shim：<root>/shim/bin/paseo -> 真实入口（fnm/nvm 形态）
+  const shimDir = path.join(root, "shim", "bin");
+  await fs.mkdir(shimDir, { recursive: true });
+  await fs.symlink(entry, path.join(shimDir, "paseo"));
+
+  const anchors = await installAnchors({ PATH: shimDir }, []);
+  assert.deepEqual(anchors, [await fs.realpath(entry)], "PATH 锚点必须 realpath（symlink 起点会 MODULE_NOT_FOUND）");
+  const resolved = await resolveHostClient(anchors);
+  assert.match(resolved.nodeEntry, /@getpaseo[/\\]client/);
+});
+
 test("requirements 只写下界（无 `<` 上界）——daemon 升级不拒装", async () => {
   const manifest = JSON.parse(await fs.readFile(path.join(repo, "paseo-plugin.json"), "utf8")) as {
     requirements?: { paseo?: string };

@@ -1019,3 +1019,8 @@ typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running�
 - 补齐缺失的 SVG 形态：`make-icon.mjs` 同几何参数双产物——`icon.png`（栅格，manifest icon，已在 0.19.1 实机验证）+ `icon.svg`（矢量母版 1.0KB，README 嵌入与任意尺寸场景）。渐变 `userSpaceOnUse` 对角铺满，眼/口以渐变填充复现 PNG「挖孔透底」观感。
 - 目检验证：SVG 经本机 HTTP 服务在浏览器渲染，与 PNG 逐特征一致（圆角方渐变底/头/耳/天线+/挖孔眼口）。XML well-formed（ElementTree 解析）。
 - manifest icon 保持 PNG 不动（实机已验证；registry 对 svg 的缩略图管线未验证，better-paseo 有 svg 先例但保守起见不动）。UI 内联组件（client/logo-icon.tsx）与两份资产解耦——它是主题色线条变体，不是同一文件的引用。
+### 自审修复（2026-12-05，未推送批 review）
+- **F1（真回归）**：`installAnchors` 移植时丢了 paseo-im 的 `realpath()`。实测：本机 fnm 的 PATH `paseo` 是 symlink，`createRequire(symlink)` → MODULE_NOT_FOUND，realpath 后解析成功。本机验收之所以通过是 argv[1]（daemon 的 plugin-process.js，位于安装树内）先命中——一旦该锚点在其它布局下失效，PATH 回退就是唯一生路。已恢复 realpath + 回归测试（tmp 里造 fnm 形态 symlink shim，断言锚点为 realpath 且 resolveHostClient 可解析）。
+- **F2（文档漂移）**：README 门禁基线 396 → 402 tests（上批新增 6 条时漏更，本轮 403）。
+- 其余自审通过：SVG/PNG 几何逐元素一致；9 处类型重指向均 type-only 且门禁扫描兜底；icon 组件 typecheck 与 SidebarRow 实机 DOM 验证通过；install-shape 门禁负向护栏有效。
+- 门禁：typecheck 0 / **403/403** / redaction 通过。
