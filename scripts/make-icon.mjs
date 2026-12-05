@@ -69,8 +69,9 @@ function glyph(x, y) {
   return [aWhite * (1 - aCut), null];
 }
 
-// --- 渲染：2× 超采样 → 盒式降采样 ---
+// --- 渲染：2× 超采样 → 盒式降采样（按覆盖度累加 alpha，圆角外透明） ---
 const acc = new Float64Array(SIZE * SIZE * 3);
+const cov = new Float64Array(SIZE * SIZE); // alpha 覆盖度累加，圆角外保持 0
 for (let sy = 0; sy < N; sy++) {
   for (let sx = 0; sx < N; sx++) {
     const x = (sx + 0.5) / SS, y = (sy + 0.5) / SS;
@@ -84,15 +85,18 @@ for (let sy = 0; sy < N; sy++) {
     acc[i * 3] += bg * (ga * 255 + (1 - ga) * r);
     acc[i * 3 + 1] += bg * (ga * 255 + (1 - ga) * g);
     acc[i * 3 + 2] += bg * (ga * 255 + (1 - ga) * b);
+    cov[i] += bg;
   }
 }
 const SSS = SS * SS;
 const rgba = Buffer.alloc(SIZE * SIZE * 4);
 for (let i = 0; i < SIZE * SIZE; i++) {
-  rgba[i * 4] = Math.round(acc[i * 3] / SSS);
-  rgba[i * 4 + 1] = Math.round(acc[i * 3 + 1] / SSS);
-  rgba[i * 4 + 2] = Math.round(acc[i * 3 + 2] / SSS);
-  rgba[i * 4 + 3] = 255;
+  const a = cov[i];
+  if (a <= 0) continue; // 圆角外：alpha=0（全透明，避免浅色底出现黑角）
+  rgba[i * 4] = Math.round(acc[i * 3] / a); // 未预乘颜色：按覆盖度归一
+  rgba[i * 4 + 1] = Math.round(acc[i * 3 + 1] / a);
+  rgba[i * 4 + 2] = Math.round(acc[i * 3 + 2] / a);
+  rgba[i * 4 + 3] = Math.round((a / SSS) * 255);
 }
 
 // --- 最小 truecolor PNG 编码（filter 0 + zlib） ---

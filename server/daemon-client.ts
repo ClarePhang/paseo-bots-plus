@@ -4,9 +4,22 @@
  * 该副本的 manifest；解析不到时连接响亮失败，而不是用过期协议通信。 */
 import { access, readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PaseoApi } from "./paseo-types.ts";
+
+const silentLogger = { debug() {}, info() {}, warn() {}, error() {} };
+
+/** 回环校验（原 localTarget 的安全职责保留）：paseo.pid 可被同 home 写入，若被篡改成
+ * ssh:// 或远端主机，local-credential 会发往非本机地址。只接受回环 TCP 与本地 socket。 */
+function assertLocalListen(listen: string): void {
+  const raw = listen.startsWith("unix://") ? listen.slice(7) : listen;
+  if (isAbsolute(raw)) return;
+  const match = /^(?:tcp:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):(\d{1,5})$/.exec(listen);
+  if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) {
+    throw new Error("本地 Paseo daemon 没有可用的回环监听地址");
+  }
+}
 
 interface HostClientModule {
   createHostClient(
@@ -36,13 +49,17 @@ export async function installAnchors(
 ): Promise<string[]> {
   const anchors: string[] = [];
   if (argv[1]) anchors.push(argv[1]);
+  const seen = new Set<string>();
   for (const directory of (env.PATH ?? "").split(delimiter)) {
     if (!directory) continue;
     const candidate = join(directory, "paseo");
     try {
       await access(candidate);
-      anchors.push(await realpath(candidate));
-      break;
+      const resolved = await realpath(candidate);
+      if (!seen.has(resolved)) {
+        seen.add(resolved);
+        anchors.push(resolved);
+      }
     } catch {
       // 不在此目录。
     }
@@ -102,6 +119,7 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
   if (!Number.isSafeInteger(lock.pid) || typeof lock.listen !== "string") {
     throw new Error("等待本地 Paseo daemon 监听信息");
   }
+  assertLocalListen(lock.listen);
   const { nodeEntry, rootEntry, version } = await resolveHostClient(await installAnchors());
   // 动态 import：打包器不处理，Node 以宿主自带副本及其依赖加载。
   const host = (await import(pathToFileURL(nodeEntry).href)) as HostClientModule;
@@ -111,6 +129,7 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
     clientType: "cli",
     appVersion: version ?? "0.0.0",
     connectTimeoutMs: 8000,
+    logger: silentLogger,
     localCredential: async () => {
       const current: { pid?: number; listen?: string } = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8"));
       if (current.pid !== lock.pid || current.listen !== lock.listen) {
@@ -124,7 +143,13 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
       }
     },
   });
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (error) {
+    // 认证/协议失败时释放 transport 与定时器；错误原样抛出（保留 hello.rejected 等诊断信息）。
+    await client.close().catch(() => {});
+    throw error;
+  }
   return {
     api: apiModule.createPaseoApi(client),
     serverId: lock.serverId ?? null,

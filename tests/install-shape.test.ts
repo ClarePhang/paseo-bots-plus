@@ -122,11 +122,13 @@ test("server/shared/client 链无任何 @getpaseo/client 导入（type-only 也�
   await walk(path.join(repo, "shared"));
   await walk(path.join(repo, "client"));
   files.push(path.join(repo, "index.server.ts"), path.join(repo, "index.client.tsx"));
+  // 三种形态全禁：具名 import from、副作用 import、字面量动态 import()
+  const FORBIDDEN = /(?:from\s*["']@getpaseo\/client|import\s*\(\s*["']@getpaseo\/client|import\s*["']@getpaseo\/client)/;
   for (const file of files) {
     const source = await fs.readFile(file, "utf8");
     assert.doesNotMatch(
       source,
-      /from\s*["']@getpaseo\/client/,
+      FORBIDDEN,
       `${path.relative(repo, file)} 导入了 @getpaseo/client——改走本地派生模块（类型）或宿主加载（运行时）`,
     );
   }

@@ -1012,7 +1012,7 @@ typecheck 0（双 tsconfig）；**402/402** 测试（新增 6）；redaction 通
 ### 门禁
 typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running（manifest 解析含 icon 字段无拒），rpc-smoke 8/8。
 ### logo UI 应用（2026-12-05，同日续）
-- 全部 8 个 UI 图标位（sidebar 行、office header 按钮、office 面板、4 设置屏、2 command center 项）由 Lucide `"Bot"` 换为品牌 icon：`client/logo-icon.tsx` 组件版（`PluginIcon` 的 ComponentType 形态，接收宿主 `{size,color}` 跟随主题着色；与 icon.png 同形——机器人头 + 天线「+」Lucide 线条风）。彩色渐变版仅留 manifest/README。
+- 全部 9 个 UI 图标位（sidebar 行、office header 按钮、office 面板、4 设置屏、2 command center 项）由 Lucide `"Bot"` 换为品牌 icon：`client/logo-icon.tsx` 组件版（`PluginIcon` 的 ComponentType 形态，接收宿主 `{size,color}` 跟随主题着色；与 icon.png 同形——机器人头 + 天线「+」Lucide 线条风）。彩色渐变版仅留 manifest/README。
 - 实机验证（app.paseo.sh，relay 配对通道）：sidebar「Bots+」行 DOM 实锤渲染我们的 SVG（viewBox 24×24 + 特征 path `M9.5 4.5`，9 子节点，无 Lucide class）；插件日志 0 error（注册期无 icon 校验拒绝）。设置屏 tab 列表因 web 会话 relay 配对过期（「插件主机离线」）未截图——同契约字段（typecheck 通过 + Plugin ready），后续走查补验即可。
 - 门禁：typecheck 0 / 402 tests / i18n 551 键 0 未翻译 / design-check LD-3~5 PASS / reload running / rpc-smoke 8/8 / redaction 通过。
 ### 矢量母版 assets/icon.svg（2026-12-05，同日续 2）
@@ -1024,3 +1024,12 @@ typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running�
 - **F2（文档漂移）**：README 门禁基线 396 → 402 tests（上批新增 6 条时漏更，本轮 403）。
 - 其余自审通过：SVG/PNG 几何逐元素一致；9 处类型重指向均 type-only 且门禁扫描兜底；icon 组件 typecheck 与 SidebarRow 实机 DOM 验证通过；install-shape 门禁负向护栏有效。
 - 门禁：typecheck 0 / **403/403** / redaction 通过。
+### 独立复核（2026-12-05；subagent 面验 6 commit）
+复核结论：无 Critical；1H/3M/2L 全部成立，已修：
+- **H1 PNG 黑角**：渲染时 `bg<=0` 直接留 0 且 alpha 强制 255 → 圆角外为不透明黑（浅底可见黑角；commit 6b75931 所述"与 SVG 一致"不成立——SVG 角是透明的）。修：按覆盖度累加 alpha 并反预乘颜色；重生成后 opaque 黑像素 **0**、圆角外 alpha 0、中心/耳/天线白、眼为渐变挖孔（逐特征像素验证）。
+- **M2 扫描漏形态**：门禁只匹配 `from "@getpaseo/client"`；补副作用 `import "..."` 与字面量 `import("...")` 两形态。
+- **M3 连接失败残留**：connect 抛错时未 close（transport/定时器泄漏）+ 默认 logger 写 stdout。修：try/catch close 后原样重抛（保留 hello.rejected 等诊断）；logger 换 silentLogger。
+- **M4 回环校验丢失**：删 localTarget 后 `lock.listen` 直传 parseHostTarget 会接受 ssh:// 与远端主机（paseo.pid 被篡改时 credential 可外发）。修：恢复回环白名单校验 `assertLocalListen`（TCP 回环 + 本地 socket，逐个拒绝远端/ssh）。
+- **L5 数字漂移**：README 403（commit 信息写 403 但 diff 实为 402）。
+- **L6 计数**：UI 图标位实为 9（sidebar 1 + header 1 + 面板 1 + 设置屏 4 + command center 2），此前文档/commit 写 8。另 installAnchors 不再首个命中即 break——收集全部 PATH 候选交 resolveHostClient 逐个尝试。
+已核实无问题：PNG 三 chunk CRC、两次生成字节一致、SDK 类型改名会 typecheck 报错（非静默宽化）、sharedConnection/close 语义未变。
