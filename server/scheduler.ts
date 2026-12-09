@@ -452,7 +452,7 @@ export class Scheduler {
       report.skipped++;
       return "stop";
     }
-    const dispatchNow = new Date();
+    const dispatchNow = this.deps.now();
     const preTurnId = this.turnStarts.get(agentKey) ?? null;
     // 原子单飞占位（P2 修复）：check+set 同步完成（无 await 间隔），send 窗口内第二个 dispatch 一律 agent-busy skipped
     this.pendingByAgent.set(agentKey, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras, preTurnId, dispatching: true, sent: false, runTurnId: null });

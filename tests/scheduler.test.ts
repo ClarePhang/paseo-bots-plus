@@ -913,3 +913,25 @@ test("M6：dispatch 后首个新 turn 归属 run——用户 turn 不冒领结�
   assert.equal(rec?.state, "done");
   await h.scheduler.stop();
 });
+
+test("F19 不变量：租约过期 → interrupted + 审计，不隐式重试（崩溃语义）", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick(); // queued→running，等 turn 收尾
+  // 模拟进程崩溃：租约持有超 30min 无人 finalize
+  const sf = stateFileOf(h);
+  const st = JSON.parse(await fs.readFile(sf, "utf8")) as { startedAt: string };
+  st.startedAt = new Date(Date.parse(st.startedAt) - 40 * 60_000).toISOString();
+  await fs.writeFile(sf, JSON.stringify(st));
+  h.setCurrent(AT(9, 45));
+  const report = await h.scheduler.tick();
+  assert.equal(report.toHuman, 1, "孤儿转人工（等显式重试）");
+  assert.equal(report.triggered, 0, "不隐式重试");
+  assert.equal(h.executeCalls.length, 1, "无第二次投递");
+  const state = JSON.parse(await fs.readFile(sf, "utf8")) as { state: string; stopReason: string };
+  assert.equal(state.state, "interrupted");
+  assert.equal(state.stopReason, "lease-expired");
+  const actions = await auditActions(h.auditDir);
+  assert.ok(actions.some((a) => a.action === "scheduler.lease-expired"), "租约过期必须留审计行");
+});

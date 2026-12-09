@@ -1059,3 +1059,9 @@ typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running�
 
 ### 门禁
 docs-only：redaction 通过；typecheck 0 / 404 tests（无代码变更，复跑确认）。
+
+### P1/P2 收尾（同日续）：F13 设计落 design + F19 不变量测试
+- P1（F13 设计）：`design.md` 存储布局后新增「F12/F13 接线设计」节——SKILL.md 存储、双哈希评审门（内容+description）、注入面（bot workspace `.claude/skills/`，宿主 API 开放后切换）、MCP 库（pin/工具描述快照/egress 白名单）、RPC 族与 flag fail-closed 门控。实施仍归接线批。
+- P2（F19 崩溃语义）：新增不变量测试——租约过期 → interrupted + `scheduler.lease-expired` 审计 + 不隐式重试（executeCalls 不增）。**测试暴露真缺陷**：`dispatchNow = new Date()` 用墙钟而租约对账用 `deps.now()`，假时钟下时间基准不一致（生产同为实时无感，但确定性受损）——已改 `this.deps.now()`。
+- F25/F32 的 A2A 对齐结论已在 `landscape-2026-12.md` §4 记录（不引运行时，任务对象/回执语义对齐 Agent Card）。
+- 门禁：typecheck 0 / **405/405** / redaction 通过。
