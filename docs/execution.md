@@ -197,6 +197,8 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 
 F12/F13/F14（library RPC 族 `library.skills.add/review/enable` + `library.mcp.*` + `/learn` 入口；`server/library.ts` 已写零接线）与 F19（Interrupted 显式重试——scheduler 增 retry 入口 + 例行清单重试按钮）立为独立接线批；F22/F27/F28/F30/F31/F32/F34 维持未实现标注（等数据/凭据/试点决策，见 P3b 余量）。理由：摘除破坏 34-flag 矩阵不变量（LD-1/LD-2）与文档面；接线是新 RPC 族（LD-4 集合+契约+client 面），应走独立"实施→审查"循环，不并入收口批。
 
+**2026-12-09 前置拍板（F12/F13 接线形态；依据 `docs/research/landscape-2026-12.md`）**：① F12 存储格式采用 **SKILL.md 目录约定**（AAIF 标准：frontmatter name/description 必填、name 匹配 `^[a-z0-9]+(-[a-z0-9]+)*$` 且等于目录名、description ≤1024）；② 定位改为「**技能库管理 + 评审门**」——安装/选择复用宿主（Paseo 0.20 已有 `agent.skills.*` RPC 与 `config.skills.selection`，但**插件 SDK 未暴露 skills API**），v1 注入按宿主同款目录约定写 bot workspace `.claude/skills/`，宿主暴露 API 后再切；③ 评审门 = SHA-256 内容哈希 + **description 单独哈希**（变更即回待审，防 rug-pull）+ 自然语言注入扫描（VirusTotal：恶意技能 18.5%，其中 62% 不含代码）+ 导入默认关；④ F13 按 MCP 安全清单实现（pin 版本/内容哈希、工具描述快照与变更重审、出站白名单、结构化审计）。
+
 ### E 批（计划外插补，2026-11-11，commit `55be461`）——插件 UI 面 ✅
 
 原计划 P0-P4 无任何 client UI 交付步骤（侧边栏入口全文档零规划）；用户质询后补。四阶段 pipeline：实施→自审查→顾问审查（驳回 5 项：dream apply 缺口/聊天入口缺失/设置页 ScrollView/写路径无确认/轮询残值）→复核全量采纳。交付：UI1-UI4 四屏 + sidebar header item + ⌘K + Settings 面 + memory-write 卡批准→dream.apply 接线（契约下沉 shared，零行为变化）。验证：typecheck 0 / 114/114 / daemon 注册面 19 法实锤 / 审计链完好。详见 p0-log「E 批」节。

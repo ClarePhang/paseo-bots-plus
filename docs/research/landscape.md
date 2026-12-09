@@ -1,5 +1,7 @@
 # 01 · 调研全景（landscape）
 
+> **时效边界**：本文冻结于 2026-11-10；2026-12 增量（技能标准化/持久执行/A2A/MCP 安全/宿主 0.20 技能）见 [`landscape-2026-12.md`](landscape-2026-12.md)，冲突处以补章为准。
+>
 > 引用约定：本文中 §N 指 design 对应节；机制来源的证据全文在 `sources/`（scout-1~4、paseo-plugin-bots-page、local-baseline）。采集日期 2026-11-10。
 
 ## 1. 背景与目标

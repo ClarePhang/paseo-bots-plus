@@ -52,6 +52,8 @@
 | F33 | Paseo 工具注入（编排权；注入名 `bots-plus`） | smart | OFF | **安全敏感**：bot 获得 host 编排权 | bot 无 Paseo 工具（上游默认同） | paseo-bots | — | Paseo 工具调用成功率。**变更仅对新 chat 生效（既有 chat config 已固化）** |
 | F34 | Nightmare 失败复盘（手动 /nightmare） | smart | OFF | 补 /learn 只沉淀成功的缺口；手动触发避免噪音 | 不产出雷区记忆 | DeepSeek v1.1 提案（附录 B） | F04+F17 | Pitfall 被引用次数；触发频率 |
 
+> **接线形态拍板（2026-12-09）**：F12 采用 SKILL.md（AAIF 标准）为存储格式，定位=库管理+评审门（安装/选择复用宿主，插件 SDK 暂无 skills API）；F13 按 MCP 安全清单（描述快照/变更重审/出站白名单）——详见 execution「接线批」节与 `research/landscape-2026-12.md`。
+>
 > **未实现标注（M3，2026-11-30 全量审查）**：F12/F13/F14/F19/F22/F27/F28/F30/F31/F32/F34 矩阵在册但**尚无运行时实现**——开启不产生运行时效果；doctor（`unimplementedFlags`）与设置页标注。F29 头像已实现（client 确定性渲染），语音字段仅存储未消费。
 
 ## requires 依赖边（与 execution §4.2 一致）

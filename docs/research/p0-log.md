@@ -1034,3 +1034,28 @@ typecheck 0 / 402 tests / redaction 通过；主 daemon `plugin reload` running�
 - **L6 计数**：UI 图标位实为 9（sidebar 1 + header 1 + 面板 1 + 设置屏 4 + command center 2），此前文档/commit 写 8。另 installAnchors 不再首个命中即 break——收集全部 PATH 候选交 resolveHostClient 逐个尝试。
 已核实无问题：PNG 三 chunk CRC、两次生成字节一致、SDK 类型改名会 typecheck 报错（非静默宽化）、sharedConnection/close 语义未变。
 - 复核修复补验：`connectLocalDaemon` 非回环 listen 拒绝测试（ssh://、LAN IP、port 0 三形态在连接前 throw，paseo.pid 篡改防线有测试兜底）；PNG 黑白底合成目检通过（无黑角/晕边）。
+## 调研补章 + F12/F13 接线拍板（2026-12-09；第九批）
+
+> 用户触发：「docs/research 复核 调研开源项目 对比 当前实现差距」→「按建议继续」。只读调研 + 文档落盘，无代码变更。
+
+### 复核结论（docs/research）
+- `landscape.md` 冻结于 2026-11-10，缺口：技能标准化（SKILL.md→AAIF）、持久执行引擎（Temporal/Restate/DBOS）、A2A 1.0、MCP 供应链安全事件；样本偏差：12 仓未含主流框架。12 仓机制结论仍有效，不推翻。
+
+### 外部事实（采集 2026-12-09，详见 `landscape-2026-12.md`）
+- Agent Skills：2025-12 开放标准、2026-10 捐入 Linux 基金会 AAIF，70+ 平台/约 100 万技能/2.8 亿安装；VirusTotal 35,878 样本中 6,637 恶意（18.5%），62% 不含代码（自然语言注入）。
+- 持久执行成标配层（Temporal $550M E 轮）；bots+ run-record 租约语义同构，结论不引入引擎。
+- 记忆：mem0/Letta/Zep 路线分化，LoCoMo/LongMemEval 基准互指造假争议；文件式（claude-mem/dream-skill 派）token 效率最优——保持现状。
+- A2A 1.0（签名 Agent Card/任务生命周期，150+ 组织）与 MCP 安全清单（pin/描述哈希/出站白名单）成型。
+
+### 宿主探测（关键事实）
+- 本机 CLI 已至 **0.20.1**（client/plugin/protocol/server 同步）；requirements `>=0.18.0` 覆盖。
+- Paseo 0.20 原生技能：`agent.skills.get_status/reconcile/uninstall/save_selection/import_legacy_selection` RPC + `config.skills.selection={mode:all|custom,skills[]}` + `skillManagement` feature；官方技能 `npx skills add getpaseo/paseo` → 项目 `.claude/skills`。
+- **插件 SDK 0.20.1 未暴露 skills API**（client d.ts / plugin contracts 均无）。
+
+### 落盘
+- 新增 `docs/research/landscape-2026-12.md`（一页补章 + 来源）；`research/README.md` 导航、`landscape.md` 时效边界注记。
+- `execution.md` 接线批补「2026-12-09 前置拍板」：F12=SKILL.md 格式+库管理定位（v1 注入写 bot workspace `.claude/skills/`）+ 评审门（内容哈希+description 哈希+注入扫描+导入默认关）；F13=MCP 安全清单。
+- `docs/flags.md` 未实现标注段补拍板注记。
+
+### 门禁
+docs-only：redaction 通过；typecheck 0 / 404 tests（无代码变更，复跑确认）。
