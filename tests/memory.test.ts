@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  applyIndexIfUnchanged,
   MAX_INDEX_LINES,
   appendJournal,
   ensureMemory,
@@ -104,7 +105,7 @@ test("touchRefs：合并更新既有 key 不丢失，无 .tmp 残留", async () 
   assert.ok(listing.every((f) => !f.includes(".tmp")), `refs 目录残留 tmp: ${listing.join(",")}`);
 });
 
-test("pruneArchive：90 天边界（88 天不归档 / 92 天归档）；refs 无记录视为未引用", async () => {
+test("pruneArchive：90 天边界（88 天不归档 / 92 天归档）；refs 无记录=未追踪，不归档", async () => {
   const { mp } = await tmpMp();
   await ensureMemory(mp);
   const topicsDir = path.join(mp.workspaceDir, "memory", "topics");
@@ -117,11 +118,11 @@ test("pruneArchive：90 天边界（88 天不归档 / 92 天归档）；refs 无
   await touchRefs(mp, ["topics/stale.md"], new Date(now.getTime() - 92 * DAY_MS));
 
   const archived = await pruneArchive(mp, now);
-  assert.deepEqual(archived.sort(), ["orphan.md", "stale.md"]);
+  assert.deepEqual(archived.sort(), ["stale.md"]);
 
   assert.ok(await fs.stat(path.join(topicsDir, "fresh.md")), "88 天文件被误归档");
   assert.equal(await fs.readFile(path.join(archiveDir, "stale.md"), "utf8"), "# stale\n", "归档未保留文件内容");
-  assert.ok(await fs.stat(path.join(archiveDir, "orphan.md")), "无 refs 记录文件未按未引用归档");
+  assert.ok(await fs.stat(path.join(topicsDir, "orphan.md")), "无 refs 记录（未追踪）不得归档");
   await assert.rejects(() => fs.stat(path.join(topicsDir, "stale.md")));
 });
 
@@ -146,4 +147,33 @@ test("writeMemoryIndex：confirm=false 只出 diff 不落盘（含 journal）；
   assert.equal(onDisk, nextLines.slice(0, MAX_INDEX_LINES).join("\n") + "\n");
   assert.equal(await undoLast(mp, 1), true);
   assert.equal(await readMemoryIndex(mp), before, "undo 未恢复 confirm 前内容");
+});
+
+test("并发 CAS：两个 applyIndexIfUnchanged 同 expectedSha → 恰一个 applied、一个 conflict，journal 仅 1 条", async () => {
+  const { mp } = await tmpMp();
+  await ensureMemory(mp);
+  const before = await readMemoryIndex(mp);
+  const sha = sha256(before);
+  const [a, b] = await Promise.all([
+    applyIndexIfUnchanged(mp, ["- A"], sha),
+    applyIndexIfUnchanged(mp, ["- B"], sha),
+  ]);
+  const appliedCount = [a, b].filter((r) => r.applied).length;
+  const conflictCount = [a, b].filter((r) => r.conflict).length;
+  assert.deepEqual([appliedCount, conflictCount], [1, 1], "并发 CAS 必须一胜一负");
+  const journal = (await fs.readFile(mp.journalFile, "utf8")).split("\n").filter(Boolean);
+  assert.equal(journal.length, 1, "journal 不得因并发丢/重条目");
+  const final = await readMemoryIndex(mp);
+  assert.ok(final === "- A\n" || final === "- B\n");
+});
+
+test("并发 touchRefs：不同 key 并行合并不丢键（串行链）", async () => {
+  const { mp } = await tmpMp();
+  await ensureMemory(mp);
+  await Promise.all([
+    touchRefs(mp, ["topics/a.md"], new Date("2026-12-01T00:00:00.000Z")),
+    touchRefs(mp, ["topics/b.md"], new Date("2026-12-02T00:00:00.000Z")),
+  ]);
+  const refs = await readJson<Record<string, string>>(mp.refsFile);
+  assert.deepEqual(Object.keys(refs ?? {}).sort(), ["topics/a.md", "topics/b.md"]);
 });

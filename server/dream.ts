@@ -7,7 +7,7 @@ import path from "node:path";
 import { z } from "zod";
 import { dreamRunResultSchema, dreamApplyResultSchema, type DreamRunResult, type DreamApplyResult } from "../shared/contracts.ts";
 import type { ProposalsPort } from "../shared/ports.ts";
-import { MAX_INDEX_LINES, memoryIndexFile, pruneArchive, readMemoryIndex, writeMemoryIndex, type MemoryPaths } from "./memory.ts";
+import { applyIndexIfUnchanged, MAX_INDEX_LINES, memoryIndexFile, pruneArchive, readMemoryIndex, writeMemoryIndex, type MemoryPaths } from "./memory.ts";
 import { readJson } from "./storage.ts";
 import type { DaemonConnection } from "./daemon-client.ts";
 
@@ -116,10 +116,8 @@ export function dreamMemoryPort(mp: MemoryPaths, now: () => Date = () => new Dat
       return (await writeMemoryIndex(mp, nextLines, false)).diffPreview;
     },
     async applyIndex(nextLines, expectedShasumBefore) {
-      const current = await readMemoryIndex(mp);
-      if (sha256Hex(current) !== expectedShasumBefore) return { applied: false, conflict: true };
-      await writeMemoryIndex(mp, nextLines, true);
-      return { applied: true, conflict: false };
+      // CAS 在 memory 串行链内完成（读 sha → journal → 写回原子化；并发 apply 必有一个 conflict）
+      return applyIndexIfUnchanged(mp, nextLines, expectedShasumBefore);
     },
     async pruneArchive() {
       return pruneArchive(mp, now());
@@ -201,7 +199,10 @@ function proposalBody(input: { botId: string; shasumBefore: string; diff: string
 }
 
 function isStale(referencedAt: string | null, nowMs: number): boolean {
-  const ts = referencedAt !== null ? Date.parse(referencedAt) : Number.NaN;
+  // B①（2026-12-09 审查）：null = 未追踪（refs 尚未接线），不等于过期——
+  // 否则首次 dream 会把全部 topics 列为归档建议（pruneArchive 同口径修正）。
+  if (referencedAt === null) return false;
+  const ts = Date.parse(referencedAt);
   return Number.isNaN(ts) || nowMs - ts > STALE_AFTER_MS;
 }
 

@@ -1160,3 +1160,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **L2** 文档同步（README 37 RPC/426 tests/605 键；design nightmare 状态；execution F31 requires + 接线状态）。
 - **L3** daemon-client 注释澄清 0.0.0.0/[::] 语义。
 - 测试：+F09 kill-switch、归档 revision 拒绝更新；**426/426**；实机 F24 off → teams.list 拒绝、F08 on 放行。
+
+## 记忆并发与归档语义修复（2026-12-09；问题 1 展开）
+- **排查结论**：journal 唯一写路径=dream.apply；`touchRefs`/`undoLast` 零生产调用方（记忆注入/撤销面未接线）；`isStale(null)=true` 且 refs 恒空 → 首次 dream.apply 会把**全部 topics 归档**（High，被 F26 默认关掩盖）。
+- **修复 A（并发）**：memory.ts 增 per-bot 串行链（journal/refs RMW 全包）；新增 `applyIndexIfUnchanged`——CAS（sha 校验+journal+写回）在同一链内，并发 dream.apply 必一胜一 conflict；dream 适配器改走该 API。
+- **修复 B①（语义）**：`isStale(null)=false`、`pruneArchive` 跳过无 refs 记录（未追踪≠过期），防误归档；真正的 90 天语义待记忆注入接 `touchRefs` 后再启用（F04 读/撤销面单独立项）。
+- 测试：并发 CAS（1 applied + 1 conflict、journal 恰 1 条）、并发 touchRefs 合并、prune 语义更新；**428/428**。
+- 门禁：typecheck 0 / LD-1~5 / redaction 通过 / reload running / rpc-smoke 8。

@@ -16,6 +16,17 @@ const DIFF_CONTEXT = 3;
 /** workspace 内记忆子目录（数据面，bot 可编辑）。 */
 const MEMORY_DIR = "memory";
 
+/** 进程内 per-bot 串行链：journal/refs 均为 read-modify-write，并发写会丢条目
+ * （沿 teams.ts / library.ts 先例；插件为单实例，reload 换进程后旧链自然释放）。 */
+const chains = new Map<string, Promise<unknown>>();
+function serialized<T>(mp: MemoryPaths, fn: () => Promise<T>): Promise<T> {
+  const key = mp.journalFile;
+  const prev = chains.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  chains.set(key, next.then(() => undefined, () => undefined));
+  return next;
+}
+
 export interface MemoryPaths {
   /** bot workspace cwd（数据面，bot 可编辑）。 */
   workspaceDir: string;
@@ -112,6 +123,11 @@ async function readJournalLines(mp: MemoryPaths): Promise<string[]> {
 
 /** journal 追加一条（before 全文 + sha 完整性校验），超 KEEP=200 裁掉最旧。 */
 export async function appendJournal(mp: MemoryPaths, entry: JournalEntry): Promise<void> {
+  return serialized(mp, () => appendJournalUnlocked(mp, entry));
+}
+
+/** 串行链内版本（writeIndexLocked 调用，避免嵌套等待同一链）。 */
+async function appendJournalUnlocked(mp: MemoryPaths, entry: JournalEntry): Promise<void> {
   const actualSha = sha256Hex(entry.before);
   if (actualSha !== entry.beforeSha256) {
     throw new Error(`appendJournal：beforeSha256 与 before 不一致（${entry.beforeSha256} ≠ ${actualSha}）`);
@@ -149,6 +165,10 @@ function parseUndoable(line: string): UndoableEntry | null {
 
 /** 从 journal 倒序回滚最近 n 次变更（F04 undo）：恢复每条 before 全文并弹出已消费快照；无可用快照返回 false。 */
 export async function undoLast(mp: MemoryPaths, n = 1): Promise<boolean> {
+  return serialized(mp, () => undoLastUnlocked(mp, n));
+}
+
+async function undoLastUnlocked(mp: MemoryPaths, n: number): Promise<boolean> {
   const budget = Math.max(0, Math.floor(n));
   const lines = await readJournalLines(mp);
   if (budget === 0 || lines.length === 0) return false;
@@ -171,15 +191,24 @@ export async function undoLast(mp: MemoryPaths, n = 1): Promise<boolean> {
 /** memory 注入/读取时更新 lastReferencedAt（控制面 refs 原子合并写；keys 为 memory/ 相对路径）。 */
 export async function touchRefs(mp: MemoryPaths, keys: string[], now: Date): Promise<void> {
   if (keys.length === 0) return;
-  const refs = (await readJson<Record<string, string>>(mp.refsFile)) ?? {};
-  for (const key of keys) {
-    refs[key] = now.toISOString();
-  }
-  await writeJsonAtomic(mp.refsFile, refs);
+  return serialized(mp, async () => {
+    const refs = (await readJson<Record<string, string>>(mp.refsFile)) ?? {};
+    for (const key of keys) {
+      refs[key] = now.toISOString();
+    }
+    await writeJsonAtomic(mp.refsFile, refs);
+  });
 }
 
 /** Prune/Index：topics/*.md 中 lastReferencedAt 早于 90 天（含 refs 无记录=未引用）→ 移入 memory/archive/（保留文件），返回归档清单。 */
 export async function pruneArchive(mp: MemoryPaths, now: Date): Promise<string[]> {
+  return serialized(mp, () => pruneArchiveUnlocked(mp, now));
+}
+
+/** 90 天归档。B① 语义修正：refs 无记录 = **未追踪**（不是未引用）→ 不归档。
+ * 记忆注入面接通、touchRefs 有真实调用点之前，"无记录"不能当作"过期"——否则首次
+ * dream.apply 会把全部 topics 归档（2026-12-09 全量审查发现）。 */
+async function pruneArchiveUnlocked(mp: MemoryPaths, now: Date): Promise<string[]> {
   const topicsDir = path.join(mp.workspaceDir, MEMORY_DIR, "topics");
   const archiveDir = path.join(mp.workspaceDir, MEMORY_DIR, "archive");
   const names = await fs.readdir(topicsDir).catch(() => [] as string[]);
@@ -187,8 +216,10 @@ export async function pruneArchive(mp: MemoryPaths, now: Date): Promise<string[]
   const archived: string[] = [];
   for (const name of names) {
     if (!name.endsWith(".md")) continue;
-    const referencedAt = refs[`topics/${name}`] !== undefined ? Date.parse(refs[`topics/${name}`]) : Number.NaN;
-    if (!Number.isNaN(referencedAt) && now.getTime() - referencedAt <= ARCHIVE_AFTER_MS) continue;
+    const raw = refs[`topics/${name}`];
+    if (raw === undefined) continue; // 未追踪：保持现状（安全默认）
+    const referencedAt = Date.parse(raw);
+    if (Number.isNaN(referencedAt) || now.getTime() - referencedAt <= ARCHIVE_AFTER_MS) continue;
     await ensureDir(archiveDir);
     let dest = path.join(archiveDir, name);
     if (await pathExists(dest)) {
@@ -289,14 +320,43 @@ export async function writeMemoryIndex(
   if (!confirm) {
     return { diffPreview, applied: false };
   }
-  await appendJournal(mp, {
-    ts: nowIso(),
-    kind: "memory-index",
-    summary: `MEMORY.md 重建：${currentLines.length} 行 → ${next.length} 行（≤${MAX_INDEX_LINES} 截断）`,
-    beforeSha256: sha256Hex(current),
-    before: current,
-    file: memoryIndexFile(mp),
+  // 写入走串行链（锁内重读 current，防止预览到写入之间的并发漂移）
+  return serialized(mp, async () => {
+    const latest = await readMemoryIndex(mp);
+    const latestLines = toLines(latest);
+    await appendJournalUnlocked(mp, {
+      ts: nowIso(),
+      kind: "memory-index",
+      summary: `MEMORY.md 重建：${latestLines.length} 行 → ${next.length} 行（≤${MAX_INDEX_LINES} 截断）`,
+      beforeSha256: sha256Hex(latest),
+      before: latest,
+      file: memoryIndexFile(mp),
+    });
+    await writeTextAtomic(memoryIndexFile(mp), nextContent);
+    return { diffPreview, applied: true };
   });
-  await writeTextAtomic(memoryIndexFile(mp), nextContent);
-  return { diffPreview, applied: true };
+}
+
+/** dream.apply 的 CAS 写回：sha 校验与写入在同一串行链内（并发 apply 必有一个 conflict）。 */
+export async function applyIndexIfUnchanged(
+  mp: MemoryPaths,
+  nextLines: string[],
+  expectedShasumBefore: string,
+): Promise<{ applied: boolean; conflict: boolean }> {
+  return serialized(mp, async () => {
+    const current = await readMemoryIndex(mp);
+    if (sha256Hex(current) !== expectedShasumBefore) return { applied: false, conflict: true };
+    const next = nextLines.slice(0, MAX_INDEX_LINES);
+    const nextContent = next.length === 0 ? "" : next.join("\n") + "\n";
+    await appendJournalUnlocked(mp, {
+      ts: nowIso(),
+      kind: "memory-index",
+      summary: `MEMORY.md 重建：${toLines(current).length} 行 → ${next.length} 行（≤${MAX_INDEX_LINES} 截断）`,
+      beforeSha256: sha256Hex(current),
+      before: current,
+      file: memoryIndexFile(mp),
+    });
+    await writeTextAtomic(memoryIndexFile(mp), nextContent);
+    return { applied: true, conflict: false };
+  });
 }

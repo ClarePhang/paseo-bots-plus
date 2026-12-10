@@ -173,8 +173,9 @@ test("runDream 四阶段流水：合并重复+相对日期转绝对，产出提�
   assert.equal(result.shasumBefore, sha256(OLD_INDEX));
   assert.ok(result.diff !== "", "应有非空 diff");
   assert.deepEqual(result.nextIndexLines, MERGED_INDEX.replace(/\n$/, "").split("\n"));
-  // Prune：b.md 100 天未引用 + c.md 无记录=未引用 → 归档建议；a.md 新鲜不在列。
-  assert.ok(result.pruneSuggestions.includes("b.md") && result.pruneSuggestions.includes("c.md"));
+  // Prune：b.md 100 天未引用 → 归档建议；a.md 新鲜、c.md 无记录（未追踪）都不在列。
+  assert.ok(result.pruneSuggestions.includes("b.md"));
+  assert.ok(!result.pruneSuggestions.includes("c.md"), "无 refs 记录=未追踪，不得建议归档");
   assert.ok(!result.pruneSuggestions.includes("a.md"));
 
   // 提案卡：memory-write + diff/shasum 入卡体。
@@ -401,7 +402,13 @@ test("applyDream 归档-only 卡（C⑦ L10 修复回归）：只归档不写索
 });
 
 test("applyDream nextIndexLines=[] 边界：不写索引、走归档路径", async () => {
-  const h = makeHarness({ index: OLD_INDEX, topics: { "a.md": "x" }, modelReply: OLD_INDEX });
+  // B①：无 refs=未追踪不再产出归档建议——给 a.md 一个 100 天前的 refs 让 runDream 出卡
+  const h = makeHarness({
+    index: OLD_INDEX,
+    topics: { "a.md": "x" },
+    refs: { "topics/a.md": new Date(NOW.getTime() - 100 * DAY_MS).toISOString() },
+    modelReply: OLD_INDEX,
+  });
   const run = await runDream(h.deps);
   const entry = h.cards.find((c) => c.cardId === run.cardId)!;
   entry.status = "approved";
