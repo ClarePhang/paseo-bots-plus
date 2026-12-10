@@ -37,6 +37,7 @@ import {
   teamsArchiveRpc,
   teamsCreateRpc,
   teamsGetRpc,
+  teamsImportPackRpc,
   teamsListRpc,
   teamsUpdateRpc,
   usageWeeklyRpc,
@@ -69,6 +70,7 @@ import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord
 import { ApprovalService } from "./server/approvals.ts";
 import { currentWeek, verdict, weeklyStats } from "./server/usage.ts";
 import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, materializeSkills, reviewSkill } from "./server/library.ts";
+import { parseTeamPack } from "./server/team-pack.ts";
 import { addMcp, listMcp, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
 
@@ -712,6 +714,27 @@ export default function contribute(server: PluginServerContext) {
     return auditMutation("library.mcp.enable", { id, enabled }, async () => ({
       server: await setMcpEnabled(libraryDir, id, enabled),
     }));
+  });
+
+  // ── teams.import（F31 团队包）：全量预校验后一次性创建；flags={} + channels={} 强制 ──
+  server.handle(teamsImportPackRpc, async ({ json }) => {
+    const host = await hostFlags();
+    const f31 = computeFlags({}, host).find((f) => f.id === "F31")?.effective ?? false;
+    if (!f31) throw new Error("F31 未启用：团队包导入 fail-closed（开启后重试）");
+    const now = new Date().toISOString();
+    const pack = parseTeamPack(json, now);
+    // 预校验：全部 id 不得与现有 bot/team 冲突（整体拒绝，不留半成品）
+    for (const bot of pack.bots) {
+      if (await getBot(registryDir, bot.id, host)) throw new Error(`bot 已存在：${bot.id}`);
+    }
+    if ((await readTeamsSafe(dataRoot)).teams.some((team) => team.id === pack.team.id && team.archivedAt === null)) {
+      throw new Error(`team 已存在：${pack.team.id}`);
+    }
+    return auditMutation("teams.import", { teamId: pack.team.id, botIds: pack.bots.map((b) => b.id) }, async () => {
+      for (const bot of pack.bots) await createBot(registryDir, bot);
+      await createTeam(dataRoot, pack.team);
+      return { teamId: pack.team.id, botIds: pack.bots.map((b) => b.id) };
+    });
   });
 
   // ── routines.retry（F19 显式重试）：仅 interrupted；bot 生效值门控 + 审计双行 ──

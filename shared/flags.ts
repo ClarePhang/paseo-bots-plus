@@ -57,7 +57,8 @@ export const FLAG_BY_ID = new Map(FLAGS.map((f) => [f.id, f]));
  *  F29 头像已实现（client 确定性渲染）故不入列；语音字段仅存储未消费，随 F29 落地注记跟进。 */
 export const UNIMPLEMENTED_FLAGS: readonly string[] = [
   // 2026-12-09：F12/F13/F14 已接线（library.*）；F19 已接线（routines.retry 显式重试）
-  "F22", "F27", "F28", "F30", "F31", "F32", "F34",
+  // 2026-12-09：F31 已接线（teams.import 团队包）
+  "F22", "F27", "F28", "F30", "F32", "F34",
 ];
 
 /** 生效闭包（v1.3）：effective = requested && 所有 requires 的 effective。未满足 → 不生效（doctor 报 requiresUnmet）。 */

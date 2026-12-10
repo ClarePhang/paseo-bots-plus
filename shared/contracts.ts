@@ -314,6 +314,13 @@ export const dreamApplyRpc = defineRpc({
   output: dreamApplyResultSchema,
 });
 
+/** ── teams.import（F31 团队包单文件导入；requires F12）── */
+export const teamsImportPackRpc = defineRpc({
+  name: "teams.import",
+  input: z.object({ json: z.string().min(2).max(256 * 1024) }).strict(),
+  output: z.object({ teamId: z.string(), botIds: z.array(z.string()) }),
+});
+
 /** ── library.skills.*（F12/F14 技能库；接线批 2026-12-09）── */
 const skillOriginSchema = z.enum(["manual", "import", "learn"]);
 const skillIdSchema = z.string().max(64).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);

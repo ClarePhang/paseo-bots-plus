@@ -1113,3 +1113,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - UI：office 运行明细卡（`client/office-panel.tsx`）interrupted 行显示「重试此运行」，成功即刷新明细；i18n 584 键。
 - 测试：interrupted→重放成功（executeCalls 2 + 审计行）、重放后 running 再拒、未知 routine 拒绝。
 - 门禁：typecheck 0 / **417/417** / design-check LD-1~5（35 rpc）/ i18n 584 键 0 未翻译 / redaction 通过 / reload running / rpc-smoke 8。
+
+## F31 接线：团队包单文件导入（2026-12-09，同日续 3）
+- `server/team-pack.ts`：`bots-plus-team-pack` v1 解析——team + bots[] 自包含校验（memberIds 唯一/lead∈成员/bots 数一致）；每个 bot 过 `botSchemaWithIronLaws` 后强制 `flags={}`、`channels={}`（剥渠道密钥）、workspace/chat 运行态清空、archived/pinned 复位、时间戳重写。
+- RPC `teams.import`（36 法）：F31 host 生效值门控 + `auditMutation` 双行；创建前全量 id 冲突预检（整体拒绝，不留半成品）。
+- UI：Teams 区新增「导入团队包（F31）」卡片（JSON 文本域 + 导入按钮，toast 报告 teamId/bot 数）；i18n 591 键。
+- 测试：解析/剥密钥/自包含拒绝/铁律 2 拒绝/端到端创建（registry + teams roster 校验）。
+- 门禁：typecheck 0 / 420/420 / design-check LD-1~5（36 rpc）/ i18n 591 键 / redaction 通过 / reload running / rpc-smoke 8。

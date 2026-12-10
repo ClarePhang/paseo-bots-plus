@@ -582,5 +582,12 @@
   "library.add.busy": "提交中…",
   "library.toast.added": "已加入，待评审",
   "office.board.detail.retry": "重试此运行",
-  "office.board.detail.retrying": "重试中…"
+  "office.board.detail.retrying": "重试中…",
+  "teams.import.title": "导入团队包（F31）",
+  "teams.import.info": "单文件 JSON（bots-plus-team-pack v1）：导入后 bot 的 flags 全关、渠道密钥剥离、运行态清空，需逐个评审后再启用。",
+  "teams.import.label": "团队包 JSON",
+  "teams.import.placeholder": "{\"format\":\"bots-plus-team-pack\",\"version\":1,\"team\":{…},\"bots\":[…]}",
+  "teams.import.action": "导入",
+  "teams.import.busy": "导入中…",
+  "teams.import.toast": "已导入团队 {teamId}（{count} 个 bot）"
 }

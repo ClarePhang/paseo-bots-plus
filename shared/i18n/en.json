@@ -582,5 +582,12 @@
   "library.add.busy": "Submitting...",
   "library.toast.added": "Added, pending review",
   "office.board.detail.retry": "Retry this run",
-  "office.board.detail.retrying": "Retrying..."
+  "office.board.detail.retrying": "Retrying...",
+  "teams.import.title": "Import team pack (F31)",
+  "teams.import.info": "Single-file JSON (bots-plus-team-pack v1): imported bots get all flags off, channel secrets stripped and runtime state cleared; review and enable them individually.",
+  "teams.import.label": "Team pack JSON",
+  "teams.import.placeholder": "{\"format\":\"bots-plus-team-pack\",\"version\":1,\"team\":{...},\"bots\":[...]}",
+  "teams.import.action": "Import",
+  "teams.import.busy": "Importing...",
+  "teams.import.toast": "Imported team {teamId} ({count} bots)"
 }

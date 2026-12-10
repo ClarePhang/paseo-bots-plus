@@ -16,7 +16,7 @@ import { Pressable, Text, View } from "react-native";
 import { Loading, Modal, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { teamsArchiveRpc, teamsCreateRpc, teamsListRpc, teamsUpdateRpc, botsListRpc } from "../shared/contracts.ts";
+import { teamsArchiveRpc, teamsCreateRpc, teamsImportPackRpc, teamsListRpc, teamsUpdateRpc, botsListRpc } from "../shared/contracts.ts";
 import type { Team } from "../shared/teams-schema.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
@@ -61,6 +61,9 @@ export function TeamsSection({ theme, client, bots }: {
   const [form, setForm] = useState<TeamForm | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // F31 团队包导入（requires F12；服务端 fail-closed）
+  const [importJson, setImportJson] = useState("");
+  const [importing, setImporting] = useState(false);
   const leadOptions = useMemo<PickerOption[]>(() => {
     const options = candidates.map((bot) => ({ value: bot.id, label: bot.label, note: bot.id }));
     // T2：现任 lead（可能已归档）保留为可选项——否则含归档 lead 的团队无从替换 lead。
@@ -193,6 +196,21 @@ export function TeamsSection({ theme, client, bots }: {
     });
   }
 
+  async function importPack() {
+    if (importing || !importJson.trim()) return;
+    setImporting(true);
+    try {
+      const result = await client.rpc(teamsImportPackRpc, { json: importJson });
+      toast.show(fmt(t("teams.import.toast"), { teamId: result.teamId, count: String(result.botIds.length) }), { variant: "success" });
+      setImportJson("");
+      teamsPoll.refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setImporting(false);
+    }
+  }
+
   const membersInvalid = form !== null && (form.draft.memberIds.length < 1 || form.draft.memberIds.length > 20);
   const formInvalid = form === null || teamFormError(form.draft, { skipId: !form.create }) !== null;
   const pickerTexts = useMemo(
@@ -220,6 +238,34 @@ export function TeamsSection({ theme, client, bots }: {
         <View style={{ paddingHorizontal: 16, paddingVertical: 16, gap: 8 }}>
           <SheetActions>
             <Button colors={colors} label={t("teams.add")} icon="Plus" variant="outline" disabled={busy} onPress={openCreate} />
+          </SheetActions>
+        </View>
+      </SettingsCard>
+      <SettingsCard>
+        <View style={{ padding: 16, gap: 8 }}>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t("teams.import.title")}</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("teams.import.info")}</Text>
+          <TextAreaField
+            colors={colors}
+            label={t("teams.import.label")}
+            value={importJson}
+            onChangeText={setImportJson}
+            minHeight={120}
+            monospace
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={t("teams.import.placeholder")}
+            editable={!importing}
+          />
+          <SheetActions>
+            <Button
+              colors={colors}
+              variant="outline"
+              label={importing ? t("teams.import.busy") : t("teams.import.action")}
+              loading={importing}
+              disabled={importing || !importJson.trim()}
+              onPress={() => void importPack()}
+            />
           </SheetActions>
         </View>
       </SettingsCard>
