@@ -176,6 +176,9 @@ export async function confirmDialog(input: ConfirmInput): Promise<boolean> {
   if (typeof ask === "function") {
     return ask(input.message, { title: input.title, okLabel: confirmLabel, cancelLabel, kind: input.destructive ? "warning" : "info" });
   }
+  // Web（无桌面桥）：回退浏览器原生 confirm——此前直接 return false 会让所有确认动作静默失效
+  const g = globalThis as unknown as { confirm?: (message?: string) => boolean };
+  if (typeof g.confirm === "function") return g.confirm(`${input.title}\n\n${input.message}`);
   return false;
 }
 

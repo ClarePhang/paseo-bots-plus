@@ -1174,3 +1174,16 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - UI：bot 详情「记忆」节（文件列表/编辑/保存二次确认/撤销最近一次）。
 - **touchRefs 计划修正（测试实证）**：原计划接在 dream Gather——会让 consolidation 读取把 lastReferencedAt 刷成 now，90 天归档永不触发（两个既有测试立即失败）。已回退并加回归测试锁住「Gather 读取 ≠ 使用信号」；refs 维持未追踪，90 天规则保持休眠，等真实 agent 使用信号（如需可做「每轮摘要注入」再触发）。
 - 测试：memory.write→journal→undo、200 行截断、路径白名单、协议段存在、Gather 不刷 refs；**431/431**。
+
+## app.paseo.sh 自验收（2026-12-09）
+- 环境：daemon 0.20.3（直连+relay 均在线）；插件主机初始离线——web 端逐插件信任（21 个，含 Bots Plus）后恢复；侧边栏 Bots+/IM/PromptKit/Vivid 出现。
+- 验证通过（390×844 与 1280×800 两档）：
+  - Bots+ 屏 + bot 详情（知识/自动化分组；记忆节、失败复盘节、技能节可见）。
+  - **F04 记忆**：MEMORY.md 芯片/编辑器/保存（二次确认）/撤销——UI 写入 → journal → 撤销回滚全程通过。
+  - **F14**：bot 详情「从当前任务沉淀技能」表单（44pt）。
+  - **F34**：F34 off → FlagOffNote + 按钮 disabled（44pt）。
+  - **库面板**：技能/MCP 两节 + 新增技能表单；add→待评审→评审→已启用→停用 全流程 UI 通过。
+  - **F31**：F24+F33 生效时 Teams 区出现「导入团队包（F31）」卡（JSON 域 + 导入按钮 44pt）；验证后恢复 host flags（flags.json 回到 `{}`）。
+- **发现并修复 1 处真 bug**：`confirmDialog` 在 web（无 `paseoDesktop.dialog.ask`）直接 `return false`——app.paseo.sh 上所有确认动作（记忆保存、团队归档等）静默失效。修：`globalThis.confirm` 回退（桌面桥优先，行为不变）。修复后记忆保存确认可用。
+- 观察（未修，待查）：① 插件列表里 Bots Plus 头像显示字母「B」而非 `assets/icon.png`（目录源插件是否走 icon 字段待确认）；② F24 requires F33——Teams 面在 F33（安全敏感）关闭时不可见，属设计但用户可能困惑；③ 库面板状态刷新有 1–2s 轮询延迟（评审/停用后徽标稍后才变）。
+- 测试产物已清理（accept-smoke 技能、记忆测试行、临时 flag 覆盖全部还原）。
