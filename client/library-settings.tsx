@@ -34,16 +34,18 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
   const [draft, setDraft] = useState({ id: "", title: "", description: "", body: "" });
   const toast = useToast();
 
-  async function act(key: string, fn: () => Promise<unknown>, done: string) {
-    if (busy) return;
+  async function act(key: string, fn: () => Promise<unknown>, done: string): Promise<boolean> {
+    if (busy) return false;
     setBusy(key);
     try {
       await fn();
       toast.show(t(done), { variant: "success" });
       skills.refresh();
       mcp.refresh();
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusy(null);
     }
@@ -51,13 +53,13 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
 
   async function addSkill() {
     if (busy || !draft.id.trim() || !draft.title.trim() || !draft.body.trim()) return;
-    await act("add-skill", () => client.rpc(librarySkillsAddRpc, {
+    const ok = await act("add-skill", () => client.rpc(librarySkillsAddRpc, {
       id: draft.id.trim(),
       title: draft.title.trim(),
       description: draft.description.trim(),
       body: draft.body,
     }), "library.toast.added");
-    setDraft({ id: "", title: "", description: "", body: "" });
+    if (ok) setDraft({ id: "", title: "", description: "", body: "" }); // 失败保留草稿可改后重试
   }
 
   const small = { fontSize: 12, color: theme.colors.foregroundMuted } as const;

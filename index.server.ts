@@ -727,8 +727,9 @@ export default function contribute(server: PluginServerContext) {
     for (const bot of pack.bots) {
       if (await getBot(registryDir, bot.id, host)) throw new Error(`bot 已存在：${bot.id}`);
     }
-    if ((await readTeamsSafe(dataRoot)).teams.some((team) => team.id === pack.team.id && team.archivedAt === null)) {
-      throw new Error(`team 已存在：${pack.team.id}`);
+    // 含归档 team 一并拒绝：createTeam 的 findTeam 不看归档，预检漏归档会在 bot 已建后失败（半成品）
+    if ((await readTeamsSafe(dataRoot)).teams.some((team) => team.id === pack.team.id)) {
+      throw new Error(`team 已存在（含归档）：${pack.team.id}`);
     }
     return auditMutation("teams.import", { teamId: pack.team.id, botIds: pack.bots.map((b) => b.id) }, async () => {
       for (const bot of pack.bots) await createBot(registryDir, bot);

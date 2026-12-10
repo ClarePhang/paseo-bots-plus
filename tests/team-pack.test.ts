@@ -43,6 +43,12 @@ test("解析：flags 清空、channels 剥密钥、运行态复位、时间戳�
   for (const bot of parsed.bots) {
     assert.deepEqual(bot.flags, {}, "导入默认全关");
     assert.deepEqual(bot.channels, {}, "剥渠道密钥");
+    assert.deepEqual(bot.alwaysAllow, [], "剥工具预授权");
+    assert.deepEqual(bot.appRules, {}, "剥应用授权");
+    assert.deepEqual(bot.mcpServerIds, [], "剥 MCP 授权");
+    assert.deepEqual(bot.skillIds, [], "剥技能授权");
+    assert.equal(bot.contactBots, "ask");
+    assert.equal(bot.cwd, null);
     assert.equal(bot.workspaceId, null);
     assert.equal(bot.primaryChatId, null);
     assert.equal(bot.archived, false);

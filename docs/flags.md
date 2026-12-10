@@ -58,7 +58,7 @@
 
 ## requires 依赖边（与 execution §4.2 一致）
 
-F21→F05；F22→F05+F17；F24→F33；F25→F24（F33 经 F24 传递）；F26→F04；F28→F01；F31→F12；F34→F04+F17；**F08→F11、F09→F11（安全依赖：有审批必有审计，v1.2 补）**；**F23→F20（v1.2：拦截点在 paseo-im 发送侧，F20 未开则 F23 无处生效；开启 F20 时 doctor 标红建议开启 F23）**。F29/F30/F32 依赖外部条件（TTS 凭据/Composio key/多 host 注册），**不进 requires**（requires 仅含 flag id），由 doctor 的环境检查承担并在 UI 提示；启用带未满足依赖的 flag 不自动级联（fail-closed）。
+F21→F05；F22→F05+F17；F24→F33；F25→F24（F33 经 F24 传递）；F26→F04；F28→F01；F31→F12+F24（团队包导入必建 team）；F34→F04+F17；**F08→F11、F09→F11（安全依赖：有审批必有审计，v1.2 补）**；**F23→F20（v1.2：拦截点在 paseo-im 发送侧，F20 未开则 F23 无处生效；开启 F20 时 doctor 标红建议开启 F23）**。F29/F30/F32 依赖外部条件（TTS 凭据/Composio key/多 host 注册），**不进 requires**（requires 仅含 flag id），由 doctor 的环境检查承担并在 UI 提示；启用带未满足依赖的 flag 不自动级联（fail-closed）。
 
 ## 固化管线（v1.2：扩展事件 schema + 复盘仪式定位，F15 驱动）
 

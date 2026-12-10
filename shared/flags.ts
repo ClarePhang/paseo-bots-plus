@@ -45,7 +45,7 @@ export const FLAGS: FlagDef[] = [
   { id: "F28", title: "小模型路由器", ring: "smart", default: "off", requires: ["F01"], riskLevel: "medium", metrics: ["路由准确率", "手动重@率"] },
   { id: "F29", title: "语音/头像", ring: "smart", default: "off", requires: [], riskLevel: "medium", metrics: ["语音使用时长"] },
   { id: "F30", title: "Composio 互联应用", ring: "smart", default: "off", requires: [], riskLevel: "medium", metrics: ["app 调用成功率"] },
-  { id: "F31", title: "团队包单文件导入", ring: "smart", default: "off", requires: ["F12"], riskLevel: "medium", metrics: ["包导入次数"] },
+  { id: "F31", title: "团队包单文件导入", ring: "smart", default: "off", requires: ["F12", "F24"], riskLevel: "medium", metrics: ["包导入次数"] },
   { id: "F32", title: "跨 host 分派", ring: "smart", default: "off", requires: [], riskLevel: "medium", metrics: ["跨 host 任务成功率"] },
   { id: "F33", title: "Paseo 工具注入（编排权；注入名 bots-plus）", ring: "smart", default: "off", requires: [], riskLevel: "high", metrics: ["Paseo 工具调用成功率"] },
   { id: "F34", title: "Nightmare 失败复盘（手动 /nightmare）", ring: "smart", default: "off", requires: ["F04", "F17"], riskLevel: "medium", metrics: ["Pitfall 被引用次数", "触发频率"] },

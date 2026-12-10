@@ -266,6 +266,8 @@ export class Scheduler {
   private inFlight: Promise<TickReport> | null = null;
   /** agentId → 在途 run（已投递、等 turn.after finalize）。单 agent 单在途（铁律 1 由 dispatch 前置保证）。 */
   private readonly pendingByAgent = new Map<string, PendingRun>();
+  /** F19：并发重试串行链（per bot/routine）。 */
+  private readonly retryChains = new Map<string, Promise<unknown>>();
   /** agentId → 当前进行中 turn 的 turnId（turn.before 登记；dispatch 记录 preTurnId 用于归属判定）。 */
   private readonly turnStarts = new Map<string, string>();
   /** requestId → 归因（permission.before 记录；permission.after 按其核销/置位，铁律 3 第②层）。 */
@@ -366,8 +368,21 @@ export class Scheduler {
     botId: string,
     routineId: string,
   ): Promise<{ ok: boolean; reason: "not-interrupted" | "agent-busy" | "no-routine" | null }> {
+    // 并发重试（双 RPC 竞态）串行化：后到者必须重新观察状态，否则两个 run 互相覆盖成孤儿
+    const key = `${botId}/${routineId}`;
+    const prev = this.retryChains.get(key) ?? Promise.resolve();
+    const next = prev.then(() => this.retryInterruptedOnce(botId, routineId), () => this.retryInterruptedOnce(botId, routineId));
+    this.retryChains.set(key, next.then(() => undefined, () => undefined));
+    return next;
+  }
+
+  private async retryInterruptedOnce(
+    botId: string,
+    routineId: string,
+  ): Promise<{ ok: boolean; reason: "not-interrupted" | "agent-busy" | "no-routine" | null }> {
     const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
     if (!ref) return { ok: false, reason: "no-routine" };
+    if (ref.paused) return { ok: false, reason: "not-interrupted" }; // 暂停的 routine 不因历史 interrupted 被重放
     const st = await readJson<PersistedState>(this.statePath(botId, routineId));
     if (st?.state !== "interrupted") return { ok: false, reason: "not-interrupted" };
     if (await this.deps.isRunning(botId, routineId)) return { ok: false, reason: "agent-busy" };
@@ -379,7 +394,8 @@ export class Scheduler {
       payload: { botId, routineId, previousRunId: st.runId, stopReason: st.stopReason ?? null },
     });
     const report: TickReport = { ...IDLE_REPORT };
-    await this.runCycle(ref, now, `retry:${crypto.randomUUID()}`, st, report);
+    // 保留原 lastSlotKey（重放不消费槽位）：否则同槽位会被下一次 tick 再次触发（重复运行）
+    await this.runCycle(ref, now, st.lastSlotKey ?? `retry:${crypto.randomUUID()}`, st, report);
     return { ok: true, reason: null };
   }
 

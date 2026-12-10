@@ -41,10 +41,12 @@ interface TeamForm {
   draft: TeamDraft;
 }
 
-export function TeamsSection({ theme, client, bots }: {
+export function TeamsSection({ theme, client, bots, canImportPack }: {
   theme: PluginScreenProps["theme"];
   client: PluginClientContext;
   bots: readonly BotRow[];
+  /** F31 生效才显示团队包导入卡（flag-first：off 时该面不存在）。 */
+  canImportPack: boolean;
 }) {
   const { colors } = theme;
   const toast = useToast();
@@ -241,6 +243,7 @@ export function TeamsSection({ theme, client, bots }: {
           </SheetActions>
         </View>
       </SettingsCard>
+      {canImportPack ? (
       <SettingsCard>
         <View style={{ padding: 16, gap: 8 }}>
           <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t("teams.import.title")}</Text>
@@ -269,6 +272,7 @@ export function TeamsSection({ theme, client, bots }: {
           </SheetActions>
         </View>
       </SettingsCard>
+      ) : null}
       <Modal open={form !== null} onOpenChange={(open) => { if (!open) closeForm(); }} title={form?.create === true ? t("teams.addTitle") : t("teams.editTitle")}>
         <Modal.Content>
           {form !== null ? (

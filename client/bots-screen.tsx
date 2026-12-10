@@ -234,6 +234,7 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
   // off=整体不渲染；teams.* RPC 只在 TeamsSection 挂载（即 F24 on）时发生。
   const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
   const f24On = flags.data?.flags.find((f) => f.id === "F24")?.effective ?? false;
+  const f31On = flags.data?.flags.find((f) => f.id === "F31")?.effective ?? false;
   const list = bots.data?.bots ?? [];
   const sorted = [...list].sort((a, b) => Number(a.archived) - Number(b.archived) || a.id.localeCompare(b.id));
   // P1-3（UI 评审 11-18）：bot 卡流搜索（id/name/title 前端过滤，复用 settings 页 SearchField 形态）——
@@ -268,7 +269,7 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
         label={t("presets.new.title")}
         onPress={() => setCreating(true)}
       />
-      {f24On ? <TeamsSection theme={theme} client={client} bots={filtered} /> : null}
+      {f24On ? <TeamsSection theme={theme} client={client} bots={filtered} canImportPack={f31On} /> : null}
       {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
       {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
       {bots.loading ? <Loading /> : null}

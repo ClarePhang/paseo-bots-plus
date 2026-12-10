@@ -1120,3 +1120,13 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - UI：Teams 区新增「导入团队包（F31）」卡片（JSON 文本域 + 导入按钮，toast 报告 teamId/bot 数）；i18n 591 键。
 - 测试：解析/剥密钥/自包含拒绝/铁律 2 拒绝/端到端创建（registry + teams roster 校验）。
 - 门禁：typecheck 0 / 420/420 / design-check LD-1~5（36 rpc）/ i18n 591 键 / redaction 通过 / reload running / rpc-smoke 8。
+
+### 未推送 11 commit 复核修复（subagent，1C/3H/2M/2L）
+- **C** F19 重试把 lastSlotKey 写成 `retry:<uuid>` → 同槽位会被下次 tick 再触发（重复运行）。修：保留 `st.lastSlotKey`；补测试（重放完成后同槽不再触发）。
+- **H** F19 并发双 RPC 竞态（后写覆盖成孤儿）：per bot/routine 串行链 + paused routine 不重放。
+- **H** F31 半成品：预检漏归档 team（createTeam 的 findTeam 不看归档）→ bot 已建后失败。修：含归档一并拒绝。
+- **H** F31 未剥授权面：`alwaysAllow/appRules/mcpServerIds/skillIds/apps/cwd/contactBots` 全部收紧为安全默认（外来包不得预授权）；测试补断言。
+- **M** F31 与 F24 的关系：团队包导入必建 team → requires 补 `F24`（flags.md 同步）；Teams 区导入卡按 F31 生效值显隐（BotsScreen 传 prop）。
+- **M** 库面板 addSkill 失败清空草稿：`act` 返回成功标志，仅成功清空。
+- **L** README 数字过期（551 键/25 RPC → 591/36）；「重放一次」语义=每次 interrupted 状态可重放一次（文档口径）。
+- 门禁：typecheck 0 / **420/420** / LD-1~5（32 edges / 36 rpc）/ i18n 591 键 / redaction 通过 / reload running / rpc-smoke 8。

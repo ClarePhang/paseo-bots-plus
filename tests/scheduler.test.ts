@@ -955,6 +955,11 @@ test("F19 显式重试：interrupted 可重放一次；running/done 拒绝；不
   assert.ok(actions.some((a) => a.action === "scheduler.manual-retry"), "重放必须留审计");
   // 重放后处于 running：再次重试拒绝
   assert.deepEqual(await h.scheduler.retryInterrupted("bot-1", "r1"), { ok: false, reason: "not-interrupted" });
+  // 重放保留原 lastSlotKey：该 run 完成后同槽位不得再触发（否则重复运行）
+  assert.equal(await h.scheduler.reportTurnOutcome(ref().agentId ?? "bot-1", null, { kind: "completed" }), true);
+  h.setCurrent(AT(10, 0));
+  const again = await h.scheduler.tick();
+  assert.equal(again.triggered, 0, "重放不得消费/重置槽位");
   // 未知 routine
   assert.deepEqual(await h.scheduler.retryInterrupted("bot-1", "nope"), { ok: false, reason: "no-routine" });
 });
