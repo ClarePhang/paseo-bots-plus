@@ -331,6 +331,23 @@ export const memoryWriteRpc = defineRpc({
   input: z.object({ botId: z.string().regex(SAFE_ID), name: memoryNameSchema, text: z.string().max(64 * 1024) }).strict(),
   output: z.object({ ok: z.boolean() }),
 });
+const memoryLogDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const memoryLogsListRpc = defineRpc({
+  name: "memory.logs.list",
+  input: z.object({ botId: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ days: z.array(z.string()) }),
+});
+export const memoryLogsReadRpc = defineRpc({
+  name: "memory.logs.read",
+  input: z.object({ botId: z.string().regex(SAFE_ID), day: memoryLogDaySchema }).strict(),
+  output: z.object({ text: z.string() }),
+});
+export const memoryLogsDeleteRpc = defineRpc({
+  name: "memory.logs.delete",
+  input: z.object({ botId: z.string().regex(SAFE_ID), day: memoryLogDaySchema }).strict(),
+  output: z.object({ ok: z.boolean() }),
+});
+
 export const memoryUndoRpc = defineRpc({
   name: "memory.undo",
   input: z.object({ botId: z.string().regex(SAFE_ID), n: z.number().int().min(1).max(20).default(1) }).strict(),

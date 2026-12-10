@@ -32,6 +32,9 @@ import {
   librarySkillsListRpc,
   librarySkillsReviewRpc,
   memoryListRpc,
+  memoryLogsDeleteRpc,
+  memoryLogsListRpc,
+  memoryLogsReadRpc,
   memoryReadRpc,
   memoryUndoRpc,
   memoryWriteRpc,
@@ -78,6 +81,7 @@ import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, material
 import { parseTeamPack } from "./server/team-pack.ts";
 import { runNightmare } from "./server/nightmare.ts";
 import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./server/memory.ts";
+import { appendChatLog, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
 import { addMcp, listMcp, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
 
@@ -752,6 +756,13 @@ export default function contribute(server: PluginServerContext) {
       return { ok: true };
     });
   });
+  server.handle(memoryLogsListRpc, async ({ botId }) => ({ days: await listChatLogDays(await memoryGate(botId)) }));
+  server.handle(memoryLogsReadRpc, async ({ botId, day }) => ({ text: await readChatLog(await memoryGate(botId), day) }));
+  server.handle(memoryLogsDeleteRpc, async ({ botId, day }) => {
+    const mp = await memoryGate(botId);
+    return auditMutation("memory.logs.delete", { botId, day }, async () => ({ ok: await deleteChatLog(mp, day) }));
+  });
+
   server.handle(memoryUndoRpc, async ({ botId, n }) => {
     const mp = await memoryGate(botId);
     return auditMutation("memory.undo", { botId, n }, async () => ({ ok: await undoLast(mp, n) }));
@@ -1072,6 +1083,9 @@ export default function contribute(server: PluginServerContext) {
       return (await observatoryBridge.stopReasons()).filter((r) => r.agentId === agentId);
     },
     routineInventory: routineInventoryOf,
+    appendLog: async (botId, line) => {
+      await appendChatLog(memoryPaths(botId, dataRoot), line);
+    },
     notifyRoutineFailure: async ({ botId, routineId, failures }) => {
       const row = await getBot(registryDir, botId, await hostFlags());
       return notifyRoutineFailure(dataRoot, { botId, botName: row?.bot.name ?? botId, routineId, failures });

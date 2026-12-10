@@ -16,6 +16,9 @@ import {
   flagsSetRpc,
   librarySkillsLearnRpc,
   memoryListRpc,
+  memoryLogsDeleteRpc,
+  memoryLogsListRpc,
+  memoryLogsReadRpc,
   memoryReadRpc,
   memoryUndoRpc,
   memoryWriteRpc,
@@ -698,6 +701,72 @@ function SkillsSection({ theme, bot, client, canLearn }: { theme: PluginScreenPr
   );
 }
 
+/** F04 日志面：按日查看/删除 `logs/chats/YYYY-MM-DD.md`（只读；写入由调度终态与文件工具承担）。 */
+function LogsSection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
+  const toast = useToast();
+  const days = useRpcPoll(client, memoryLogsListRpc, { botId: bot.id }, enabled ? 30_000 : null);
+  const [day, setDay] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const active = day ?? days.data?.days[0] ?? null;
+  useEffect(() => {
+    if (!enabled || !active) return;
+    let alive = true;
+    setBusy(true);
+    client
+      .rpc(memoryLogsReadRpc, { botId: bot.id, day: active })
+      .then((r) => {
+        if (alive) setText(r.text);
+      })
+      .catch((e: unknown) => {
+        if (alive) toast.error(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (alive) setBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, bot.id, active, enabled, toast]);
+  async function removeDay() {
+    if (busy || !active) return;
+    const ok = await confirmDialog({ title: t("bots.logs.deleteTitle"), message: t("bots.logs.deleteBody"), destructive: true });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const r = await client.rpc(memoryLogsDeleteRpc, { botId: bot.id, day: active });
+      toast.show(r.ok ? t("bots.logs.deleted") : t("bots.logs.empty"), { variant: r.ok ? "success" : "default" });
+      setDay(null);
+      setText("");
+      days.refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={{ padding: 12, gap: 8 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.logs.info")}</Text>
+      {(days.data?.days ?? []).length === 0 ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.logs.empty")}</Text>
+      ) : (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {(days.data?.days ?? []).map((d) => (
+              <Button key={d} colors={theme.colors} variant={d === active ? "default" : "secondary"} label={d} disabled={busy} onPress={() => setDay(d)} />
+            ))}
+          </View>
+          <FormTextArea colors={theme.colors} accessibilityLabel={active ?? ""} value={text} minHeight={200} monospace editable={false} onChangeText={() => {}} />
+          <SheetActions>
+            <Button colors={theme.colors} variant="secondary" label={t("bots.logs.delete")} disabled={busy} onPress={() => void removeDay()} />
+          </SheetActions>
+        </>
+      )}
+    </View>
+  );
+}
+
 /** F04 记忆面：MEMORY.md/topics 查看、编辑（journal 先于写）、撤销。 */
 function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
   const toast = useToast();
@@ -1032,6 +1101,18 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
             <>
               {!flagOn("F04") ? <FlagOffNote theme={theme} flagId="F04" /> : null}
               <MemorySection theme={theme} bot={bot} client={client} enabled={flagOn("F04")} />
+            </>
+          ),
+        },
+        {
+          id: "logs",
+          group: "knowledge",
+          title: t("bots.section.logs"),
+          keywords: "logs 日志 chats 聊天记录 每日",
+          content: (
+            <>
+              {!flagOn("F04") ? <FlagOffNote theme={theme} flagId="F04" /> : null}
+              <LogsSection theme={theme} bot={bot} client={client} enabled={flagOn("F04")} />
             </>
           ),
         },

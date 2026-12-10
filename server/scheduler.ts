@@ -100,6 +100,8 @@ export interface SchedulerDeps {
   routineInventory?: () => Promise<Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }>>;
   /** P2b 第一步：终态失败 → outbox 通知（频控在通知模块内）；缺省=不通知。 */
   notifyRoutineFailure?: (input: { botId: string; routineId: string; failures: number }) => Promise<boolean | void>;
+  /** F04 日志面（可选）：run 终态写 `logs/chats/<day>.md`；缺省=不写。 */
+  appendLog?: (botId: string, line: string) => Promise<void>;
   /** R18 采集器（可选）：F06/F07/F17/F18 事件出口；index.server 接 recordUsage。 */
   usageCollector?: (entry: { flag: string; botId: string; event: string; outcome?: "ok" | "fail"; value?: unknown }) => void;
   now(): Date;
@@ -270,6 +272,13 @@ export class Scheduler {
   private readonly retryChains = new Map<string, Promise<unknown>>();
   /** H2：并发 webhook 触发串行链（per bot/routine）。 */
   private readonly runNowChains = new Map<string, Promise<unknown>>();
+
+  /** F04：run 终态落日志（失败不阻塞调度）。 */
+  private async logRun(rec: RunRecord, _now: Date): Promise<void> {
+    if (!this.deps.appendLog) return;
+    const reason = rec.stopReason ? ` (${rec.stopReason})` : "";
+    await this.deps.appendLog(rec.botId, `routine ${rec.routineId} → ${rec.state}${reason} · ${rec.runId}`).catch(() => {});
+  }
   /** agentId → 当前进行中 turn 的 turnId（turn.before 登记；dispatch 记录 preTurnId 用于归属判定）。 */
   private readonly turnStarts = new Map<string, string>();
   /** requestId → 归因（permission.before 记录；permission.after 按其核销/置位，铁律 3 第②层）。 */
@@ -584,6 +593,7 @@ export class Scheduler {
       rec.endedAt = now.toISOString();
       rec.stopReason = `failed-after-write:${sendError.slice(0, 60)}`;
       await this.persist(rec, extras, now);
+      await this.logRun(rec, now);
       report.toHuman++;
       return "stop";
     }
@@ -598,6 +608,7 @@ export class Scheduler {
     }
     rec.consecutiveFailures += 1;
     await this.persist(rec, extras, now);
+    await this.logRun(rec, now);
     report.failed++;
     if (rec.consecutiveFailures >= max) {
       await this.openCircuit(ref, rec, extras, now, report);
@@ -716,6 +727,7 @@ export class Scheduler {
       rec.consecutiveFailures = 0;
       rec.f18Proposed = false;
       await this.persist(rec, extras, now);
+      await this.logRun(rec, now);
       return true;
     }
     if (outcome.kind === "canceled") {
@@ -723,6 +735,7 @@ export class Scheduler {
       rec.state = "interrupted";
       rec.stopReason = `canceled:${(outcome.reason ?? "").slice(0, 60)}`;
       await this.persist(rec, extras, now);
+      await this.logRun(rec, now);
       return true;
     }
     const reason = outcome.error?.message ?? outcome.reason ?? "未知原因";
@@ -732,6 +745,7 @@ export class Scheduler {
       rec.stopReason = `failed-after-write:${reason.slice(0, 60)}`;
       rec.lastFailureSig = failureSig;
       await this.persist(rec, extras, now);
+      await this.logRun(rec, now);
       return true;
     }
     rec.state = "failed";
@@ -745,6 +759,7 @@ export class Scheduler {
     }
     rec.consecutiveFailures += 1;
     await this.persist(rec, extras, now);
+    await this.logRun(rec, now);
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     if (rec.consecutiveFailures >= max) {
       await this.openCircuit(ref, rec, extras, now, { ...IDLE_REPORT });

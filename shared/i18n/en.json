@@ -613,5 +613,12 @@
   "bots.memory.undone": "Last change undone",
   "bots.memory.undoNone": "Nothing to undo",
   "bots.memory.confirmTitle": "Save memory changes?",
-  "bots.memory.confirmBody": "This overwrites the file; the previous content goes to the undo journal."
+  "bots.memory.confirmBody": "This overwrites the file; the previous content goes to the undo journal.",
+  "bots.section.logs": "Logs (F04)",
+  "bots.logs.info": "Daily chat logs (logs/chats/YYYY-MM-DD.md, rebuildable); written automatically on routine outcomes.",
+  "bots.logs.empty": "No logs yet",
+  "bots.logs.delete": "Delete this day",
+  "bots.logs.deleted": "Deleted",
+  "bots.logs.deleteTitle": "Delete this day's log?",
+  "bots.logs.deleteBody": "Logs are rebuildable; deletion cannot be undone."
 }

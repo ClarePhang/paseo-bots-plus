@@ -1193,3 +1193,11 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **图标观察关闭**：插件列表对**所有**插件显示字母头像（55 个已安装，含 registry 的 Better Paseo）——非本插件问题；manifest `icon` 字段在 `plugin ls --json` 中正常返回，留作 registry/发布面使用。
 - **依赖面核验**：0.20.3 宿主下 30 个命名导入全部存在；`PaseoAgentCreateOptions`/`PaseoWorkspaceAgentCreateOptions`/`PaseoAgentConfig`/`ref()/send()/respondToPermission` 与 0.18.1 逐字一致；实机全量跑通。全量 tsc 对 0.20.3 类型因类型图 OOM 未执行（记录为限制）。devDep 维持 0.18.1、requirements `>=0.18.0` 不变。
 - **F28 入档**：execution 新增「冻结待触发清单」（F22/F27/F28/F30/F32 + 触发条件），flags.md 交叉引用。
+
+## F04 日志面接线（2026-12-11）
+- RPC +3（44 法）：`memory.logs.list/read/delete`——`logs/chats/YYYY-MM-DD.md` 按日浏览；**RPC 不提供写**：写入只走调度终态 `appendLog`（`SchedulerDeps` 可选依赖，缺省静默跳过），避免日志成为第二套记忆写路径；删除走 `auditMutation`。
+- 实现：`server/logs.ts`（51 行）——日期正则 fail-closed（非法日期抛错，防路径穿越）、`appendFile` O_APPEND 单写（无 RMW 竞态）、换行压平、`listChatLogDays` 倒序、`readChatLog` 缺日返空串、`deleteChatLog` 二次调用返 false。
+- UI：bot 详情「日志」节（F04 门控，知识组）；i18n zh/en 双语齐。
+- 门禁：typecheck 0 / **438 tests** / i18n 622 键 / design-check LD-1..5 全 PASS / redaction 0 命中。
+- **LD-4 再次抓真问题**：3 个新 RPC 未入 design §3.6「RPC 全集」锚行 → design-check FAIL 阻断，补锚后 44 rpc in sync（锚行机制第二次实证，见 2026-12-09 首跑记录）。
+- 文档同步：design §3.6（+`memory.logs.*` 行）、flags.md F04 行（去「日志面未接」）、README 门禁基线（432→438 tests / 41→44 RPC / 615→622 i18n）。

@@ -613,5 +613,12 @@
   "bots.memory.undone": "已撤销最近一次变更",
   "bots.memory.undoNone": "没有可撤销的变更",
   "bots.memory.confirmTitle": "保存记忆变更？",
-  "bots.memory.confirmBody": "将覆盖当前文件内容；旧内容会进入 undo journal，可撤销。"
+  "bots.memory.confirmBody": "将覆盖当前文件内容；旧内容会进入 undo journal，可撤销。",
+  "bots.section.logs": "日志（F04）",
+  "bots.logs.info": "每日聊天日志（logs/chats/YYYY-MM-DD.md，可重建）；由调度终态自动写入。",
+  "bots.logs.empty": "暂无日志",
+  "bots.logs.delete": "删除当日日志",
+  "bots.logs.deleted": "已删除",
+  "bots.logs.deleteTitle": "删除当日日志？",
+  "bots.logs.deleteBody": "日志可重建，删除不可撤销。"
 }
