@@ -1106,3 +1106,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 门禁：typecheck 0 / 416/416 / i18n 572 键 0 未翻译 / design-check LD-1~5（34 rpc）/ redaction 通过；reload running + rpc-smoke 8/8。
 - **残余**：浏览器自动化宿主断连，设置屏未实机截图（DOM/视觉走查待宿主恢复）；新增技能表单未做（当前入口=learn/RPC）。
 - 补「新增技能」表单（id/标题/描述/正文 → library.skills.add，提交后待评审）；i18n 582 键；门禁复跑全绿。
+
+## F19 接线：Interrupted 显式重试（2026-12-09，同日续 2）
+- `Scheduler.retryInterrupted(botId, routineId)`：仅 `state==="interrupted"` 可重放；持租约/非 interrupted/无 routine 拒绝；`slotKey=retry:<uuid>` 不消费当日槽位；审计 `scheduler.manual-retry`（含 previousRunId/stopReason）。
+- 新 RPC `routines.retry`（35 法）；index.server 按 bot 生效 F19 门控 + `auditMutation` 双行；UNIMPLEMENTED_FLAGS 移除 F19。
+- UI：office 运行明细卡（`client/office-panel.tsx`）interrupted 行显示「重试此运行」，成功即刷新明细；i18n 584 键。
+- 测试：interrupted→重放成功（executeCalls 2 + 审计行）、重放后 running 再拒、未知 routine 拒绝。
+- 门禁：typecheck 0 / **417/417** / design-check LD-1~5（35 rpc）/ i18n 584 键 0 未翻译 / redaction 通过 / reload running / rpc-smoke 8。

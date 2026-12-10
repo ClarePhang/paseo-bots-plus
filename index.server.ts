@@ -31,6 +31,7 @@ import {
   librarySkillsLearnRpc,
   librarySkillsListRpc,
   librarySkillsReviewRpc,
+  routinesRetryRpc,
   routinesStatusRpc,
   runsTailRpc,
   teamsArchiveRpc,
@@ -711,6 +712,19 @@ export default function contribute(server: PluginServerContext) {
     return auditMutation("library.mcp.enable", { id, enabled }, async () => ({
       server: await setMcpEnabled(libraryDir, id, enabled),
     }));
+  });
+
+  // ── routines.retry（F19 显式重试）：仅 interrupted；bot 生效值门控 + 审计双行 ──
+  server.handle(routinesRetryRpc, async ({ botId, routineId }) => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row) throw new Error(`bot 不存在：${botId}`);
+    const f19 = computeFlags(row.bot.flags, host).find((f) => f.id === "F19")?.effective ?? true;
+    if (!f19) throw new Error("F19 未启用：Interrupted 显式重试 fail-closed（开启后重试）");
+    return auditMutation("routines.retry", { botId, routineId }, async () => {
+      const result = await scheduler.retryInterrupted(botId, routineId);
+      return { ok: result.ok, reason: result.reason };
+    });
   });
 
   server.handle(doctorRunRpc, async () => {

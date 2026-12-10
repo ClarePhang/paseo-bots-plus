@@ -359,6 +359,30 @@ export class Scheduler {
     return (await this.scanStates()).map(toRecord);
   }
 
+  /** F19 显式重试：只允许 interrupted（崩溃/租约过期/写后失败）的 run 被人工重放一次。
+   * 不消费新槽位（slotKey=retry:<uuid>，不改 lastSlotKey 的当日语义）；持租约/非 interrupted 一律拒绝。
+   * 审计 scheduler.manual-retry（RPC 层另有 intent/result 双行）。 */
+  async retryInterrupted(
+    botId: string,
+    routineId: string,
+  ): Promise<{ ok: boolean; reason: "not-interrupted" | "agent-busy" | "no-routine" | null }> {
+    const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
+    if (!ref) return { ok: false, reason: "no-routine" };
+    const st = await readJson<PersistedState>(this.statePath(botId, routineId));
+    if (st?.state !== "interrupted") return { ok: false, reason: "not-interrupted" };
+    if (await this.deps.isRunning(botId, routineId)) return { ok: false, reason: "agent-busy" };
+    const now = this.deps.now();
+    await appendAudit(this.deps.auditDir, {
+      ts: now.toISOString(),
+      actor: "user",
+      action: "scheduler.manual-retry",
+      payload: { botId, routineId, previousRunId: st.runId, stopReason: st.stopReason ?? null },
+    });
+    const report: TickReport = { ...IDLE_REPORT };
+    await this.runCycle(ref, now, `retry:${crypto.randomUUID()}`, st, report);
+    return { ok: true, reason: null };
+  }
+
   /** Webhook 手动触发入口：webhook 型 schedule 永不到点（dueSlot 恒 null），由 HTTP 入口直接走同一 runCycle 闭环
    *  （熔断闩/租约检查与 tick 一致，槽位键一次性）。
    *  返回区分（扫尾 S3）：ok=false=不可运行（未启用/paused/非 webhook/熔断闩/持租约）；

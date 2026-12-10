@@ -580,5 +580,7 @@
   "library.add.body.placeholder": "# 技能正文…",
   "library.add.action": "加入待评审",
   "library.add.busy": "提交中…",
-  "library.toast.added": "已加入，待评审"
+  "library.toast.added": "已加入，待评审",
+  "office.board.detail.retry": "重试此运行",
+  "office.board.detail.retrying": "重试中…"
 }

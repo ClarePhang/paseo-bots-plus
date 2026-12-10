@@ -580,5 +580,7 @@
   "library.add.body.placeholder": "# Skill body...",
   "library.add.action": "Add for review",
   "library.add.busy": "Submitting...",
-  "library.toast.added": "Added, pending review"
+  "library.toast.added": "Added, pending review",
+  "office.board.detail.retry": "Retry this run",
+  "office.board.detail.retrying": "Retrying..."
 }

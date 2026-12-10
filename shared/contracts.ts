@@ -136,6 +136,13 @@ export const routinesStatusRpc = defineRpc({
   output: z.object({ routines: z.array(routineStatusSchema) }),
 });
 
+/** F19 显式重试：仅 interrupted 可重放（人工入口；写后失败/租约过期/崩溃统一语义）。 */
+export const routinesRetryRpc = defineRpc({
+  name: "routines.retry",
+  input: z.object({ botId: z.string().regex(SAFE_ID), routineId: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ ok: z.boolean(), reason: z.string().nullable() }),
+});
+
 export const runsTailRpc = defineRpc({
   name: "runs.tail",
   input: z.object({ botId: z.string(), routineId: z.string(), limit: z.number().int().min(1).max(100).default(20) }),

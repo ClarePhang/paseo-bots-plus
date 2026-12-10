@@ -935,3 +935,26 @@ test("F19 不变量：租约过期 → interrupted + 审计，不隐式重试（
   const actions = await auditActions(h.auditDir);
   assert.ok(actions.some((a) => a.action === "scheduler.lease-expired"), "租约过期必须留审计行");
 });
+
+test("F19 显式重试：interrupted 可重放一次；running/done 拒绝；不消费槽位", async () => {
+  const h = await harness();
+  h.setRefs([ref()]);
+  h.setCurrent(AT(9, 0));
+  await h.scheduler.tick();
+  // 制造 interrupted（租约过期对账）
+  const sf = stateFileOf(h);
+  const st = JSON.parse(await fs.readFile(sf, "utf8")) as { startedAt: string };
+  st.startedAt = new Date(Date.parse(st.startedAt) - 40 * 60_000).toISOString();
+  await fs.writeFile(sf, JSON.stringify(st));
+  h.setCurrent(AT(9, 45));
+  await h.scheduler.tick();
+
+  assert.deepEqual(await h.scheduler.retryInterrupted("bot-1", "r1"), { ok: true, reason: null });
+  assert.equal(h.executeCalls.length, 2, "人工重放产生第二次投递");
+  const actions = await auditActions(h.auditDir);
+  assert.ok(actions.some((a) => a.action === "scheduler.manual-retry"), "重放必须留审计");
+  // 重放后处于 running：再次重试拒绝
+  assert.deepEqual(await h.scheduler.retryInterrupted("bot-1", "r1"), { ok: false, reason: "not-interrupted" });
+  // 未知 routine
+  assert.deepEqual(await h.scheduler.retryInterrupted("bot-1", "nope"), { ok: false, reason: "no-routine" });
+});

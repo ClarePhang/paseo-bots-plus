@@ -4,7 +4,8 @@ import { usePaseo, type PluginClientContext, type PluginWorkspacePanelProps } fr
 import { Modal } from "@getpaseo/plugin/client/ui";
 import { FlatList, PixelRatio, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { botsListRpc, flagsListRpc, routinesStatusRpc, runsTailRpc, teamsListRpc } from "../shared/contracts.ts";
+import { botsListRpc, flagsListRpc, routinesRetryRpc, routinesStatusRpc, runsTailRpc, teamsListRpc } from "../shared/contracts.ts";
+import { Button } from "./controls/index.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { fmt } from "./editors/form-logic.ts";
@@ -792,6 +793,8 @@ function RunDetailCard({
   const [run, setRun] = useState<RunRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   useEffect(() => {
     let alive = true;
     setLoading(true);
@@ -811,7 +814,22 @@ function RunDetailCard({
     return () => {
       alive = false;
     };
-  }, [client, target.botId, target.routineId]);
+  }, [client, target.botId, target.routineId, refreshTick]);
+  /** F19：interrupted 的 run 可人工重放一次（server 侧只接受 interrupted；成功即刷新明细）。 */
+  async function retryRun() {
+    if (retrying) return;
+    setRetrying(true);
+    setError(null);
+    try {
+      const result = await client.rpc(routinesRetryRpc, { botId: target.botId, routineId: target.routineId });
+      if (!result.ok) throw new Error(result.reason ?? "not-interrupted");
+      setRefreshTick((tick) => tick + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRetrying(false);
+    }
+  }
   const row = (label: string, value: string) => (
     <View style={{ flexDirection: "row", gap: 8 }}>
       <Text style={{ color: colors.foregroundMuted, fontSize: 12, width: 92 }}>{label}</Text>
@@ -843,6 +861,18 @@ function RunDetailCard({
               {row(t("office.board.detail.bridgeStopReason"), run.bridgeStopReason ?? t("office.board.detail.none"))}
               {row(t("office.board.detail.failures"), String(run.consecutiveFailures))}
               {row(t("office.board.detail.wrote"), run.writeOccurred ? t("office.board.detail.wroteYes") : t("office.board.detail.wroteNo"))}
+              {run.state === "interrupted" ? (
+                <View style={{ flexDirection: "row", paddingTop: 4 }}>
+                  <Button
+                    colors={colors}
+                    variant="default"
+                    label={retrying ? t("office.board.detail.retrying") : t("office.board.detail.retry")}
+                    loading={retrying}
+                    disabled={retrying}
+                    onPress={() => void retryRun()}
+                  />
+                </View>
+              ) : null}
             </>
           )}
         </View>
