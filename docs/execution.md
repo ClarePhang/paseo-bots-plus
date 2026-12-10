@@ -300,3 +300,15 @@ F12/F13/F14（library RPC 族 + `/learn` 入口）与 F19（Interrupted 显式�
 - **文档卫生（advisor 第 3–9 条）**：v1.2 clamp 旧句标"已被 v1.3 三条取代"；README 标题/版本 label 改 v1.3（演进史追加第三轮）；README 导航 R18 行同步"采集器待实现"；TL;DR P0 措辞改"5 spike+skeleton"；下一步授权补 paseo-im/observatory 两仓；`bots.update`/R8 乐观锁字段名统一 `revision`；execution §4.1 F17/F20 行同步版本化措辞；附录 A:147 加契约注记；附录 A:148 加 v1.4 布局注记；01:65 区分上游 settings history 与 undo journal；02 身份模型括注路径随 v1.4 更新；03 标题区加"v1.3 沿用本表"注记。
 
 **终审（同日，advisor）**：**可开工**——v1.4 可作为 P0 基线。两处非阻断残留已入文档待办（`.refs.json` P3 前移控制面——**✅ 已销账（2026-11-19）：refs/<botId>.json 控制面在产，design §3.1/§3.8 同步**；02:124"不可达"措辞已改"不在 cwd 内"）；P1 两条实现约束已写入 §7 P1 范围（分类表同源/全 turn 扫描/R13 同扫）+ 验收第三变体（丢 turn.after）。P0 已开工：步骤 0 vendor 完成（npm pack @oliexe/paseo-bots@0.2.0 → reference/，127 TS 文件），步骤 1 建仓进行中。
+
+## 冻结待触发清单（2026-12-09）
+
+| Flag | 冻结原因 | 触发条件（何时解冻） |
+|---|---|---|
+| **F28 路由器** | **上游 SDK 阻塞**：0.18.1 与宿主 0.20.3 的 `@getpaseo/client` d.ts 均无「运行中切模型」API（`setOptions` 只改 agent options，不含 model/provider；chat 的 model 仅在 `agents.create` 时确定） | Paseo 暴露 per-agent model/provider 切换面（或允许更新 systemPrompt/model） |
+| F22 晨报 | 需真实信噪比样本（分诊准确率/误报率）才能定阈值 | F15 固化管线首评（≥30 天 usage）+ 分诊人工标注 ≥20 条 |
+| F27 主动触发器 | 触发源未定（文件变化 / observatory 停因 / agent 在线状态）——先选源再实现 | 产品拍板触发源；observatory 停因桥（F17）稳定产出 ≥2 周 |
+| F30 Composio | 外部 SaaS 凭据与 relay 账号模型 | 有可用 Composio key + 账号绑定方案 |
+| F32 跨 host | 需第二台已注册 host | 多 host 环境就绪（≥2 host 且 relay 互通） |
+
+> 依赖面核验（2026-12-09）：本插件在 daemon **0.20.3** 实机全量跑通（reload/smoke/自验收）；0.20.3 的 30 个命名导入全部存在，`PaseoAgentCreateOptions`/`PaseoWorkspaceAgentCreateOptions`/`PaseoAgentConfig`/`ref()/send()/respondToPermission` 与 0.18.1 **逐字一致**。devDep 保持 0.18.1（下界），requirements `>=0.18.0` 维持。全量 tsc 对 0.20.3 类型未执行（symlink 复制 react-native 类型图致 OOM），以「符号存在 + 关键签名 diff + 实机运行」替代。

@@ -1187,3 +1187,9 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **发现并修复 1 处真 bug**：`confirmDialog` 在 web（无 `paseoDesktop.dialog.ask`）直接 `return false`——app.paseo.sh 上所有确认动作（记忆保存、团队归档等）静默失效。修：`globalThis.confirm` 回退（桌面桥优先，行为不变）。修复后记忆保存确认可用。
 - 观察（未修，待查）：① 插件列表里 Bots Plus 头像显示字母「B」而非 `assets/icon.png`（目录源插件是否走 icon 字段待确认）；② F24 requires F33——Teams 面在 F33（安全敏感）关闭时不可见，属设计但用户可能困惑；③ 库面板状态刷新有 1–2s 轮询延迟（评审/停用后徽标稍后才变）。
 - 测试产物已清理（accept-smoke 技能、记忆测试行、临时 flag 覆盖全部还原）。
+
+## 发布准备核验（2026-12-09）
+- **推送**：17 个 commit 推送到 origin/main（`460c975..e331121`），pre-push 文件+消息双脱敏扫描通过。
+- **图标观察关闭**：插件列表对**所有**插件显示字母头像（55 个已安装，含 registry 的 Better Paseo）——非本插件问题；manifest `icon` 字段在 `plugin ls --json` 中正常返回，留作 registry/发布面使用。
+- **依赖面核验**：0.20.3 宿主下 30 个命名导入全部存在；`PaseoAgentCreateOptions`/`PaseoWorkspaceAgentCreateOptions`/`PaseoAgentConfig`/`ref()/send()/respondToPermission` 与 0.18.1 逐字一致；实机全量跑通。全量 tsc 对 0.20.3 类型因类型图 OOM 未执行（记录为限制）。devDep 维持 0.18.1、requirements `>=0.18.0` 不变。
+- **F28 入档**：execution 新增「冻结待触发清单」（F22/F27/F28/F30/F32 + 触发条件），flags.md 交叉引用。
