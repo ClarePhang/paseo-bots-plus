@@ -257,7 +257,8 @@ export default function contribute(server: PluginServerContext) {
       const botFlags = computeFlags(bot.bot.flags, host);
       const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
       const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
-      const f12 = botFlags.find((f) => f.id === "F12")?.effective ?? true;
+      // 注入需 host ∧ bot 双生效：host 关 F12 时 RPC 已拒，注入也必须拒（否则 disable 无法撤销）
+      const f12 = (computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true) && (botFlags.find((f) => f.id === "F12")?.effective ?? true);
       const provisioned = await provisionPrimaryChat(
         context.paseo,
         bot.bot,
@@ -450,7 +451,7 @@ export default function contribute(server: PluginServerContext) {
     const f10 = botFlags.find((f) => f.id === "F10")?.effective ?? true;
     const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
     const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
-    const f12 = botFlags.find((f) => f.id === "F12")?.effective ?? true;
+    const f12 = (computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true) && (botFlags.find((f) => f.id === "F12")?.effective ?? true);
     const provisioned = await provisionPrimaryChat(
       context.paseo,
       row.bot,

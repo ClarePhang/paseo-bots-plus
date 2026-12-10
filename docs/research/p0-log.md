@@ -1087,3 +1087,15 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - F14 门控：临时 `flags.set F14=false`（host）→ `library.skills.learn` 拒绝「F14 未启用：library 面 fail-closed」；`value:null` 恢复默认后 learn 通过（F14 属 core 环默认 on——首验曾误判为"意外放行"，实为默认值正确）。
 - 测试产物（learn-nope-* 两条）与临时 flag 覆盖已清理，flags.json 恢复 `{}`。
 - **范围诚实标注**：F13 v1=目录/评审/启用状态，**MCP 条目注入 bot chat config 待 v2**（chat 注入面 http-only + 需秘密头，避免半成品秘密存储）；flags.md/design 同步。F12 注入（.claude/skills 复制）与 F14 learn 均为真实运行时效果。
+
+### 接线批复核修复（subagent，4C/1H/3M/2L 全部成立）
+- **C1** 注入门控改 host∧bot（此前 host off + bot on 仍注入，disable 无法撤销）。
+- **C2/C3** `materializeSkills` 每次复制前复验评审门（内容 sha + description 基线）——enable 后篡改正文、手写 library.json 的 `enabled:true` 伪造条目均拒绝注入。
+- **C4** 并发 add 丢条目：per-libraryDir 进程内串行链（沿 teams.ts 先例）；8 并发测试全落盘。
+- **H5** bodyPath/id 越界（手写 index 可把宿主任意文件拷入 bot）：assertSkillId + `skills/` 前缀校验，越界跳过。
+- **M6** 只增不删：清单 `.bots-plus.json`（id→sha）记录本插件写入，失效条目只删"仍是我们写的那份"，用户改过保留。
+- **M7** 契约 id 收紧为 SKILL.md 规范（≤64 小写连字符）；旧条目 normalize 补 bodyPath 回退，list 不崩。
+- **M8** design 三处口径修正（RPC 名/接线状态/注入时机）。
+- **L9** MCP URL 用 `new URL()` 严格校验（`https:///x` 实际归一为合法 host——复核该条前提有误，改测真正无主机 `https://`）；egress 仅 host[:port]。
+- 测试：library 11 条 + mcp 5 条（新增并发/穿越/复验/残留/旧格式）。
+- 门禁：typecheck 0 / **416/416** / design-check LD-1~5 / redaction 通过。

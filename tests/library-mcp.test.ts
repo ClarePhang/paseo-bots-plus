@@ -60,6 +60,15 @@ test("变更重审：pin 或工具快照变化后 enable 拒绝，重审后恢�
   await setMcpEnabled(dir, "srv", true);
 });
 
+test("URL 校验：无主机 https:// 与 egress 带 scheme 均拒绝", async () => {
+  const dir = await tmp();
+  await assert.rejects(() => addMcp(dir, { id: "bad1", title: "b", transport: "http", url: "https://", pin: "1" }), /缺少主机名|url 非法/);
+  await assert.rejects(
+    () => addMcp(dir, { id: "bad2", title: "b", transport: "http", url: "https://ok.example/x", egress: ["https://evil.example"], pin: "1" }),
+    /egress 白名单项非法/,
+  );
+});
+
 test("配置校验：stdio 需 command；http 仅 https 或 localhost；重复 id 拒绝", async () => {
   const dir = await tmp();
   await assert.rejects(() => addMcp(dir, { id: "a", title: "a", transport: "stdio", pin: "1" }), /需要 command/);

@@ -88,8 +88,22 @@ export async function addMcp(
   if (input.transport === "stdio" && !input.command?.trim()) throw new Error("stdio MCP 需要 command");
   if (input.transport === "http") {
     if (!input.url?.trim()) throw new Error("http MCP 需要 url");
-    const ok = input.url.startsWith("https://") || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(input.url);
-    if (!ok) throw new Error("http MCP 仅允许 https 或 http://localhost（fail-closed）");
+    let parsed: URL;
+    try {
+      parsed = new URL(input.url.trim());
+    } catch {
+      throw new Error("http MCP url 非法");
+    }
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+    if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
+      throw new Error("http MCP 仅允许 https 或 http://localhost（fail-closed）");
+    }
+    if (parsed.hostname === "") throw new Error("http MCP url 缺少主机名");
+  }
+  for (const host of input.egress ?? []) {
+    if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i.test(host)) {
+      throw new Error(`egress 白名单项非法（仅 host[:port]）：${host}`);
+    }
   }
   const entry: McpEntry = {
     id: input.id,

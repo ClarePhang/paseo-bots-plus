@@ -54,7 +54,17 @@ function normalizeEntry(entry: SkillEntry): SkillEntry {
     reviewedDescriptionSha: entry.reviewedDescriptionSha ?? null,
     origin: entry.origin ?? "manual",
     scanHits: entry.scanHits ?? [],
+    bodyPath: entry.bodyPath ?? path.join("skills", entry.id, "SKILL.md"),
   };
+}
+
+/** 进程内 per-dir 串行化：meta+index 双写的 read-modify-write 必须线性化（沿 teams.ts 先例）。 */
+const writeChains = new Map<string, Promise<unknown>>();
+function serialized<T>(libraryDir: string, fn: () => Promise<T>): Promise<T> {
+  const prev = writeChains.get(libraryDir) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  writeChains.set(libraryDir, next.catch(() => {}));
+  return next;
 }
 
 async function readIndex(libraryDir: string): Promise<SkillEntry[]> {
@@ -129,6 +139,7 @@ export async function addSkill(
   libraryDir: string,
   input: { id: string; title: string; description?: string; body: string; origin?: SkillOrigin },
 ): Promise<SkillEntry> {
+  return serialized(libraryDir, async () => {
   assertSkillId(input.id);
   const index = await readIndex(libraryDir);
   if (index.some((e) => e.id === input.id)) throw new Error(`skill 已存在：${input.id}`);
@@ -152,6 +163,7 @@ export async function addSkill(
   };
   await writeEntry(libraryDir, entry);
   return entry;
+  });
 }
 
 /** review：校验内容 sha 与登记一致后，同时登记内容与 description 的评审基线。 */
@@ -159,6 +171,7 @@ export async function reviewSkill(
   libraryDir: string,
   id: string,
 ): Promise<{ reviewedSha: string; reviewedDescriptionSha: string }> {
+  return serialized(libraryDir, async () => {
   assertSkillId(id);
   const entry = await readEntry(libraryDir, id);
   const current = await currentSha(libraryDir, entry);
@@ -167,9 +180,11 @@ export async function reviewSkill(
   }
   await writeEntry(libraryDir, { ...entry, reviewedSha: current, reviewedDescriptionSha: entry.descriptionSha });
   return { reviewedSha: current, reviewedDescriptionSha: entry.descriptionSha };
+  });
 }
 
 export async function enableSkill(libraryDir: string, id: string): Promise<void> {
+  return serialized(libraryDir, async () => {
   assertSkillId(id);
   const entry = await readEntry(libraryDir, id);
   const current = await currentSha(libraryDir, entry);
@@ -181,12 +196,15 @@ export async function enableSkill(libraryDir: string, id: string): Promise<void>
     throw new Error(`评审门：description 与评审基线不一致（rug-pull），需重新评审：${id}`);
   }
   await writeEntry(libraryDir, { ...entry, enabled: true });
+  });
 }
 
 export async function disableSkill(libraryDir: string, id: string): Promise<void> {
+  return serialized(libraryDir, async () => {
   assertSkillId(id);
   const entry = await readEntry(libraryDir, id);
   await writeEntry(libraryDir, { ...entry, enabled: false });
+  });
 }
 
 /** F14 /learn：把已完成任务沉淀为技能（origin=learn，默认关，走评审门）。 */
@@ -205,24 +223,75 @@ export async function learnCapture(
   });
 }
 
-/** F12 注入面 v1：把 enabled 技能复制到 bot workspace 的 .claude/skills/<id>/SKILL.md
- * （与宿主 `npx skills add` 同款目录约定；复制非软链；只增不删——不碰用户自建技能）。 */
-export async function materializeSkills(libraryDir: string, workspaceDir: string): Promise<number> {
-  let count = 0;
+/** F12 注入面 v1：把通过评审的 enabled 技能同步到 bot workspace 的 .claude/skills/<id>/SKILL.md
+ * （与宿主 `npx skills add` 同款目录约定）。安全语义：
+ *  - 每次复制前**复验评审门**（内容 sha + description 基线）——防 enable 后篡改或手写 index 绕过；
+ *  - id/bodyPath 双重校验，越界一律跳过（手写 library.json 不能把宿主任意文件拷进 bot）；
+ *  - 清单 .bots-plus.json 记录本插件写入的 id→sha：失效条目只删"仍是我们写的那份"，用户改过则保留。 */
+export async function materializeSkills(
+  libraryDir: string,
+  workspaceDir: string,
+): Promise<{ copied: number; removed: number; skipped: string[] }> {
+  const skillsRoot = path.join(workspaceDir, ".claude", "skills");
+  const manifestPath = path.join(skillsRoot, ".bots-plus.json");
+  const previous = (await readJson<Record<string, string>>(manifestPath)) ?? {};
+  const next: Record<string, string> = {};
+  const skipped: string[] = [];
+  let copied = 0;
   for (const entry of await listSkills(libraryDir)) {
     if (!entry.enabled) continue;
-    const source = path.join(libraryDir, entry.bodyPath);
-    const targetDir = path.join(workspaceDir, ".claude", "skills", entry.id);
     try {
-      await fs.readFile(source);
+      assertSkillId(entry.id);
     } catch {
-      continue; // 正文缺失：评审门会拦 enable；此处静默跳过
+      skipped.push(entry.id);
+      continue;
     }
+    const source = path.join(libraryDir, entry.bodyPath);
+    const rel = path.relative(path.join(libraryDir, "skills"), source);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      skipped.push(entry.id); // bodyPath 越界（手写 index 攻击面）
+      continue;
+    }
+    let text: string;
+    try {
+      text = await fs.readFile(source, "utf8");
+    } catch {
+      skipped.push(entry.id);
+      continue;
+    }
+    const sha = hashText(text);
+    if (entry.reviewedSha === null || entry.reviewedSha !== sha) {
+      skipped.push(entry.id); // 评审后内容被改：拒绝注入未评审内容
+      continue;
+    }
+    if (entry.reviewedDescriptionSha === null || entry.reviewedDescriptionSha !== hashText(entry.description)) {
+      skipped.push(entry.id);
+      continue;
+    }
+    const targetDir = path.join(skillsRoot, entry.id);
     await ensureDir(targetDir);
-    await fs.copyFile(source, path.join(targetDir, "SKILL.md"));
-    count += 1;
+    await fs.writeFile(path.join(targetDir, "SKILL.md"), text, "utf8");
+    next[entry.id] = sha;
+    copied += 1;
   }
-  return count;
+  // 撤掉上次写入但现已失效的副本（disable / 越界 / 评审失效）；用户改过的副本保留
+  let removed = 0;
+  for (const [id, sha] of Object.entries(previous)) {
+    if (id in next) continue;
+    const file = path.join(skillsRoot, id, "SKILL.md");
+    try {
+      const text = await fs.readFile(file, "utf8");
+      if (hashText(text) !== sha) continue;
+      await fs.unlink(file);
+      await fs.rmdir(path.join(skillsRoot, id)).catch(() => {});
+      removed += 1;
+    } catch {
+      // 已不存在：无需处理
+    }
+  }
+  await ensureDir(skillsRoot);
+  await writeJsonAtomic(manifestPath, next);
+  return { copied, removed, skipped };
 }
 
 /** id 段清洗：非 [a-z0-9] 归并为连字符，全不可用回退 na（正文哈希仍保证区分度）。 */

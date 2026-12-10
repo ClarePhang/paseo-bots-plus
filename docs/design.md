@@ -148,9 +148,9 @@ $PASEO_HOME/plugin-data/bots-plus/
 **F12/F13 接线设计（2026-12-09 拍板；实施归接线批，依据 `research/landscape-2026-12.md`）**：
 - 技能存储：`library/skills/<id>/SKILL.md`（frontmatter `name`/`description` 必填；name=目录名=id，匹配 `^[a-z0-9]+(-[a-z0-9]+)*$`；description ≤1024）+ 附文件；`meta.json` 在现有 `sha256/reviewedSha/enabled` 上增 `descriptionSha` 与 `origin: manual|import|learn`。
 - 评审门：内容 sha 或 descriptionSha 任一与 reviewed 不一致 → 回 pending（防 rug-pull：描述变更即行为变更）；自然语言注入扫描（指令性模式命中**仅告警进评审面、不自动拒**，避免误杀正常技能）；import/learn 产出默认 pending，review 一致后才可 enable。
-- 注入（v1）：enabled 技能在 provision/refresh 时复制到 bot workspace `.claude/skills/<id>/`（与宿主 `npx skills add` 同款目录约定；复制非软链；宿主 0.20 已有 `agent.skills.*` RPC 但插件 SDK 未暴露，待其开放后切换）。
+- 注入（v1）：enabled 且评审门复验通过的技能在 provision（create/send 路径）时同步到 bot workspace `.claude/skills/<id>/`（与宿主 `npx skills add` 同款目录约定；清单 `.bots-plus.json` 只删本插件写入且未被改动的副本；宿主 0.20 已有 `agent.skills.*` RPC 但插件 SDK 未暴露，待其开放后切换）。
 - MCP 库（F13）：`library/mcp/<id>.json`（command/url/env 白名单/egress allowlist + pin 版本或内容哈希）+ tools 快照（工具名 + description sha）；任何字段变化 → fingerprint 变 → 回 pending。**v1 范围=目录/评审/启用状态；注入 bot chat config 待 v2**（当前 chat 注入面 http-only 且需秘密头，先不引秘密存储；per-bot 授权仍走 Paseo MCP 注册）。
-- RPC/门控：`library.skills.list/add/review/enable/disable/learn`、`library.mcp.list/add/review/enable/test`；全部走 `auditMutation` 双行；F12/F13/F14 off → RPC fail-closed 拒绝（与 M2 flag-off 口径一致）。
+- RPC/门控：`library.skills.list/add/review/enable/learn`（enable 带 `enabled:boolean` 兼作禁用）、`library.mcp.list/add/review/enable`；全部走 `auditMutation` 双行；F12/F13/F14 off → RPC fail-closed 拒绝（与 M2 flag-off 口径一致）。
 
 **与上游 0.2.0 的导入导出映射（D10，v1.2 修正）**：字段一一对应（provider/model 拆分后与上游 schema 对齐）；上游 `routines[].schedule` 五态 union 原样兼容；导入时新增字段取默认值（circuitBreaker=10、lease=manualRetry、flags={}、channels={}）；导出时丢弃 bots+ 专有字段。兼容层放 `server/compat.ts`，**以上游真实导出样例做 golden fixture**（vendor 后从其源码/设置结构提取，不只自造往返）等值测试。
 
@@ -172,7 +172,7 @@ const FlagDef = z.object({
 - **解析序与生效闭包（v1.3）**：`effective = requested && all(requires 的 effective)`——requires 未满足时，即使被显式置 on 该 flag **也不生效**，doctor 报 requiresUnmet（杜绝"关 F11 仍跑 F08/F09"）。
 - **requires 语义**：启用带未满足依赖的 flag 时**不自动级联开启**（fail-closed），doctor 报告缺口 + UI 提案卡提示，由用户显式开启依赖。
 - **kill-switch 语义**：OFF = 代码路径完全不启动（不建定时器/订阅/端口，不注册桥），数据保留。
-- **flag off 语义落地（2026-11-30 全量审查 M2/M3）**：F11 **锁死**（显式 off 被 flags.set 拒绝——铁律 5"审计先于动作"优先于矩阵 off 语义）；F15 off 不写 usage JSONL、F17 off 不读 observatory 停因桥（此前 off 完全 no-op，与"运行时权威"相悖）；F12/F13/F14/F19/F22/F27/F28/F30–F32/F34 矩阵在册但无运行时实现——`doctor.run` 增 `unimplementedFlags` 标注（UI 同步提示），避免"开了没效果"误导。
+- **flag off 语义落地（2026-11-30 全量审查 M2/M3）**：F11 **锁死**（显式 off 被 flags.set 拒绝——铁律 5"审计先于动作"优先于矩阵 off 语义）；F15 off 不写 usage JSONL、F17 off 不读 observatory 停因桥（此前 off 完全 no-op，与"运行时权威"相悖）；F19/F22/F27/F28/F30–F32/F34 矩阵在册但无运行时实现（F12/F13/F14 已于 2026-12-09 接线）——`doctor.run` 增 `unimplementedFlags` 标注（UI 同步提示），避免"开了没效果"误导。
 - **用量事件（F15，v1.3 对齐 03 schema）**：按 03「固化管线」的事件 schema 写 `usage/`（`event: enabled|triggered|disabled|metric` 等）；**判定规则以 03 固化管线为单一事实源**（30 天首评/60 天复评；四档量化；F26 预排晋级含 15 任务对照）。
 - **doctor（F16）**：`doctor.run` RPC 返回 `{ flags: [{id, effective, source, requiresUnmet}], auditTail, circuitStates, bridgeHealth }`；UI 呈现 + JSON 导出。
   - **低危扫尾评估批注（2026-11-18；11-18 advisor 事实更正）——doctor.run 的 `botFlags` 固定传 `{}`**：doctor 的 flags 视图只反映 host 级 effective，bot 级覆盖不进报告（advisor 11-11 低危；同条「bridgeHealth 只看 flag 不看桥实际状态」已随 `9a8a92a` mtime 新鲜度闭合）。**评估**：完整修复=doctor.run 增可选 `botId` 输入+doctor 屏消费（0.5 人日，RPC 契约加性变更）；收益=bot 级覆盖生效时的诊断保真。**现状（生产只读实测更正）**：9 bot 中 8 个已有 bot 级 flags 覆盖（F19/F24/F25/F33），但覆盖值与 host 生效值恰好一致→「报告零偏差」今天仍成立；**触发条件**：首个产生**实际差异**的 bot 级覆盖（覆盖值≠host 生效值）即触发修复。

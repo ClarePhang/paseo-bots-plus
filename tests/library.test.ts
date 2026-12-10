@@ -128,7 +128,7 @@ test("id 校验：大写/下划线/前导尾随连字符/连续连字符拒绝�
   await assert.rejects(() => addSkill(dir, { id: "../evil", title: "穿越", body: "x" }), /非法技能 id/, "P3-1：SAFE_ID 单源守卫（shared/bot-schema.ts）");
 });
 
-test("注入面：materializeSkills 只复制 enabled 技能到 .claude/skills/<id>/SKILL.md", async () => {
+test("注入面：只同步 enabled 且评审复验通过的技能；disable 后撤副本", async () => {
   const dir = await tmp();
   const workspace = await tmp();
   await addSkill(dir, { id: "on-skill", title: "on", body: "on body\n" });
@@ -136,9 +136,92 @@ test("注入面：materializeSkills 只复制 enabled 技能到 .claude/skills/<
   await enableSkill(dir, "on-skill");
   await addSkill(dir, { id: "off-skill", title: "off", body: "off body\n" });
 
-  const count = await materializeSkills(dir, workspace);
-  assert.equal(count, 1);
+  const first = await materializeSkills(dir, workspace);
+  assert.deepEqual([first.copied, first.removed], [1, 0]);
   const copied = path.join(workspace, ".claude", "skills", "on-skill", "SKILL.md");
   assert.match(await fs.readFile(copied, "utf8"), /name: on-skill/);
   await assert.rejects(() => fs.readFile(path.join(workspace, ".claude", "skills", "off-skill", "SKILL.md")), /ENOENT/);
+
+  // disable → 下一次同步撤掉副本（清单只删本插件写入且未被改动的）
+  await disableSkill(dir, "on-skill");
+  const second = await materializeSkills(dir, workspace);
+  assert.deepEqual([second.copied, second.removed], [0, 1]);
+  await assert.rejects(() => fs.readFile(copied, "utf8"), /ENOENT/);
+});
+
+test("注入面安全：enable 后篡改正文 / 手写 index 的 enabled=true / bodyPath 越界 → 拒绝注入", async () => {
+  const dir = await tmp();
+  const workspace = await tmp();
+  await addSkill(dir, { id: "tamper-skill", title: "t", body: "v1\n" });
+  await reviewSkill(dir, "tamper-skill");
+  await enableSkill(dir, "tamper-skill");
+  // 评审后篡改正文
+  const file = path.join(dir, "skills", "tamper-skill", "SKILL.md");
+  await fs.appendFile(file, "injected\n");
+
+  // 手写 index：enabled=true 但 reviewedSha=null
+  await fs.writeFile(
+    path.join(dir, "library.json"),
+    JSON.stringify([
+      ...(JSON.parse(await fs.readFile(path.join(dir, "library.json"), "utf8")) as unknown[]),
+      {
+        id: "forged-skill",
+        title: "f",
+        description: "",
+        sha256: "",
+        descriptionSha: "",
+        reviewedSha: null,
+        reviewedDescriptionSha: null,
+        enabled: true,
+        origin: "manual",
+        scanHits: [],
+        bodyPath: path.join("skills", "forged-skill", "SKILL.md"),
+      },
+      {
+        id: "escape-skill",
+        title: "e",
+        description: "",
+        sha256: "",
+        descriptionSha: "",
+        reviewedSha: "x",
+        reviewedDescriptionSha: "",
+        enabled: true,
+        origin: "manual",
+        scanHits: [],
+        bodyPath: "../../etc/hostname",
+      },
+    ]),
+    "utf8",
+  );
+  const result = await materializeSkills(dir, workspace);
+  assert.equal(result.copied, 0);
+  assert.deepEqual([...result.skipped].sort(), ["escape-skill", "forged-skill", "tamper-skill"].sort());
+});
+
+test("并发 add：per-dir 串行化后 8 条全部落盘（index 无丢条目）", async () => {
+  const dir = await tmp();
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) => addSkill(dir, { id: `conc-${i}`, title: `c${i}`, body: `b${i}\n` })),
+  );
+  const list = await listSkills(dir);
+  assert.equal(list.length, 8);
+  const index = await readJson<SkillEntry[]>(path.join(dir, "library.json"));
+  assert.equal(index?.length, 8);
+});
+
+test("旧格式条目：缺新字段时 list 不崩、默认值补齐（bodyPath 回退）", async () => {
+  const dir = await tmp();
+  await fs.mkdir(path.join(dir, "skills", "legacy-skill"), { recursive: true });
+  await fs.writeFile(path.join(dir, "skills", "legacy-skill", "skill.md"), "legacy\n", "utf8");
+  await fs.writeFile(
+    path.join(dir, "library.json"),
+    JSON.stringify([
+      { id: "legacy-skill", title: "l", sha256: "abc", enabled: false, reviewedSha: null, bodyPath: path.join("skills", "legacy-skill", "skill.md") },
+    ]),
+    "utf8",
+  );
+  const list = await listSkills(dir);
+  assert.equal(list[0]?.description, "");
+  assert.equal(list[0]?.origin, "manual");
+  assert.deepEqual(list[0]?.scanHits, []);
 });

@@ -309,6 +309,7 @@ export const dreamApplyRpc = defineRpc({
 
 /** ── library.skills.*（F12/F14 技能库；接线批 2026-12-09）── */
 const skillOriginSchema = z.enum(["manual", "import", "learn"]);
+const skillIdSchema = z.string().max(64).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 export const skillEntrySchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -334,7 +335,7 @@ export const librarySkillsAddRpc = defineRpc({
   name: "library.skills.add",
   input: z
     .object({
-      id: z.string().regex(SAFE_ID),
+      id: skillIdSchema,
       title: z.string().min(1),
       description: z.string().max(1024).default(""),
       body: z.string().min(1),
@@ -346,13 +347,13 @@ export const librarySkillsAddRpc = defineRpc({
 
 export const librarySkillsReviewRpc = defineRpc({
   name: "library.skills.review",
-  input: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
+  input: z.object({ id: skillIdSchema }).strict(),
   output: z.object({ reviewedSha: z.string(), reviewedDescriptionSha: z.string() }),
 });
 
 export const librarySkillsEnableRpc = defineRpc({
   name: "library.skills.enable",
-  input: z.object({ id: z.string().regex(SAFE_ID), enabled: z.boolean() }).strict(),
+  input: z.object({ id: skillIdSchema, enabled: z.boolean() }).strict(),
   output: z.object({ skill: skillEntrySchema }),
 });
 
