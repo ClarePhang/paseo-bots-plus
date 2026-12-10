@@ -20,7 +20,7 @@
 | F01 | bot 清单/CRUD/导入导出（上游兼容） | core | **ON** | 无此不成为产品 | 插件不可用 | paseo-bots | — | bot 创建/导入次数 |
 | F02 | 专属聊天工作区（label 映射） | core | **ON** | 同上 | bot 无法对话 | paseo-bots | F01 | 会话往返数 |
 | F03 | per-bot 模型/档位/思考等级（含 providerOptions 透传） | core | **ON** | 同上 | **回退 host 默认模型/档位**（v1.2 修正） | paseo-bots | F01 | 模型/档位调整次数 |
-| F04 | 记忆+日志+撤销 | core | **ON** | 低风险高价值 | bot 无记忆，仅会话 | paseo-bots+opendreams | F01 | 记忆读取次数；undo 次数 |
+| F04 | 记忆+日志+撤销（v1：MEMORY.md/topics 查看编辑+undo；日志面未接） | core | **ON** | 低风险高价值 | bot 无记忆，仅会话 | paseo-bots+opendreams | F01 | 记忆读取次数；undo 次数 |
 | F05 | routines（daily/interval/once/cron；自建 tick+daemon 直连） | core | **ON** | 安全底线三参数所在 | routines 不可用 | paseo-bots | F01 | 准时触发率 |
 | F06 | 上轮未完自动跳过 | core | **ON** | 防队列堆积 | 不跳过（危险，doctor 警告） | paseo-bots | F05 | skip 率（异常升高即告警） |
 | F07 | 连败熔断自动停用 | core | **ON** | 防失控 | 不熔断（危险） | OpenBot | F05 | 熔断触发次数（预期≈0） |

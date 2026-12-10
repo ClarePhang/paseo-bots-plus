@@ -603,5 +603,15 @@
   "bots.nightmare.busy": "Reviewing...",
   "bots.nightmare.done": "Pitfall written: {id}",
   "bots.nightmare.reason": "Nothing written ({reason})",
-  "bots.nightmare.failed": "Nightmare retrospective did not complete"
+  "bots.nightmare.failed": "Nightmare retrospective did not complete",
+  "bots.section.memory": "Memory (F04)",
+  "bots.memory.info": "MEMORY.md is the index (<=200 lines); topics/*.md hold details. Saving journals the previous content first, so it can be undone.",
+  "bots.memory.save": "Save memory",
+  "bots.memory.undo": "Undo last change",
+  "bots.memory.busy": "Working...",
+  "bots.memory.saved": "Saved (undoable)",
+  "bots.memory.undone": "Last change undone",
+  "bots.memory.undoNone": "Nothing to undo",
+  "bots.memory.confirmTitle": "Save memory changes?",
+  "bots.memory.confirmBody": "This overwrites the file; the previous content goes to the undo journal."
 }

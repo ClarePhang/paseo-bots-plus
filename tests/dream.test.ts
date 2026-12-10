@@ -18,7 +18,7 @@ import {
 import type { DreamApplyResult, DreamRunResult } from "../shared/contracts.ts";
 import { dreamApplyRpc, dreamRunRpc } from "../shared/contracts.ts";
 import { ensureMemory, memoryIndexFile, memoryPaths, readMemoryIndex, undoLast } from "../server/memory.ts";
-import { writeJsonAtomic } from "../server/storage.ts";
+import { readJson, writeJsonAtomic } from "../server/storage.ts";
 import type { ProposalCard, ProposalInput } from "../shared/ports.ts";
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -441,4 +441,16 @@ test("dream 契约 botId=SAFE_ID 口径：registry 合法 id 全过；穿越/空
     assert.throws(() => dreamRunRpc.input.parse({ botId: bad }), `dream.run 须拒：${JSON.stringify(bad)}`);
     assert.throws(() => dreamApplyRpc.input.parse({ botId: bad, cardId: "card-1" }));
   }
+});
+
+test("dream Gather 读取不刷新 refs（否则 90 天归档永不触发）", async () => {
+  const root = await tmpRoot("bp-dream-touch-");
+  const mp = memoryPaths("bot-touch", root);
+  await ensureMemory(mp);
+  const topicsDir = path.join(root, "bots", "bot-touch", "workspace", "memory", "topics");
+  await fs.writeFile(path.join(topicsDir, "a.md"), "材料 A\n", "utf8");
+  const port = dreamMemoryPort(mp, () => NOW);
+  await port.readTopic("a.md");
+  const refs = (await readJson<Record<string, string>>(mp.refsFile)) ?? {};
+  assert.equal(refs["topics/a.md"], undefined, "consolidation 读取不是使用信号");
 });

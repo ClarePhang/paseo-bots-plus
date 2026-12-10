@@ -15,6 +15,10 @@ import {
   flagsListRpc,
   flagsSetRpc,
   librarySkillsLearnRpc,
+  memoryListRpc,
+  memoryReadRpc,
+  memoryUndoRpc,
+  memoryWriteRpc,
   nightmareRunRpc,
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
@@ -694,6 +698,96 @@ function SkillsSection({ theme, bot, client, canLearn }: { theme: PluginScreenPr
   );
 }
 
+/** F04 记忆面：MEMORY.md/topics 查看、编辑（journal 先于写）、撤销。 */
+function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
+  const toast = useToast();
+  const files = useRpcPoll(client, memoryListRpc, { botId: bot.id }, enabled ? 30_000 : null);
+  const [name, setName] = useState("MEMORY.md");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    setBusy(true);
+    client
+      .rpc(memoryReadRpc, { botId: bot.id, name })
+      .then((r) => {
+        if (alive) setText(r.text);
+      })
+      .catch((e: unknown) => {
+        if (alive) toast.error(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (alive) setBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, bot.id, name, enabled, toast]);
+  async function save() {
+    if (busy || !enabled) return;
+    const ok = await confirmDialog({ title: t("bots.memory.confirmTitle"), message: t("bots.memory.confirmBody") });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await client.rpc(memoryWriteRpc, { botId: bot.id, name, text });
+      toast.show(t("bots.memory.saved"), { variant: "success" });
+      files.refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function undo() {
+    if (busy || !enabled) return;
+    setBusy(true);
+    try {
+      const r = await client.rpc(memoryUndoRpc, { botId: bot.id, n: 1 });
+      toast.show(r.ok ? t("bots.memory.undone") : t("bots.memory.undoNone"), { variant: r.ok ? "success" : "default" });
+      if (r.ok) {
+        const fresh = await client.rpc(memoryReadRpc, { botId: bot.id, name });
+        setText(fresh.text);
+        files.refresh();
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={{ padding: 12, gap: 8 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.memory.info")}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {(files.data?.files ?? []).map((f) => (
+          <Button
+            key={f.name}
+            colors={theme.colors}
+            variant={f.name === name ? "default" : "secondary"}
+            label={`${f.name} (${f.lines})`}
+            disabled={busy}
+            onPress={() => setName(f.name)}
+          />
+        ))}
+      </View>
+      <FormTextArea
+        colors={theme.colors}
+        accessibilityLabel={name}
+        value={text}
+        minHeight={160}
+        monospace
+        editable={!busy && enabled}
+        onChangeText={setText}
+      />
+      <SheetActions>
+        <Button colors={theme.colors} variant="default" label={busy ? t("bots.memory.busy") : t("bots.memory.save")} loading={busy} disabled={!enabled || busy} onPress={() => void save()} />
+        <Button colors={theme.colors} variant="secondary" label={t("bots.memory.undo")} disabled={!enabled || busy} onPress={() => void undo()} />
+      </SheetActions>
+    </View>
+  );
+}
+
 /** F34：nightmare 手动复盘（失败聚合 → 雷区记忆）。 */
 function NightmareSection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
   const toast = useToast();
@@ -928,6 +1022,18 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
           title: t("bots.section.skills"),
           keywords: "skills 技能 skillIds review 评审",
           content: <SkillsSection theme={theme} bot={bot} client={client} canLearn={flagOn("F14")} />,
+        },
+        {
+          id: "memory",
+          group: "knowledge",
+          title: t("bots.section.memory"),
+          keywords: "memory 记忆 MEMORY.md topics undo 撤销",
+          content: (
+            <>
+              {!flagOn("F04") ? <FlagOffNote theme={theme} flagId="F04" /> : null}
+              <MemorySection theme={theme} bot={bot} client={client} enabled={flagOn("F04")} />
+            </>
+          ),
         },
         {
           id: "routines",

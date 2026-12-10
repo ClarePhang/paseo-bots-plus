@@ -314,6 +314,29 @@ export const dreamApplyRpc = defineRpc({
   output: dreamApplyResultSchema,
 });
 
+/** ── memory.*（F04 记忆面：list/read/write/undo；写路径 journal 先于写）── */
+const memoryNameSchema = z.string().regex(/^(MEMORY\.md|topics\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md)$/);
+export const memoryListRpc = defineRpc({
+  name: "memory.list",
+  input: z.object({ botId: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ files: z.array(z.object({ name: z.string(), bytes: z.number().int(), lines: z.number().int() })) }),
+});
+export const memoryReadRpc = defineRpc({
+  name: "memory.read",
+  input: z.object({ botId: z.string().regex(SAFE_ID), name: memoryNameSchema }).strict(),
+  output: z.object({ text: z.string() }),
+});
+export const memoryWriteRpc = defineRpc({
+  name: "memory.write",
+  input: z.object({ botId: z.string().regex(SAFE_ID), name: memoryNameSchema, text: z.string().max(64 * 1024) }).strict(),
+  output: z.object({ ok: z.boolean() }),
+});
+export const memoryUndoRpc = defineRpc({
+  name: "memory.undo",
+  input: z.object({ botId: z.string().regex(SAFE_ID), n: z.number().int().min(1).max(20).default(1) }).strict(),
+  output: z.object({ ok: z.boolean() }),
+});
+
 /** ── nightmare.run（F34 失败复盘；手动触发，requires F04+F17）── */
 export const nightmareResultSchema = z.object({
   ok: z.boolean(),

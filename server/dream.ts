@@ -110,6 +110,8 @@ export function dreamMemoryPort(mp: MemoryPaths, now: () => Date = () => new Dat
     },
     async readTopic(name) {
       if (!/^[A-Za-z0-9._-]+\.md$/.test(name)) return "";
+      // 注意：dream 的 Gather 读取**不算引用**——它会把 lastReferencedAt 刷成 now，
+      // 导致 90 天归档永不触发（2026-12-09 测试实证）。引用信号必须来自 agent/人的真实使用。
       return fs.readFile(path.join(topicsDir, name), "utf8").catch(() => "");
     },
     async previewIndex(nextLines) {

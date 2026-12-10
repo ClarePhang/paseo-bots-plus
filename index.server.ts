@@ -31,6 +31,10 @@ import {
   librarySkillsLearnRpc,
   librarySkillsListRpc,
   librarySkillsReviewRpc,
+  memoryListRpc,
+  memoryReadRpc,
+  memoryUndoRpc,
+  memoryWriteRpc,
   nightmareRunRpc,
   routinesRetryRpc,
   routinesStatusRpc,
@@ -73,6 +77,7 @@ import { currentWeek, verdict, weeklyStats } from "./server/usage.ts";
 import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, materializeSkills, reviewSkill } from "./server/library.ts";
 import { parseTeamPack } from "./server/team-pack.ts";
 import { runNightmare } from "./server/nightmare.ts";
+import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./server/memory.ts";
 import { addMcp, listMcp, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
 
@@ -727,6 +732,29 @@ export default function contribute(server: PluginServerContext) {
     return auditMutation("library.mcp.enable", { id, enabled }, async () => ({
       server: await setMcpEnabled(libraryDir, id, enabled),
     }));
+  });
+
+  // ── memory.*（F04）：bot 生效值门控；写路径 journal 先于写 + 审计双行 ──
+  const memoryGate = async (botId: string) => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row) throw new Error(`bot 不存在：${botId}`);
+    const f04 = computeFlags(row.bot.flags, host).find((f) => f.id === "F04")?.effective ?? true;
+    if (!f04) throw new Error("F04 未启用：记忆面 fail-closed（开启后重试）");
+    return memoryPaths(botId, dataRoot);
+  };
+  server.handle(memoryListRpc, async ({ botId }) => ({ files: await listMemoryFiles(await memoryGate(botId)) }));
+  server.handle(memoryReadRpc, async ({ botId, name }) => ({ text: await readMemoryFile(await memoryGate(botId), name) }));
+  server.handle(memoryWriteRpc, async ({ botId, name, text }) => {
+    const mp = await memoryGate(botId);
+    return auditMutation("memory.write", { botId, name }, async () => {
+      await writeMemoryFile(mp, name, text);
+      return { ok: true };
+    });
+  });
+  server.handle(memoryUndoRpc, async ({ botId, n }) => {
+    const mp = await memoryGate(botId);
+    return auditMutation("memory.undo", { botId, n }, async () => ({ ok: await undoLast(mp, n) }));
   });
 
   // ── nightmare.run（F34 失败复盘）：手动触发；requires F04+F17 由 flag 闭包保证 ──

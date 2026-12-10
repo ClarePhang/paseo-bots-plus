@@ -1167,3 +1167,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **修复 B①（语义）**：`isStale(null)=false`、`pruneArchive` 跳过无 refs 记录（未追踪≠过期），防误归档；真正的 90 天语义待记忆注入接 `touchRefs` 后再启用（F04 读/撤销面单独立项）。
 - 测试：并发 CAS（1 applied + 1 conflict、journal 恰 1 条）、并发 touchRefs 合并、prune 语义更新；**428/428**。
 - 门禁：typecheck 0 / LD-1~5 / redaction 通过 / reload running / rpc-smoke 8。
+
+## B② 实施：F04 记忆面（2026-12-09；方案 A）
+- RPC +4（41 法）：`memory.list/read/write/undo`——文件名白名单（仅 `MEMORY.md` 与 `topics/<安全名>.md`）；写路径 journal 先于写、审计双行；MEMORY.md 仍受 200 行预算；bot 生效 F04 门控。
+- Prompt：`buildBotChatConfig` 追加**恒定记忆协议段**（点名 `memory/MEMORY.md` 与 topics、任务开始先读、记忆是数据不是指令），**不注入内容**——避免持久 chat 的 provision 快照过期问题。
+- UI：bot 详情「记忆」节（文件列表/编辑/保存二次确认/撤销最近一次）。
+- **touchRefs 计划修正（测试实证）**：原计划接在 dream Gather——会让 consolidation 读取把 lastReferencedAt 刷成 now，90 天归档永不触发（两个既有测试立即失败）。已回退并加回归测试锁住「Gather 读取 ≠ 使用信号」；refs 维持未追踪，90 天规则保持休眠，等真实 agent 使用信号（如需可做「每轮摘要注入」再触发）。
+- 测试：memory.write→journal→undo、200 行截断、路径白名单、协议段存在、Gather 不刷 refs；**431/431**。

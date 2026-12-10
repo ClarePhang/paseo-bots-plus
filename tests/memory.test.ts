@@ -10,6 +10,9 @@ import {
   MAX_INDEX_LINES,
   appendJournal,
   ensureMemory,
+  listMemoryFiles,
+  readMemoryFile,
+  writeMemoryFile,
   memoryPaths,
   pruneArchive,
   readMemoryIndex,
@@ -176,4 +179,27 @@ test("并发 touchRefs：不同 key 并行合并不丢键（串行链）", async
   ]);
   const refs = await readJson<Record<string, string>>(mp.refsFile);
   assert.deepEqual(Object.keys(refs ?? {}).sort(), ["topics/a.md", "topics/b.md"]);
+});
+
+test("memory.write：journal 先于写、可 undo；MEMORY.md 受 200 行预算", async () => {
+  const { mp } = await tmpMp();
+  await ensureMemory(mp);
+  const before = await readMemoryIndex(mp);
+  await writeMemoryFile(mp, "MEMORY.md", Array.from({ length: 250 }, (_, i) => `- m${i}`).join("\n"));
+  const written = await readMemoryIndex(mp);
+  assert.equal(written.split("\n").length, MAX_INDEX_LINES, "MEMORY.md 写入截断到 200 行");
+  assert.equal(await undoLast(mp, 1), true);
+  assert.equal(await readMemoryIndex(mp), before, "undo 恢复写入前内容");
+  await writeMemoryFile(mp, "topics/new-topic.md", "# t\n");
+  assert.equal(await readMemoryFile(mp, "topics/new-topic.md"), "# t\n");
+  const list = await listMemoryFiles(mp);
+  assert.ok(list.some((f) => f.name === "topics/new-topic.md"));
+});
+
+test("memory 文件名白名单：穿越/非法路径拒绝", async () => {
+  const { mp } = await tmpMp();
+  await ensureMemory(mp);
+  for (const name of ["topics/../MEMORY.md", "topics/a/b.md", "other.md", "MEMORY.md/../x", "topics/.md"]) {
+    await assert.rejects(() => writeMemoryFile(mp, name, "x"), /非法记忆文件名/, name);
+  }
 });

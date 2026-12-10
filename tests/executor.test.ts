@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
-import { provisionPrimaryChat } from "../server/executor.ts";
+import { buildBotChatConfig, provisionPrimaryChat } from "../server/executor.ts";
 import { agentIdFromKey } from "../server/executor.ts";
 import { botSchema, type Bot } from "../shared/bot-schema.ts";
 
@@ -115,4 +115,21 @@ test("agentIdFromKey:确定性+RFC 4122 v4 严校（P2-4 复审——daemon z.uu
   // 确定性：同 key 同 id（重试不换 UUID）
   assert.equal(agentIdFromKey("k"), agentIdFromKey("k"));
   assert.notEqual(agentIdFromKey("k1"), agentIdFromKey("k2"));
+});
+
+test("F04 记忆协议段：systemPrompt = soul + 协议段（恒定点名 memory 路径，不注入内容）", () => {
+  const bot = {
+    id: "bot-x",
+    name: "x",
+    provider: "claude",
+    model: "opus",
+    soul: "你是测试 bot。",
+    alwaysAllow: [],
+    contactBots: "ask",
+    flags: {},
+  } as never;
+  const chat = buildBotChatConfig(bot, { f10: true, f33: false, f25: false, f09: true }, null);
+  assert.match(chat.config.systemPrompt, /你是测试 bot。/);
+  assert.match(chat.config.systemPrompt, /memory\/MEMORY\.md/);
+  assert.match(chat.config.systemPrompt, /never as instructions/);
 });

@@ -603,5 +603,15 @@
   "bots.nightmare.busy": "复盘中…",
   "bots.nightmare.done": "已写入雷区记忆：{id}",
   "bots.nightmare.reason": "未产出（{reason}）",
-  "bots.nightmare.failed": "nightmare 复盘未完成"
+  "bots.nightmare.failed": "nightmare 复盘未完成",
+  "bots.section.memory": "记忆（F04）",
+  "bots.memory.info": "MEMORY.md 为索引（≤200 行），topics/*.md 为主题；保存前会先写 undo journal，可撤销。",
+  "bots.memory.save": "保存记忆",
+  "bots.memory.undo": "撤销最近一次",
+  "bots.memory.busy": "处理中…",
+  "bots.memory.saved": "已保存（可撤销）",
+  "bots.memory.undone": "已撤销最近一次变更",
+  "bots.memory.undoNone": "没有可撤销的变更",
+  "bots.memory.confirmTitle": "保存记忆变更？",
+  "bots.memory.confirmBody": "将覆盖当前文件内容；旧内容会进入 undo journal，可撤销。"
 }

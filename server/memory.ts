@@ -200,6 +200,59 @@ export async function touchRefs(mp: MemoryPaths, keys: string[], now: Date): Pro
   });
 }
 
+/** 记忆文件名校验：仅 MEMORY.md 与 topics/<安全文件名>.md（路径段白名单，杜绝穿越）。 */
+export function resolveMemoryFile(mp: MemoryPaths, name: string): string {
+  if (name === "MEMORY.md") return memoryIndexFile(mp);
+  const match = /^topics\/([A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md)$/.exec(name);
+  if (!match) throw new Error(`非法记忆文件名：${name}`);
+  return path.join(mp.workspaceDir, MEMORY_DIR, "topics", match[1]);
+}
+
+export interface MemoryFileInfo {
+  name: string;
+  bytes: number;
+  lines: number;
+}
+
+/** 记忆文件清单（MEMORY.md + topics/*.md；与注入预算同口径展示行数/字节）。 */
+export async function listMemoryFiles(mp: MemoryPaths): Promise<MemoryFileInfo[]> {
+  const files: MemoryFileInfo[] = [];
+  const push = (name: string, text: string) => {
+    files.push({ name, bytes: Buffer.byteLength(text, "utf8"), lines: text === "" ? 0 : text.split("\n").length });
+  };
+  push("MEMORY.md", await readMemoryIndex(mp));
+  const topicsDir = path.join(mp.workspaceDir, MEMORY_DIR, "topics");
+  const names = (await fs.readdir(topicsDir).catch(() => [] as string[])).filter((n) => n.endsWith(".md")).sort();
+  for (const name of names) {
+    push(`topics/${name}`, await fs.readFile(path.join(topicsDir, name), "utf8").catch(() => ""));
+  }
+  return files;
+}
+
+export async function readMemoryFile(mp: MemoryPaths, name: string): Promise<string> {
+  const file = resolveMemoryFile(mp, name);
+  return fs.readFile(file, "utf8").catch(() => "");
+}
+
+/** 手动写记忆（F04）：journal 先于写（可 undo）；MEMORY.md 仍受 200 行预算约束。 */
+export async function writeMemoryFile(mp: MemoryPaths, name: string, text: string): Promise<void> {
+  const file = resolveMemoryFile(mp, name);
+  const capped = name === "MEMORY.md" ? text.split("\n").slice(0, MAX_INDEX_LINES).join("\n") : text;
+  return serialized(mp, async () => {
+    const before = await fs.readFile(file, "utf8").catch(() => "");
+    await appendJournalUnlocked(mp, {
+      ts: nowIso(),
+      kind: "manual",
+      summary: `memory.write: ${name}`,
+      beforeSha256: sha256Hex(before),
+      before,
+      file,
+    });
+    await ensureDir(path.dirname(file));
+    await writeTextAtomic(file, capped);
+  });
+}
+
 /** Prune/Index：topics/*.md 中 lastReferencedAt 早于 90 天（含 refs 无记录=未引用）→ 移入 memory/archive/（保留文件），返回归档清单。 */
 export async function pruneArchive(mp: MemoryPaths, now: Date): Promise<string[]> {
   return serialized(mp, () => pruneArchiveUnlocked(mp, now));
