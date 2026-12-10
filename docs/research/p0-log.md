@@ -1130,3 +1130,11 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **M** 库面板 addSkill 失败清空草稿：`act` 返回成功标志，仅成功清空。
 - **L** README 数字过期（551 键/25 RPC → 591/36）；「重放一次」语义=每次 interrupted 状态可重放一次（文档口径）。
 - 门禁：typecheck 0 / **420/420** / LD-1~5（32 edges / 36 rpc）/ i18n 591 键 / redaction 通过 / reload running / rpc-smoke 8。
+
+## F34 接线：nightmare 失败复盘（2026-12-09，同日续 4）
+- `server/nightmare.ts`：聚合 failed/interrupted run（按 endedAt 倒序，≤20）→ 只喂事实的提示词 → 模型输出校验（≥80 字符、含标题、≤64KB）→ `memory/pitfalls/pitfall-<日期>-<hash>.md`（含「依据」行：routine/runId/state/stopReason/bridgeStopReason）。
+- 端口注入（memory/model）便于单测；模型复用 `DreamModelPort`/`daemonDreamModel`（bot.dreamModel ?? model）。
+- RPC `nightmare.run`（37 法）：bot 生效 F34 门控（requires F04+F17 由闭包保证）+ `auditMutation` + F34 usage 事件（ok/fail + 原因）。
+- 失败语义：无失败=no-failures（不调模型）、模型异常=model-error、输出不合格=bad-output（均不落盘）。
+- 测试 4 条（无失败/异常/坏输出/成功含依据）；**未做 UI 入口**（与 dream.run 同态：当前 RPC 面；手动命令入口待 slash command 机制）。
+- 门禁：typecheck 0 / **424/424** / LD-1~5（37 rpc）/ i18n 591 键 / redaction 通过 / reload running / rpc-smoke 8。

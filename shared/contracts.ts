@@ -314,6 +314,23 @@ export const dreamApplyRpc = defineRpc({
   output: dreamApplyResultSchema,
 });
 
+/** ── nightmare.run（F34 失败复盘；手动触发，requires F04+F17）── */
+export const nightmareResultSchema = z.object({
+  ok: z.boolean(),
+  reason: z.enum(["no-failures", "bad-output", "model-error"]).nullable(),
+  pitfallId: z.string().nullable(),
+  lines: z.number().int(),
+  failures: z.number().int(),
+  latencyMs: z.number(),
+});
+export type NightmareResultWire = z.output<typeof nightmareResultSchema>;
+
+export const nightmareRunRpc = defineRpc({
+  name: "nightmare.run",
+  input: z.object({ botId: z.string().regex(SAFE_ID) }).strict(),
+  output: nightmareResultSchema,
+});
+
 /** ── teams.import（F31 团队包单文件导入；requires F12）── */
 export const teamsImportPackRpc = defineRpc({
   name: "teams.import",

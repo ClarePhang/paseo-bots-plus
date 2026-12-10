@@ -31,6 +31,7 @@ import {
   librarySkillsLearnRpc,
   librarySkillsListRpc,
   librarySkillsReviewRpc,
+  nightmareRunRpc,
   routinesRetryRpc,
   routinesStatusRpc,
   runsTailRpc,
@@ -71,6 +72,7 @@ import { ApprovalService } from "./server/approvals.ts";
 import { currentWeek, verdict, weeklyStats } from "./server/usage.ts";
 import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, materializeSkills, reviewSkill } from "./server/library.ts";
 import { parseTeamPack } from "./server/team-pack.ts";
+import { runNightmare } from "./server/nightmare.ts";
 import { addMcp, listMcp, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
 
@@ -714,6 +716,42 @@ export default function contribute(server: PluginServerContext) {
     return auditMutation("library.mcp.enable", { id, enabled }, async () => ({
       server: await setMcpEnabled(libraryDir, id, enabled),
     }));
+  });
+
+  // ── nightmare.run（F34 失败复盘）：手动触发；requires F04+F17 由 flag 闭包保证 ──
+  server.handle(nightmareRunRpc, async ({ botId }) => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row) throw new Error(`bot 不存在：${botId}`);
+    const f34 = computeFlags(row.bot.flags, host).find((f) => f.id === "F34")?.effective ?? false;
+    if (!f34) throw new Error("F34 未启用：nightmare 复盘 fail-closed（开启后重试）");
+    const model = row.bot.dreamModel ?? row.bot.model;
+    if (!model) throw new Error(`bot ${botId} 缺少模型，无法复盘`);
+    const conn = await sharedConnection();
+    const modelPort = daemonDreamModel(conn, { provider: row.bot.provider, model, cwd: workspaceDir(botId) });
+    const pitfallDir = path.join(memoryPaths(botId, dataRoot).workspaceDir, "memory", "pitfalls");
+    const memory = {
+      writePitfall: async (id: string, text: string) => {
+        await fs.mkdir(pitfallDir, { recursive: true });
+        await fs.writeFile(path.join(pitfallDir, `${id}.md`), text, "utf8");
+      },
+      listPitfalls: async () => {
+        try {
+          return (await fs.readdir(pitfallDir)).filter((f) => f.endsWith(".md"));
+        } catch {
+          return [];
+        }
+      },
+    };
+    const runs: RunRecord[] = [];
+    for (const routine of row.bot.routines) {
+      runs.push(...(await tailRuns(runsDir, botId, routine.id, 10)));
+    }
+    return auditMutation("nightmare.run", { botId }, async () => {
+      const result = await runNightmare({ botId, runs, memory, model: modelPort });
+      await usageWrite({ flag: "F34", botId, event: "triggered", outcome: result.ok ? "ok" : "fail", latencyMs: result.latencyMs, value: result.reason ?? "pitfall" });
+      return result;
+    });
   });
 
   // ── teams.import（F31 团队包）：全量预校验后一次性创建；flags={} + channels={} 强制 ──
