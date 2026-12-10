@@ -23,6 +23,12 @@ function sha256(input: string) {
 }
 
 function canonical(entry: AuditEntry) {
+  // v2：phase 纳入哈希（L1）；旧行用 canonicalV1 兜底校验（verifyChain 双口径）
+  return JSON.stringify({ ts: entry.ts, actor: entry.actor, action: entry.action, phase: entry.phase, payload: entry.payload });
+}
+
+/** v1 口径（不含 phase）：历史行兼容校验用。 */
+function canonicalV1(entry: AuditEntry) {
   return JSON.stringify({ ts: entry.ts, actor: entry.actor, action: entry.action, payload: entry.payload });
 }
 
@@ -125,8 +131,10 @@ export async function verifyChain(auditDir: string): Promise<number | null> {
       } catch {
         return lineNo;
       }
-      const expect = sha256(`${parsed.prev}|${canonical(parsed)}`);
-      if (parsed.prev !== prev || parsed.hash !== expect) return lineNo;
+      const expectV2 = sha256(`${parsed.prev}|${canonical(parsed)}`);
+      const expectV1 = sha256(`${parsed.prev}|${canonicalV1(parsed)}`);
+      // 双口径：新行按 v2（含 phase），历史行按 v1 兼容（L1 上线前写入的链不得误报断裂）
+      if (parsed.prev !== prev || (parsed.hash !== expectV2 && parsed.hash !== expectV1)) return lineNo;
       prev = parsed.hash;
     }
   }

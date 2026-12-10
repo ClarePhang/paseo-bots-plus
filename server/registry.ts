@@ -52,7 +52,8 @@ async function readBotStatus(registryDir: string, id: string): Promise<BotFileSt
 }
 
 async function writeBot(registryDir: string, bot: Bot) {
-  await writeJsonAtomic(botFile(registryDir, bot.id), bot);
+  // M7：bot 记录含 channels（渠道路由/凭据类字段）——0600 落盘（同 relay/webhook 口径）
+  await writeJsonAtomic(botFile(registryDir, bot.id), bot, 0o600);
   return bot;
 }
 
@@ -105,16 +106,24 @@ export async function updateBot(
   if (current.revision !== expectedRevision) {
     throw new RevisionConflictError(patch.id, expectedRevision, current.revision);
   }
+  if (current.archived) throw new Error(`bot 已归档，拒绝更新：${patch.id}`); // M5：归档后不可再改
   // createdAt 建档后不可变（advisor 低危：patch spread 可覆盖——服务端字段在 merge 后强制回写）
   const merged = botSchemaWithIronLaws.parse({ ...current, ...patch, id: patch.id, revision: current.revision + 1, createdAt: current.createdAt, updatedAt: nowIso() });
   return writeBot(registryDir, merged);
+}
+
+/** 仅用于导入失败回滚：删除刚创建、尚未对外暴露的 bot 文件（不做归档语义）。 */
+export async function deleteBotForRollback(registryDir: string, id: string): Promise<void> {
+  assertSafeId(id, "bot id");
+  await fs.rm(botFile(registryDir, id), { force: true });
 }
 
 export async function archiveBot(registryDir: string, id: string): Promise<boolean> {
   assertSafeId(id, "bot id");
   const current = await readBot(registryDir, id);
   if (!current) return false;
-  await writeBot(registryDir, { ...current, archived: true, pinned: false, updatedAt: nowIso() });
+  // M5：归档也走 revision 递增（乐观锁不因归档漏检）
+  await writeBot(registryDir, { ...current, archived: true, pinned: false, revision: current.revision + 1, updatedAt: nowIso() });
   return true;
 }
 

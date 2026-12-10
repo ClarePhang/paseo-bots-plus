@@ -19,7 +19,7 @@
 
 ### 4.2 flag 依赖（requires 边，与 03 矩阵一致）
 
-F21→F05；F22→F05+F17；F24→F33；F25→F24（F33 经 F24 传递）；F26→F04；F28→F01；F31→F12；F34→F04+F17；**F08→F11、F09→F11（安全依赖：有审批必有审计，v1.2 补）**；**F23→F20（拦截点在 paseo-im 发送侧，v1.2）**。F29/F30/F32 依赖外部条件（TTS 凭据/Composio key/多 host 注册），**不进 requires**（requires 仅含 flag id），由 doctor 的环境检查承担并在 UI 提示。
+F21→F05；F22→F05+F17；F24→F33；F25→F24（F33 经 F24 传递）；F26→F04；F28→F01；F31→F12+F24；F34→F04+F17；**F08→F11、F09→F11（安全依赖：有审批必有审计，v1.2 补）**；**F23→F20（拦截点在 paseo-im 发送侧，v1.2）**。F29/F30/F32 依赖外部条件（TTS 凭据/Composio key/多 host 注册），**不进 requires**（requires 仅含 flag id），由 doctor 的环境检查承担并在 UI 提示。
 
 ### 4.3 里程碑 DAG 与回退
 
@@ -195,7 +195,7 @@ self-test.md 的落地批（估 1 人日）：`scripts/self-check.ts`（LR-2 审
 
 ### 接线批（候选；2026-11-30 用户授权下拍板——不摘矩阵、接线待排期）
 
-F12/F13/F14（library RPC 族 `library.skills.add/review/enable` + `library.mcp.*` + `/learn` 入口；`server/library.ts` 已写零接线）与 F19（Interrupted 显式重试——scheduler 增 retry 入口 + 例行清单重试按钮）立为独立接线批；F22/F27/F28/F30/F31/F32/F34 维持未实现标注（等数据/凭据/试点决策，见 P3b 余量）。理由：摘除破坏 34-flag 矩阵不变量（LD-1/LD-2）与文档面；接线是新 RPC 族（LD-4 集合+契约+client 面），应走独立"实施→审查"循环，不并入收口批。
+F12/F13/F14（library RPC 族 + `/learn` 入口）与 F19（Interrupted 显式重试）立为独立接线批——**均已于 2026-12-09 接线完成**（连同 F31 团队包、F34 nightmare；RPC 37 法）；F22/F27/F28/F30/F32 维持未实现标注（F22/F27 等数据/试点，F28 等上游切模型 API，F30/F32 等外部条件）。理由：摘除破坏 34-flag 矩阵不变量（LD-1/LD-2）与文档面；接线是新 RPC 族（LD-4 集合+契约+client 面），应走独立"实施→审查"循环，不并入收口批。
 
 **2026-12-09 前置拍板（F12/F13 接线形态；依据 `docs/research/landscape-2026-12.md`）**：① F12 存储格式采用 **SKILL.md 目录约定**（AAIF 标准：frontmatter name/description 必填、name 匹配 `^[a-z0-9]+(-[a-z0-9]+)*$` 且等于目录名、description ≤1024）；② 定位改为「**技能库管理 + 评审门**」——安装/选择复用宿主（Paseo 0.20 已有 `agent.skills.*` RPC 与 `config.skills.selection`，但**插件 SDK 未暴露 skills API**），v1 注入按宿主同款目录约定写 bot workspace `.claude/skills/`，宿主暴露 API 后再切；③ 评审门 = SHA-256 内容哈希 + **description 单独哈希**（变更即回待审，防 rug-pull）+ 自然语言注入扫描（VirusTotal：恶意技能 18.5%，其中 62% 不含代码）+ 导入默认关；④ F13 按 MCP 安全清单实现（pin 版本/内容哈希、工具描述快照与变更重审、出站白名单、结构化审计）。
 

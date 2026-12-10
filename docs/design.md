@@ -313,13 +313,13 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `approvals.decide` | P1 | 提案卡/审批卡处置 |
 | `learn.capture` | P1 | F14（`/learn` 入口在聊天侧） |
 | `dream.run` | P2 手动 → P3 自动 | F26（D-1 选项 1 路线） |
-| `nightmare.run` | P3 | F34（手动 `/nightmare`） |
+| `nightmare.run` | P3 ✅（2026-12-09 接线批） | F34（UI：bot 详情「失败复盘」节） |
 | `teams.*` | P3a | 团队 CRUD 与 roster（F24；**`bots.askBot` RPC 已撤销**——bot 间委派唯一入口=MCP 工具，见 §3.10） |
 | `routines.status` | **P3a 前置** | 例行状态查询（最近 run 结果/consecutiveFailures/circuit；P1 规划项转正，§3.9.2 方案 A 数据源） |
 | `runs.tail` | **P3b 前置（第 17 RPC）** | run 历史尾部只读（§3.9.2 方案 C 数据源；实现后进下方全集锚） |
 | `usage.weekly` | **P4（第 25 RPC）** | F15 宿主级周聚合 + 评审建议（§3.16） |
 
-**RPC 全集（LD-4 校验锚，2026-12-09 实测 37 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly` `library.skills.list` `library.skills.add` `library.skills.review` `library.skills.enable` `library.skills.learn` `library.mcp.list` `library.mcp.add` `library.mcp.review` `library.mcp.enable` `routines.retry` `teams.import` `nightmare.run`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）、接线批 +library.skills.*×5 + library.mcp.*×4（F12/F13/F14）、F19 批 +routines.retry、F31 批 +teams.import、F34 批 +nightmare.run；`nightmare.run` P3 未实现——为规划项不计入全集断言）。
+**RPC 全集（LD-4 校验锚，2026-12-09 实测 37 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly` `library.skills.list` `library.skills.add` `library.skills.review` `library.skills.enable` `library.skills.learn` `library.mcp.list` `library.mcp.add` `library.mcp.review` `library.mcp.enable` `routines.retry` `teams.import` `nightmare.run`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）、接线批 +library.skills.*×5 + library.mcp.*×4（F12/F13/F14）、F19 批 +routines.retry、F31 批 +teams.import、F34 批 +nightmare.run；`nightmare.run` 已接线（F34 批，2026-12-09））。
 
 ### 3.7 工程结构与规范（D9）
 

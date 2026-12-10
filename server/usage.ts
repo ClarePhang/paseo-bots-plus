@@ -84,7 +84,7 @@ export async function weeklyStats(usageDir: string, week: string): Promise<FlagW
     // 只读本周文件会漏掉该 disable（留存率高估）。合并下一周文件的 disabled 事件参与窗口判定。
     const nextWeekEvents = await readWeek(usageDir, nextWeekLabel(week)).catch(() => []);
     const disabledTs = [...list, ...nextWeekEvents]
-      .filter((e) => e.event === "disabled")
+      .filter((e) => e.event === "disabled" && e.flag === flag) // M4：跨周事件按本 flag 过滤（别 flag 的关闭不参与留存）
       .map((e) => Date.parse(e.ts))
       .filter((t) => Number.isFinite(t));
     let retained7d: number | null = null;

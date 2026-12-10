@@ -589,5 +589,19 @@
   "teams.import.placeholder": "{\"format\":\"bots-plus-team-pack\",\"version\":1,\"team\":{…},\"bots\":[…]}",
   "teams.import.action": "导入",
   "teams.import.busy": "导入中…",
-  "teams.import.toast": "已导入团队 {teamId}（{count} 个 bot）"
+  "teams.import.toast": "已导入团队 {teamId}（{count} 个 bot）",
+  "library.flag.off": "{flag} 未启用——在 Flags 设置开启后此面板可用。",
+  "bots.skills.learn.title": "从当前任务沉淀技能（F14）",
+  "bots.skills.learn.name": "技能标题",
+  "bots.skills.learn.body": "技能正文（Markdown）",
+  "bots.skills.learn.action": "沉淀为待评审技能",
+  "bots.skills.learn.busy": "提交中…",
+  "bots.skills.learn.done": "已沉淀为待评审技能：{id}",
+  "bots.section.nightmare": "失败复盘（F34）",
+  "bots.nightmare.info": "聚合最近的失败/中断运行，交给模型复盘并写入雷区记忆（memory/pitfalls）。",
+  "bots.nightmare.action": "运行 nightmare 复盘",
+  "bots.nightmare.busy": "复盘中…",
+  "bots.nightmare.done": "已写入雷区记忆：{id}",
+  "bots.nightmare.reason": "未产出（{reason}）",
+  "bots.nightmare.failed": "nightmare 复盘未完成"
 }

@@ -363,7 +363,7 @@ export function createDelegationPort(deps: DelegationDeps): DelegationPort {
         const mcp = targetF33 ? await deps.mountTools(target.bot.id, agentId) : null;
         const chat = buildBotChatConfig(
           target.bot,
-          { f10: rowFlag(target, "F10"), f33: targetF33, f25: rowFlag(target, "F25") },
+          { f10: rowFlag(target, "F10"), f33: targetF33, f25: rowFlag(target, "F25"), f09: rowFlag(target, "F09") },
           mcp,
         );
         const agent = await paseo.workspaces.ref(target.bot.workspaceId).agents.create({

@@ -414,7 +414,7 @@ export function resolveOmpNativeQuestionTool(request: Pick<PermissionRequestLike
  * alwaysAllow 形态沿上游 toolGrants 严格 regex `^server/tool$`（"a/b/c" 等畸形条目直接丢弃，
  * 不经 split 弱解析）；注入 server 集为空 → 无 grants 也无 f25-quiet（未注入即无从预批）。 */
 export function derivePreapproved(
-  input: { alwaysAllow: readonly string[]; contactBots: "ask" | "allow" | "off"; f33: boolean; f25: boolean },
+  input: { alwaysAllow: readonly string[]; contactBots: "ask" | "allow" | "off"; f33: boolean; f25: boolean; f09: boolean },
   injectedServers: readonly string[],
 ): { grants: Array<{ kind: "mcp"; server: string; tool: string }>; f25Quiet: boolean } {
   if (!input.f33 || injectedServers.length === 0) return { grants: [], f25Quiet: false };
@@ -427,8 +427,8 @@ export function derivePreapproved(
       grants.push({ kind: "mcp", server, tool });
     }
   };
-  // F09 派生（来源①）：沿用 "server/tool" 字面形态，仅收注入 server 的。
-  for (const entry of input.alwaysAllow) push(entry);
+  // F09 派生（来源①）：沿用 "server/tool" 字面形态，仅收注入 server 的；F09 off = kill-switch（不派生）。
+  if (input.f09) for (const entry of input.alwaysAllow) push(entry);
   // f25-quiet（来源②）：list_bots 恒在；check_chat/ask_bot 随三态门（F25 off → 隐藏 ask_bot+check_chat）。
   push(`${RELAY_MCP_NAME}/list_bots`);
   let f25Quiet = false;

@@ -11,7 +11,8 @@ import type { PaseoApi } from "./paseo-types.ts";
 const silentLogger = { debug() {}, info() {}, warn() {}, error() {} };
 
 /** 回环校验（原 localTarget 的安全职责保留）：paseo.pid 可被同 home 写入，若被篡改成
- * ssh:// 或远端主机，local-credential 会发往非本机地址。只接受回环 TCP 与本地 socket。 */
+ * ssh:// 或远端主机，local-credential 会发往非本机地址。只接受回环 TCP 与本地 socket。
+ * 注：`0.0.0.0`/`[::]` 是 daemon 的「通配绑定」写法——连接方等价回环，保留接受。 */
 function assertLocalListen(listen: string): void {
   const raw = listen.startsWith("unix://") ? listen.slice(7) : listen;
   if (isAbsolute(raw)) return;

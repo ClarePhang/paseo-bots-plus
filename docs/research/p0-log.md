@@ -1138,3 +1138,25 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 失败语义：无失败=no-failures（不调模型）、模型异常=model-error、输出不合格=bad-output（均不落盘）。
 - 测试 4 条（无失败/异常/坏输出/成功含依据）；**未做 UI 入口**（与 dream.run 同态：当前 RPC 面；手动命令入口待 slash command 机制）。
 - 门禁：typecheck 0 / **424/424** / LD-1~5（37 rpc）/ i18n 591 键 / redaction 通过 / reload running / rpc-smoke 8。
+
+## 全量审查修复（2026-12-09；review-spd，19 项）
+- **H1** flags 确认弹窗提交旧值（`value:!c.next`）→ `c.next`（所有中/高风险开关此前不生效）。
+- **H2** 并发 webhook：runNow per-routine 串行链 + dispatch skip 分支不再覆盖他人 running 快照。
+- **H3** 注入清单删除路径穿越：删除前复验 id 形态与 `skills/` 边界（清单在 bot workspace 可写）。
+- **H4** F09 kill-switch：`derivePreapproved` 增 f09，off 时不派生 alwaysAllow（executor/askbot/index 全链路透传）。
+- **M1** finalize 先校验 runId 再删 pending（只删自己，防误删新占位）。
+- **M2** runCycle 继承 `lastFailureSig`/`f18Proposed`（跨槽同因与防 spam 闩）。
+- **M3** inventory 读取失败时 fail-closed 保持熔断闩。
+- **M4** 跨周 disabled 事件按 flag 过滤（留存口径）。
+- **M5** archiveBot 递增 revision；归档后 updateBot 拒绝。
+- **M6** flags.set `value:null` 按实际结果返回 ok。
+- **M7** registry 写 0600（含 channels）。
+- **M8** pre-push 增工作树文件脱敏扫描（AGENTS 要求），消息扫描保留。
+- **M9** 库面板按 F12/F13 生效值显隐（off 显示提示，不发 RPC）。
+- **M10** F14 `/learn` 入口（bot 详情技能节内表单）+ F34 nightmare 入口（bot 详情「失败复盘」节）。
+- **M11** teams.* 按 F24、approvals.* 按 F08 fail-closed 门控。
+- **M12** teams.import 失败回滚本次新建 bot（`deleteBotForRollback`），消除半成品。
+- **L1** 审计哈希 canonical 纳入 phase（v2），verifyChain 双口径兼容历史行。
+- **L2** 文档同步（README 37 RPC/426 tests/605 键；design nightmare 状态；execution F31 requires + 接线状态）。
+- **L3** daemon-client 注释澄清 0.0.0.0/[::] 语义。
+- 测试：+F09 kill-switch、归档 revision 拒绝更新；**426/426**；实机 F24 off → teams.list 拒绝、F08 on 放行。

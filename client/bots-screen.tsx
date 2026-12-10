@@ -14,6 +14,8 @@ import {
   doctorRunRpc,
   flagsListRpc,
   flagsSetRpc,
+  librarySkillsLearnRpc,
+  nightmareRunRpc,
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
@@ -36,7 +38,7 @@ import {
 } from "./editors/index.ts";
 import { Avatar } from "./avatar.tsx";
 import { TeamsSection } from "./teams-editor.tsx";
-import { Alert, Button, InputField, KebabButton, MenuProvider, RowText, SearchField, SheetFooter, StatusBadge, useMenu } from "./controls/index.ts";
+import { Alert, Button, FormTextArea, InputField, KebabButton, MenuProvider, RowText, SearchField, SheetActions, SheetFooter, StatusBadge, useMenu } from "./controls/index.ts";
 import { confirmDialog, errorText, MONO_FONT, MONO_PROPS, nativeTokens, useHover } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { usePresetsSettings, type PresetsSettingsState } from "./presets-settings.tsx";
@@ -621,21 +623,109 @@ function IdentitySection({ theme, bot, onCommit, onError, disabled: externalDisa
 }
 
 /** 技能区（只读）：skillIds 展示 + 「Needs review」态——F12 评审门的状态面无 RPC，随后续批次。 */
-function SkillsSection({ theme, bot }: { theme: PluginScreenProps["theme"]; bot: Bot }) {
-  if (bot.skillIds.length === 0) {
-    return <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.skills.empty")}</Text>;
+function SkillsSection({ theme, bot, client, canLearn }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; canLearn: boolean }) {
+  const toast = useToast();
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function learn() {
+    if (busy || !title.trim() || !body.trim()) return;
+    setBusy(true);
+    try {
+      const { skill } = await client.rpc(librarySkillsLearnRpc, { botId: bot.id, title: title.trim(), body });
+      toast.show(fmt(t("bots.skills.learn.done"), { id: skill.id }), { variant: "success" });
+      setTitle("");
+      setBody("");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <View style={{ gap: 6, padding: 12 }}>
-      {bot.skillIds.map((id) => (
-        <View key={id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 13 }} numberOfLines={1} selectable>
-            {id}
-          </Text>
-          <StatusBadge colors={theme.colors} label={t("bots.skills.needsReview")} variant="warning" />
-        </View>
-      ))}
+      {bot.skillIds.length === 0 ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("bots.skills.empty")}</Text>
+      ) : (
+        bot.skillIds.map((id) => (
+          <View key={id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 13 }} numberOfLines={1} selectable>
+              {id}
+            </Text>
+            <StatusBadge colors={theme.colors} label={t("bots.skills.needsReview")} variant="warning" />
+          </View>
+        ))
+      )}
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{t("bots.skills.note")}</Text>
+      {canLearn ? (
+        <View style={{ gap: 8, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{t("bots.skills.learn.title")}</Text>
+          <FormTextArea
+            colors={theme.colors}
+            accessibilityLabel={t("bots.skills.learn.name")}
+            placeholder={t("bots.skills.learn.name")}
+            value={title}
+            minHeight={44}
+            editable={!busy}
+            onChangeText={setTitle}
+          />
+          <FormTextArea
+            colors={theme.colors}
+            accessibilityLabel={t("bots.skills.learn.body")}
+            placeholder={t("bots.skills.learn.body")}
+            value={body}
+            minHeight={100}
+            editable={!busy}
+            onChangeText={setBody}
+          />
+          <SheetActions>
+            <Button
+              colors={theme.colors}
+              variant="outline"
+              label={busy ? t("bots.skills.learn.busy") : t("bots.skills.learn.action")}
+              loading={busy}
+              disabled={busy || !title.trim() || !body.trim()}
+              onPress={() => void learn()}
+            />
+          </SheetActions>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** F34：nightmare 手动复盘（失败聚合 → 雷区记忆）。 */
+function NightmareSection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  async function run() {
+    if (busy || !enabled) return;
+    setBusy(true);
+    try {
+      const r = await client.rpc(nightmareRunRpc, { botId: bot.id });
+      setResult(r.ok ? fmt(t("bots.nightmare.done"), { id: r.pitfallId ?? "" }) : fmt(t("bots.nightmare.reason"), { reason: r.reason ?? "unknown" }));
+      if (!r.ok) toast.error(t("bots.nightmare.failed"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={{ padding: 12, gap: 8 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.nightmare.info")}</Text>
+      <SheetActions>
+        <Button
+          colors={theme.colors}
+          variant="outline"
+          label={busy ? t("bots.nightmare.busy") : t("bots.nightmare.action")}
+          loading={busy}
+          disabled={!enabled || busy}
+          onPress={() => void run()}
+        />
+      </SheetActions>
+      {result ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{result}</Text> : null}
     </View>
   );
 }
@@ -837,7 +927,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
           group: "knowledge",
           title: t("bots.section.skills"),
           keywords: "skills 技能 skillIds review 评审",
-          content: <SkillsSection theme={theme} bot={bot} />,
+          content: <SkillsSection theme={theme} bot={bot} client={client} canLearn={flagOn("F14")} />,
         },
         {
           id: "routines",
@@ -849,6 +939,18 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
               {!flagOn("F05") ? <FlagOffNote theme={theme} flagId="F05" /> : null}
               <RoutineEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F05")} />
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, paddingHorizontal: 16, paddingVertical: 8 }}>{t("bots.runs.later")}</Text>
+            </>
+          ),
+        },
+        {
+          id: "nightmare",
+          group: "automation",
+          title: t("bots.section.nightmare"),
+          keywords: "nightmare 复盘 pitfall 雷区 失败",
+          content: (
+            <>
+              {!flagOn("F34") ? <FlagOffNote theme={theme} flagId="F34" /> : null}
+              <NightmareSection theme={theme} bot={bot} client={client} enabled={flagOn("F34")} />
             </>
           ),
         },

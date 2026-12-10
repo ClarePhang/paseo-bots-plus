@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createBot, listBots, updateBot, getBot } from "../server/registry.ts";
+import { archiveBot, createBot, listBots, updateBot, getBot } from "../server/registry.ts";
 import { botSchemaWithIronLaws } from "../shared/bot-schema.ts";
 
 function tmpRoot() {
@@ -134,4 +134,14 @@ test("M8：daily.time 非法 / weekdays 空 / once.at 非法日期 → 静默死
   // 合法形态放行（"9:05" 单数字补齐形态合法；once 合法 ISO）
   botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { daily: { time: "9:05", weekdays: [1] } } }] }));
   botSchemaWithIronLaws.parse(botInput({ routines: [{ ...base, schedule: { once: { at: "2026-12-01T00:00:00Z" } } }] }));
+});
+
+test("归档递增 revision，且归档后拒绝更新（M5）", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bp-reg-"));
+  const created = await createBot(dir, botInput());
+  assert.equal(await archiveBot(dir, created.id), true);
+  const after = (await getBot(dir, created.id, {}))!;
+  assert.equal(after.bot.revision, created.revision + 1);
+  assert.equal(after.bot.archived, true);
+  await assert.rejects(() => updateBot(dir, { id: created.id, name: "x" }, after.bot.revision), /已归档/);
 });

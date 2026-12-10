@@ -278,7 +278,16 @@ export async function materializeSkills(
   let removed = 0;
   for (const [id, sha] of Object.entries(previous)) {
     if (id in next) continue;
+    // 清单在 bot workspace 内（bot 可写）：删除前必须复验 id 形态与路径边界
+    try {
+      assertSkillId(id);
+    } catch {
+      continue;
+    }
+    if (typeof sha !== "string") continue;
     const file = path.join(skillsRoot, id, "SKILL.md");
+    const rel = path.relative(skillsRoot, file);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
     try {
       const text = await fs.readFile(file, "utf8");
       if (hashText(text) !== sha) continue;

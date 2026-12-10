@@ -191,21 +191,21 @@ test("分类表：bots-plus/check_chat=read（启发式会判 write）、ask_bot
 
 test("clamp ② derivePreapproved：F09 派生 ∪ f25-quiet；F33 off 全空；contactBots 门 ask_bot；畸形条目拒收", () => {
   const always = ["bots-plus/ask_bot", "other/tool", "malformed", "a/b/c"];
-  assert.deepEqual(derivePreapproved({ alwaysAllow: always, contactBots: "allow", f33: false, f25: true }, ["bots-plus"]), { grants: [], f25Quiet: false });
-  const full = derivePreapproved({ alwaysAllow: always, contactBots: "allow", f33: true, f25: true }, ["bots-plus"]);
+  assert.deepEqual(derivePreapproved({ alwaysAllow: always, contactBots: "allow", f33: false, f25: true, f09: true }, ["bots-plus"]), { grants: [], f25Quiet: false });
+  const full = derivePreapproved({ alwaysAllow: always, contactBots: "allow", f33: true, f25: true, f09: true }, ["bots-plus"]);
   assert.deepEqual(full.grants.map((g) => `${g.server}/${g.tool}`).sort(), ["bots-plus/ask_bot", "bots-plus/check_chat", "bots-plus/list_bots"], '"a/b/c" 等畸形条目被严格 regex 丢弃');
   assert.equal(full.f25Quiet, true);
   // F25 off → check_chat/ask_bot 都不进（三态门）；F09 派生的 ask_bot 不受 contactBots 门限（显式意图）
-  const f25off = derivePreapproved({ alwaysAllow: [], contactBots: "allow", f33: true, f25: false }, ["bots-plus"]);
+  const f25off = derivePreapproved({ alwaysAllow: [], contactBots: "allow", f33: true, f25: false, f09: true }, ["bots-plus"]);
   assert.deepEqual(f25off.grants.map((g) => g.tool), ["list_bots"]);
   assert.equal(f25off.f25Quiet, false);
-  const off = derivePreapproved({ alwaysAllow: [], contactBots: "off", f33: true, f25: true }, ["bots-plus"]);
+  const off = derivePreapproved({ alwaysAllow: [], contactBots: "off", f33: true, f25: true, f09: true }, ["bots-plus"]);
   assert.deepEqual(off.grants.map((g) => g.tool).sort(), ["check_chat", "list_bots"]);
   assert.equal(off.f25Quiet, false);
   // 非 注入 server 的 grant 被滤掉；注入集为空 → 无 grants 无 f25-quiet（P2.8）
-  const filtered = derivePreapproved({ alwaysAllow: ["other/tool"], contactBots: "ask", f33: true, f25: true }, ["bots-plus"]);
+  const filtered = derivePreapproved({ alwaysAllow: ["other/tool"], contactBots: "ask", f33: true, f25: true, f09: true }, ["bots-plus"]);
   assert.ok(filtered.grants.every((g) => g.server === "bots-plus"));
-  assert.deepEqual(derivePreapproved({ alwaysAllow: ["bots-plus/ask_bot"], contactBots: "allow", f33: true, f25: true }, []), { grants: [], f25Quiet: false });
+  assert.deepEqual(derivePreapproved({ alwaysAllow: ["bots-plus/ask_bot"], contactBots: "allow", f33: true, f25: true, f09: true }, []), { grants: [], f25Quiet: false });
 });
 
 // ── OMP question 反解 + answers 应答 ──
@@ -466,4 +466,13 @@ test("P3-7：resume 路径频控命中 → askbot.rate-limited 审计行（同�
   assert.equal(limited?.payload.kind, "hourly");
   assert.equal(limited?.payload.asker, asker.id);
   assert.equal(limited?.payload.botId, target.id);
+});
+
+test("F09 kill-switch：off 时不派生 alwaysAllow（f25-quiet 的 list_bots 不受影响）", () => {
+  const always = ["other/run"];
+  const on = derivePreapproved({ alwaysAllow: always, contactBots: "allow", f33: true, f25: false, f09: true }, ["bots-plus", "other"]);
+  assert.ok(on.grants.some((g) => g.server === "other" && g.tool === "run"));
+  const off = derivePreapproved({ alwaysAllow: always, contactBots: "allow", f33: true, f25: false, f09: false }, ["bots-plus", "other"]);
+  assert.ok(!off.grants.some((g) => g.server === "other"), "F09 off 不得派生白名单预批");
+  assert.ok(off.grants.some((g) => g.server === "bots-plus" && g.tool === "list_bots"), "f25-quiet 来源不受 F09 影响");
 });

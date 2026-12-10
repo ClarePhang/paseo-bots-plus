@@ -589,5 +589,19 @@
   "teams.import.placeholder": "{\"format\":\"bots-plus-team-pack\",\"version\":1,\"team\":{...},\"bots\":[...]}",
   "teams.import.action": "Import",
   "teams.import.busy": "Importing...",
-  "teams.import.toast": "Imported team {teamId} ({count} bots)"
+  "teams.import.toast": "Imported team {teamId} ({count} bots)",
+  "library.flag.off": "{flag} is off — enable it in Flags to use this panel.",
+  "bots.skills.learn.title": "Distill a skill from this task (F14)",
+  "bots.skills.learn.name": "Skill title",
+  "bots.skills.learn.body": "Skill body (Markdown)",
+  "bots.skills.learn.action": "Save for review",
+  "bots.skills.learn.busy": "Submitting...",
+  "bots.skills.learn.done": "Saved as a pending skill: {id}",
+  "bots.section.nightmare": "Failure retrospective (F34)",
+  "bots.nightmare.info": "Aggregates recent failed/interrupted runs, asks the model for a retrospective and writes memory/pitfalls.",
+  "bots.nightmare.action": "Run nightmare retrospective",
+  "bots.nightmare.busy": "Reviewing...",
+  "bots.nightmare.done": "Pitfall written: {id}",
+  "bots.nightmare.reason": "Nothing written ({reason})",
+  "bots.nightmare.failed": "Nightmare retrospective did not complete"
 }

@@ -53,7 +53,7 @@ import { WebhookServer, fileSecretsStore } from "./server/webhook.ts";
 import { appendAudit, tailLines } from "./server/audit.ts";
 import { readJson } from "./server/storage.ts";
 import { computeFlags, recordUsage } from "./server/flag-engine.ts";
-import { archiveBot, createBot, getBot, listBots, updateBot } from "./server/registry.ts";
+import { archiveBot, createBot, deleteBotForRollback, getBot, listBots, updateBot } from "./server/registry.ts";
 import { archiveTeam, createTeam, readTeams, readTeamsSafe, teamOfBot, updateTeam } from "./server/teams.ts";
 import { captureBotSnapshot, historyDir } from "./server/history.ts";
 import { exportUpstream, importUpstream } from "./server/compat.ts";
@@ -166,6 +166,8 @@ export default function contribute(server: PluginServerContext) {
   const f12On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F12")?.effective ?? true;
   const f13On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F13")?.effective ?? true;
   const f14On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F14")?.effective ?? true;
+  const f24On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F24")?.effective ?? false;
+  const f08On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F08")?.effective ?? true;
   const usageWrite = async (entry: Parameters<typeof recordUsage>[1]): Promise<void> => {
     if (!(await f15On())) return;
     await recordUsage(usageDir, entry);
@@ -262,13 +264,14 @@ export default function contribute(server: PluginServerContext) {
       const botFlags = computeFlags(bot.bot.flags, host);
       const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
       const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
+      const f09 = botFlags.find((f) => f.id === "F09")?.effective ?? true;
       // 注入需 host ∧ bot 双生效：host 关 F12 时 RPC 已拒，注入也必须拒（否则 disable 无法撤销）
       const f12 = (computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true) && (botFlags.find((f) => f.id === "F12")?.effective ?? true);
       const provisioned = await provisionPrimaryChat(
         context.paseo,
         bot.bot,
         (botId, patch) => updateBot(registryDir, { id: botId, ...patch }, bot.bot.revision),
-        { f10, f33, f25 },
+        { f10, f33, f25, f09 },
         // F33 生效才注入（relay 惰性启动；F33 off 不建端口）
         f33 ? { mcp: (agentId) => relay.mountTools(bot.bot.id, agentId) } : undefined,
         // F12 生效才把 enabled 技能复制进 bot workspace（.claude/skills）
@@ -391,26 +394,33 @@ export default function contribute(server: PluginServerContext) {
 
   // ── teams.*（F24：团队 CRUD；audit 先于动作；roster 校验在写层 fail-closed）──
   server.handle(teamsCreateRpc, async ({ team }, context) => {
+    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
     const created = await auditMutation("teams.create", { teamId: team.id, leadId: team.leadId }, async () => createTeam(dataRoot, team));
     await usageWrite({ flag: "F24", botId: created.leadId, event: "metric", value: "teams.create" });
     void context;
     return { team: created };
   });
 
-  server.handle(teamsListRpc, async () => ({ teams: (await readTeams(dataRoot)).teams }));
+  server.handle(teamsListRpc, async () => {
+    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
+    return { teams: (await readTeams(dataRoot)).teams };
+  });
 
   server.handle(teamsGetRpc, async ({ id }) => {
+    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
     const team = (await readTeams(dataRoot)).teams.find((t) => t.id === id);
     if (!team) throw new Error(`team 不存在：${id}`);
     return { team };
   });
 
   server.handle(teamsUpdateRpc, async ({ team: patch, expectedRevision }) => {
+    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
     const updated = await auditMutation("teams.update", { teamId: patch.id, revision: expectedRevision }, async () => updateTeam(dataRoot, patch, expectedRevision));
     return { team: updated };
   });
 
   server.handle(teamsArchiveRpc, async ({ id }) => {
+    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
     const ok = await auditMutation("teams.archive", { teamId: id }, async () => archiveTeam(dataRoot, id));
     return { ok };
   });
@@ -456,12 +466,13 @@ export default function contribute(server: PluginServerContext) {
     const f10 = botFlags.find((f) => f.id === "F10")?.effective ?? true;
     const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
     const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
+    const f09 = botFlags.find((f) => f.id === "F09")?.effective ?? true;
     const f12 = (computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true) && (botFlags.find((f) => f.id === "F12")?.effective ?? true);
     const provisioned = await provisionPrimaryChat(
       context.paseo,
       row.bot,
       (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
-      { f10, f33, f25 },
+      { f10, f33, f25, f09 },
       f33 ? { mcp: (agentId) => relay.mountTools(botId, agentId) } : undefined,
       f12 ? (dir) => materializeSkills(libraryDir, dir).then(() => {}) : undefined,
     );
@@ -637,7 +648,7 @@ export default function contribute(server: PluginServerContext) {
     const result = await auditMutation("flags.set", { scope, botId: botId ?? null, id, value, previous }, async () => {
       if (scope === "host") {
         const updated = await saveHostFlag(hostFlagsFile, id, value);
-        return { ok: id in updated };
+        return { ok: value === null ? !(id in updated) : updated[id] === value };
       }
       if (!botId) throw new Error("scope=bot 需要 botId");
       const current = await getBot(registryDir, botId, {});
@@ -646,7 +657,7 @@ export default function contribute(server: PluginServerContext) {
       if (value === null) delete flags[id];
       else flags[id] = value;
       const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
-      return { ok: bot.flags[id] === value };
+      return { ok: value === null ? !(id in bot.flags) : bot.flags[id] === value };
     });
     await usageWrite({ flag: id, botId: scope === "host" ? "__host__" : botId ?? "__host__", event: value === true ? "enabled" : value === false ? "disabled" : "cleared", value: { scope, previous } });
     // F21 运行时 kill-switch：OFF → 关监听器；ON → 签发+启动（§3.2 OFF=不建端口/不注册桥）。
@@ -770,8 +781,18 @@ export default function contribute(server: PluginServerContext) {
       throw new Error(`team 已存在（含归档）：${pack.team.id}`);
     }
     return auditMutation("teams.import", { teamId: pack.team.id, botIds: pack.bots.map((b) => b.id) }, async () => {
-      for (const bot of pack.bots) await createBot(registryDir, bot);
-      await createTeam(dataRoot, pack.team);
+      const created: string[] = [];
+      try {
+        for (const bot of pack.bots) {
+          await createBot(registryDir, bot);
+          created.push(bot.id);
+        }
+        await createTeam(dataRoot, pack.team);
+      } catch (error) {
+        // M12：失败回滚本次新建的 bot 文件，避免半成品与重试「已存在」死锁
+        for (const id of created) await deleteBotForRollback(registryDir, id).catch(() => {});
+        throw error;
+      }
       return { teamId: pack.team.id, botIds: pack.bots.map((b) => b.id) };
     });
   });
@@ -1141,11 +1162,13 @@ export default function contribute(server: PluginServerContext) {
     };
   });
   server.handle(approvalsProposeRpc, async ({ botId, kind, title, body }) => {
+    if (!(await f08On())) throw new Error("F08 未启用：提案卡面 fail-closed（开启后重试）");
     const card = await approvals.propose({ botId, kind, title, body });
     return { cardId: card.cardId, createdAt: card.createdAt };
   });
 
   server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
+    if (!(await f08On())) throw new Error("F08 未启用：提案卡面 fail-closed（开启后重试）");
     const result = await approvals.decide(cardId, approve, note);
     await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status } });
     return result;

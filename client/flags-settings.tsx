@@ -104,7 +104,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
     const botIdC = isHostC ? null : c.scopeKey.slice(4);
     try {
       await serializedWrite(c.scopeKey, async () => {
-        await client.rpc(flagsSetRpc, { scope: isHostC ? "host" : "bot", botId: botIdC, id: c.id, value: !c.next });
+        await client.rpc(flagsSetRpc, { scope: isHostC ? "host" : "bot", botId: botIdC, id: c.id, value: c.next });
         flags.refresh();
       });
       setPendingConfirm(null);

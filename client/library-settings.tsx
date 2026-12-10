@@ -5,6 +5,7 @@ import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/c
 import { Loading, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import {
+  flagsListRpc,
   libraryMcpEnableRpc,
   libraryMcpListRpc,
   libraryMcpReviewRpc,
@@ -28,8 +29,11 @@ function statusKey(row: { enabled: boolean; reviewedSha?: string | null; reviewe
 }
 
 export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { client: PluginClientContext }) {
-  const skills = useRpcPoll(client, librarySkillsListRpc, {}, 30_000);
-  const mcp = useRpcPoll(client, libraryMcpListRpc, {}, 30_000);
+  const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
+  const f12 = flags.data?.flags.find((f) => f.id === "F12")?.effective ?? false;
+  const f13 = flags.data?.flags.find((f) => f.id === "F13")?.effective ?? false;
+  const skills = useRpcPoll(client, librarySkillsListRpc, {}, f12 ? 30_000 : null);
+  const mcp = useRpcPoll(client, libraryMcpListRpc, {}, f13 ? 30_000 : null);
   const [busy, setBusy] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", title: "", description: "", body: "" });
   const toast = useToast();
@@ -67,6 +71,7 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
 
   return (
     <View style={{ gap: 12, paddingVertical: 8 }}>
+      {f12 ? (
       <SettingsSection title={t("library.skills.section")} info={t("library.skills.info")}>
         <SettingsCard>
           {skills.loading ? <Loading /> : null}
@@ -154,7 +159,11 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
           ))}
         </SettingsCard>
       </SettingsSection>
+      ) : (
+        <Text style={small}>{fmt(t("library.flag.off"), { flag: "F12" })}</Text>
+      )}
 
+      {f13 ? (
       <SettingsSection title={t("library.mcp.section")} info={t("library.mcp.info")}>
         <SettingsCard>
           {mcp.loading ? <Loading /> : null}
@@ -187,6 +196,9 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
           ))}
         </SettingsCard>
       </SettingsSection>
+      ) : (
+        <Text style={small}>{fmt(t("library.flag.off"), { flag: "F13" })}</Text>
+      )}
     </View>
   );
 }

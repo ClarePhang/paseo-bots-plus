@@ -37,7 +37,7 @@ export interface BotChatConfig {
  * （clamp ② 两类来源：F09 alwaysAllow 派生 ∪ f25-quiet 只读+allow 的 ask_bot）；F33 off → 一律不注入（kill-switch）。 */
 export function buildBotChatConfig(
   bot: Bot,
-  opts: { f10: boolean; f33: boolean; f25: boolean },
+  opts: { f10: boolean; f33: boolean; f25: boolean; f09: boolean },
   mcp: McpServerConfig | null,
 ): BotChatConfig {
   if (!bot.model) throw new Error(`bot ${bot.id} 缺少 model：SDK 需要 "provider/model" 合成格式`);
@@ -49,7 +49,7 @@ export function buildBotChatConfig(
   }
   const mcpServers = mcp ? { [RELAY_MCP_NAME]: mcp } : undefined;
   const { grants, f25Quiet } = derivePreapproved(
-    { alwaysAllow: bot.alwaysAllow, contactBots: bot.contactBots, f33: opts.f33 && mcp !== null, f25: opts.f25 },
+    { alwaysAllow: bot.alwaysAllow, contactBots: bot.contactBots, f33: opts.f33 && mcp !== null, f25: opts.f25, f09: opts.f09 },
     mcp ? [RELAY_MCP_NAME] : [],
   );
   const preapproved = supportsToolGrants(bot.provider) ? grants : [];
@@ -105,7 +105,7 @@ export async function provisionPrimaryChat(
   api: PaseoApi,
   bot: Bot,
   persist: (botId: string, patch: { workspaceId?: string; primaryChatId?: string; routineChatId?: string }) => Promise<Bot>,
-  opts: { f10: boolean; f33?: boolean; f25?: boolean },
+  opts: { f10: boolean; f33?: boolean; f25?: boolean; f09?: boolean },
   inject?: { mcp: (agentId: string) => Promise<McpServerConfig | null> },
   skills?: (dir: string) => Promise<void>,
 ): Promise<ProvisionResult> {
@@ -136,7 +136,7 @@ export async function provisionPrimaryChat(
     const idempotencyKey = `bots-plus-primary-${bot.id}-${bot.revision}`;
     const agentId = injectActive ? agentIdFromKey(idempotencyKey) : undefined;
     const mcp = injectActive && agentId ? await inject!.mcp(agentId) : null;
-    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true }, mcp);
+    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true, f09: opts.f09 !== false }, mcp);
     f25Quiet ||= chat.f25Quiet;
     const agent = await workspaceRef.agents.create({
       idempotencyKey,
@@ -154,7 +154,7 @@ export async function provisionPrimaryChat(
     const idempotencyKey = `bots-plus-routine-${bot.id}-${bot.revision}`;
     const agentId = injectActive ? agentIdFromKey(idempotencyKey) : undefined;
     const mcp = injectActive && agentId ? await inject!.mcp(agentId) : null;
-    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true }, mcp);
+    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true, f09: opts.f09 !== false }, mcp);
     f25Quiet ||= chat.f25Quiet;
     const routineAgent = await workspaceRef.agents.create({
       idempotencyKey,

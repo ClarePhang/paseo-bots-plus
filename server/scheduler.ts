@@ -268,6 +268,8 @@ export class Scheduler {
   private readonly pendingByAgent = new Map<string, PendingRun>();
   /** F19：并发重试串行链（per bot/routine）。 */
   private readonly retryChains = new Map<string, Promise<unknown>>();
+  /** H2：并发 webhook 触发串行链（per bot/routine）。 */
+  private readonly runNowChains = new Map<string, Promise<unknown>>();
   /** agentId → 当前进行中 turn 的 turnId（turn.before 登记；dispatch 记录 preTurnId 用于归属判定）。 */
   private readonly turnStarts = new Map<string, string>();
   /** requestId → 归因（permission.before 记录；permission.after 按其核销/置位，铁律 3 第②层）。 */
@@ -404,6 +406,15 @@ export class Scheduler {
    *  返回区分（扫尾 S3）：ok=false=不可运行（未启用/paused/非 webhook/熔断闩/持租约）；
    *  ok=true+triggered=true=已投递等 finalize；ok=true+triggered=false+reason="agent-busy"=接收但被单飞跳过。 */
   async runNow(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> {
+    // 并发 webhook 触发串行化（否则第二个请求在 running 快照上写 skipped，首个 run 的结果被丢弃）
+    const key = `${botId}/${routineId}`;
+    const prev = this.runNowChains.get(key) ?? Promise.resolve();
+    const next = prev.then(() => this.runNowOnce(botId, routineId, event), () => this.runNowOnce(botId, routineId, event));
+    this.runNowChains.set(key, next.then(() => undefined, () => undefined));
+    return next;
+  }
+
+  private async runNowOnce(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> {
     const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
     if (!ref) return { ok: false, triggered: false };
     if (ref.paused) return { ok: false, triggered: false }; // F05 无效：手动触发同停
@@ -472,6 +483,9 @@ export class Scheduler {
       writeOccurred: false,
       stopReason: null,
       consecutiveFailures: prev?.consecutiveFailures ?? 0, // 再次 enabled：计数保留
+      // M2：F18 同因签名与防 spam 闩必须跨槽继承（否则 persist 整体覆盖后恒丢）
+      lastFailureSig: prev?.lastFailureSig ?? null,
+      f18Proposed: prev?.f18Proposed ?? false,
     };
     await this.persist(rec, extras, now);
     await this.dispatch(ref, rec, extras, now, report, event);
@@ -485,10 +499,12 @@ export class Scheduler {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     const agentKey = ref.agentId ?? ref.botId;
     if (this.pendingByAgent.has(agentKey)) {
-      // per-agent 单飞：上一 run 的 turn 未 finalize（铁律 1 的 daemon 侧兜底）
+      // per-agent 单飞：上一 run 的 turn 未 finalize（铁律 1 的 daemon 侧兜底）。
+      // H2 守卫：若快照仍属另一个 running run，绝不写 skipped 覆盖它（否则该 run 的 finalize 失效、结果丢失）。
+      const current = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
       rec.state = "skipped";
       rec.stopReason = "agent-busy";
-      await this.persist(rec, extras, now);
+      if (!(current?.state === "running" && current.runId !== rec.runId)) await this.persist(rec, extras, now);
       report.skipped++;
       return "stop";
     }
@@ -669,11 +685,17 @@ export class Scheduler {
     if (pending.sent && pending.runTurnId !== null && turnId !== null && turnId !== pending.runTurnId) {
       return false;
     }
-    this.pendingByAgent.delete(agentId);
-    const { ref, extras } = pending;
     const now = new Date();
     const st = await readJson<PersistedState>(this.statePath(pending.botId, pending.routineId));
-    if (!st || st.state !== "running" || st.runId !== pending.runId) return false; // 已被租约对账/重试取代的过期 pending
+    const stillMine = this.pendingByAgent.get(agentId) === pending;
+    if (!st || st.state !== "running" || st.runId !== pending.runId) {
+      // 过期 pending：回收（只回收自己，不误删后来者的占位）
+      if (stillMine) this.pendingByAgent.delete(agentId);
+      return false; // 已被租约对账/重试取代的过期 pending
+    }
+    if (!stillMine) return false; // 占位已被新 run 替换：旧 turn 不得消费新 pending
+    this.pendingByAgent.delete(agentId);
+    const { ref, extras } = pending;
     const rec: RunRecord = {
       botId: st.botId,
       routineId: st.routineId,
@@ -825,6 +847,8 @@ export class Scheduler {
       if (st.state !== "disabled" || st.latchCleared === true) continue;
       const key = `${st.botId}/${st.routineId}`;
       if (present.has(key)) continue;
+      // M3：inventory 提供方读取失败（null）时 fail-closed——不得把熔断闩清掉
+      if (this.deps.routineInventory && inventory === null) continue;
       if (inventory) {
         const botEntries = inventory.filter((e) => e.botId === st.botId);
         if (botEntries.length === 0) {
