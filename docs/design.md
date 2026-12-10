@@ -309,7 +309,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | ★ `audit.tail` | P0 | 审计尾部读取（doctor 用） |
 | `routines.runNow/status/webhookUrl` | P1 | 手动运行/状态/webhook 注册 |
 | `memory.read/write/undo` | P1 | 记忆与日志 |
-| `library.skills.add/review/enable`、`library.mcp.add/test` | P1 | 共享库 + SHA 评审门 |
+| `library.skills.list/add/review/enable/learn`、`library.mcp.list/add/review/enable` | P1 ✅（2026-12-09 接线批） | 共享库 + 双哈希评审门（F12/F13/F14）；mcp.test 推迟（v1 不联网探测） |
 | `approvals.decide` | P1 | 提案卡/审批卡处置 |
 | `learn.capture` | P1 | F14（`/learn` 入口在聊天侧） |
 | `dream.run` | P2 手动 → P3 自动 | F26（D-1 选项 1 路线） |
@@ -319,7 +319,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `runs.tail` | **P3b 前置（第 17 RPC）** | run 历史尾部只读（§3.9.2 方案 C 数据源；实现后进下方全集锚） |
 | `usage.weekly` | **P4（第 25 RPC）** | F15 宿主级周聚合 + 评审建议（§3.16） |
 
-**RPC 全集（LD-4 校验锚，2026-11-30 实测 25 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）；`learn.capture` P1 未实现、`nightmare.run` P3 未实现——为规划项不计入全集断言）。
+**RPC 全集（LD-4 校验锚，2026-12-09 实测 34 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly` `library.skills.list` `library.skills.add` `library.skills.review` `library.skills.enable` `library.skills.learn` `library.mcp.list` `library.mcp.add` `library.mcp.review` `library.mcp.enable`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）、接线批 +library.skills.*×5 + library.mcp.*×4（F12/F13/F14）；`nightmare.run` P3 未实现——为规划项不计入全集断言）。
 
 ### 3.7 工程结构与规范（D9）
 

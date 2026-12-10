@@ -41,7 +41,7 @@ report("LD-3", dangling.length === 0, dangling.length === 0 ? `${FLAGS.reduce((n
 const design = readFileSync(path.join(researchDir, "design.md"), "utf8");
 const fullSetMatch = design.match(/\*\*RPC 全集[^\n]*\*\*：([\s\S]*?)（C 批/);
 const fullSetText = fullSetMatch?.[1] ?? "";
-const docNames = new Set([...fullSetText.matchAll(/`([a-z]+\.[a-z-]+)`/g)].map((m) => m[1]));
+const docNames = new Set([...fullSetText.matchAll(/`([a-z][a-z-]*(?:\.[a-z-]+)+)`/g)].map((m) => m[1]));
 const contracts = readFileSync(path.join(root, "shared", "contracts.ts"), "utf8");
 const rpcNames = new Set([...contracts.matchAll(/name: "([^"]+)"/g)].map((m) => m[1]));
 const rpcOnly = [...rpcNames].filter((n) => !docNames.has(n));

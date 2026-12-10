@@ -107,9 +107,12 @@ export async function provisionPrimaryChat(
   persist: (botId: string, patch: { workspaceId?: string; primaryChatId?: string; routineChatId?: string }) => Promise<Bot>,
   opts: { f10: boolean; f33?: boolean; f25?: boolean },
   inject?: { mcp: (agentId: string) => Promise<McpServerConfig | null> },
+  skills?: (dir: string) => Promise<void>,
 ): Promise<ProvisionResult> {
   const dir = workspaceDir(bot.id);
   await ensureDir(dir);
+  // F12 注入面 v1：enabled 技能复制到 .claude/skills（调用方按 F12 生效值传入；只增不删）
+  if (skills) await skills(dir);
   if (!bot.model) throw new Error(`bot ${bot.id} 缺少 model：SDK 需要 "provider/model" 合成格式`);
   if (!knownProvider(bot.provider)) {
     throw new Error(`bot ${bot.id} provider "${bot.provider}" 不在已知列表，F10 无法验证档位安全性，拒绝 provision（fail-closed）`);

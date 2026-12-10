@@ -22,6 +22,15 @@ import {
   dreamRunRpc,
   flagsListRpc,
   flagsSetRpc,
+  libraryMcpAddRpc,
+  libraryMcpEnableRpc,
+  libraryMcpListRpc,
+  libraryMcpReviewRpc,
+  librarySkillsAddRpc,
+  librarySkillsEnableRpc,
+  librarySkillsLearnRpc,
+  librarySkillsListRpc,
+  librarySkillsReviewRpc,
   routinesStatusRpc,
   runsTailRpc,
   teamsArchiveRpc,
@@ -58,9 +67,12 @@ import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
 import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
 import { ApprovalService } from "./server/approvals.ts";
 import { currentWeek, verdict, weeklyStats } from "./server/usage.ts";
+import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, materializeSkills, reviewSkill } from "./server/library.ts";
+import { addMcp, listMcp, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
+const libraryDir = path.join(dataRoot, "library");
 
 const botsPlusSettings = defineSettings({
   id: "bots-plus",
@@ -145,6 +157,10 @@ export default function contribute(server: PluginServerContext) {
   // 此前两个 flag off 完全 no-op，与 flags.md「运行时权威」相悖。
   const f15On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F15")?.effective ?? true;
   const f17On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F17")?.effective ?? false;
+  // 接线批（2026-12-09）：library 面为 host 级共享库，按 host 生效值门控（fail-closed）。
+  const f12On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F12")?.effective ?? true;
+  const f13On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F13")?.effective ?? true;
+  const f14On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F14")?.effective ?? true;
   const usageWrite = async (entry: Parameters<typeof recordUsage>[1]): Promise<void> => {
     if (!(await f15On())) return;
     await recordUsage(usageDir, entry);
@@ -241,6 +257,7 @@ export default function contribute(server: PluginServerContext) {
       const botFlags = computeFlags(bot.bot.flags, host);
       const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
       const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
+      const f12 = botFlags.find((f) => f.id === "F12")?.effective ?? true;
       const provisioned = await provisionPrimaryChat(
         context.paseo,
         bot.bot,
@@ -248,6 +265,8 @@ export default function contribute(server: PluginServerContext) {
         { f10, f33, f25 },
         // F33 生效才注入（relay 惰性启动；F33 off 不建端口）
         f33 ? { mcp: (agentId) => relay.mountTools(bot.bot.id, agentId) } : undefined,
+        // F12 生效才把 enabled 技能复制进 bot workspace（.claude/skills）
+        f12 ? (dir) => materializeSkills(libraryDir, dir).then(() => {}) : undefined,
       );
       // clamp ② 来源②：preapproved 含 contactBots="allow" 派生的 ask_bot → 审计 f25-quiet
       if (provisioned.f25Quiet) {
@@ -431,12 +450,14 @@ export default function contribute(server: PluginServerContext) {
     const f10 = botFlags.find((f) => f.id === "F10")?.effective ?? true;
     const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
     const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
+    const f12 = botFlags.find((f) => f.id === "F12")?.effective ?? true;
     const provisioned = await provisionPrimaryChat(
       context.paseo,
       row.bot,
       (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
       { f10, f33, f25 },
       f33 ? { mcp: (agentId) => relay.mountTools(botId, agentId) } : undefined,
+      f12 ? (dir) => materializeSkills(libraryDir, dir).then(() => {}) : undefined,
     );
     if (provisioned.f25Quiet) {
       await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId } });
@@ -632,6 +653,63 @@ export default function contribute(server: PluginServerContext) {
     }
     syncImTargetsSafe(`flags.set.${scope}`);
     return result;
+  });
+
+  // ── library.skills.*（F12/F14 接线批，2026-12-09）：评审门 + 注入扫描 + 审计双行 ──
+  const requireFlag = (on: boolean, id: string) => {
+    if (!on) throw new Error(`${id} 未启用：library 面 fail-closed（开启后重试）`);
+  };
+  server.handle(librarySkillsListRpc, async () => {
+    requireFlag(await f12On(), "F12");
+    return { skills: await listSkills(libraryDir) };
+  });
+  server.handle(librarySkillsAddRpc, async (input) => {
+    requireFlag(await f12On(), "F12");
+    return auditMutation("library.skills.add", { id: input.id, origin: input.origin }, async () => ({
+      skill: await addSkill(libraryDir, input),
+    }));
+  });
+  server.handle(librarySkillsReviewRpc, async ({ id }) => {
+    requireFlag(await f12On(), "F12");
+    return auditMutation("library.skills.review", { id }, async () => reviewSkill(libraryDir, id));
+  });
+  server.handle(librarySkillsEnableRpc, async ({ id, enabled }) => {
+    requireFlag(await f12On(), "F12");
+    return auditMutation("library.skills.enable", { id, enabled }, async () => {
+      if (enabled) await enableSkill(libraryDir, id);
+      else await disableSkill(libraryDir, id);
+      const skill = (await listSkills(libraryDir)).find((e) => e.id === id);
+      if (!skill) throw new Error(`skill 不存在：${id}`);
+      return { skill };
+    });
+  });
+  server.handle(librarySkillsLearnRpc, async ({ botId, title, description, body }) => {
+    requireFlag(await f14On(), "F14");
+    return auditMutation("library.skills.learn", { botId, title }, async () => ({
+      skill: await learnCapture(libraryDir, { botId, title, description, body }),
+    }));
+  });
+
+  // ── library.mcp.*（F13）：pin/工具描述快照/变更重审；v1 不联网探测 ──
+  server.handle(libraryMcpListRpc, async () => {
+    requireFlag(await f13On(), "F13");
+    return { servers: await listMcp(libraryDir) };
+  });
+  server.handle(libraryMcpAddRpc, async (input) => {
+    requireFlag(await f13On(), "F13");
+    return auditMutation("library.mcp.add", { id: input.id, transport: input.transport }, async () => ({
+      server: await addMcp(libraryDir, input),
+    }));
+  });
+  server.handle(libraryMcpReviewRpc, async ({ id }) => {
+    requireFlag(await f13On(), "F13");
+    return auditMutation("library.mcp.review", { id }, async () => reviewMcp(libraryDir, id));
+  });
+  server.handle(libraryMcpEnableRpc, async ({ id, enabled }) => {
+    requireFlag(await f13On(), "F13");
+    return auditMutation("library.mcp.enable", { id, enabled }, async () => ({
+      server: await setMcpEnabled(libraryDir, id, enabled),
+    }));
   });
 
   server.handle(doctorRunRpc, async () => {

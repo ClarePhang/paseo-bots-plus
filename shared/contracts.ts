@@ -306,3 +306,119 @@ export const dreamApplyRpc = defineRpc({
   input: z.object({ botId: z.string().regex(SAFE_ID), cardId: z.string().regex(/^card-[a-z0-9]+$/) }).strict(),
   output: dreamApplyResultSchema,
 });
+
+/** ── library.skills.*（F12/F14 技能库；接线批 2026-12-09）── */
+const skillOriginSchema = z.enum(["manual", "import", "learn"]);
+export const skillEntrySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  sha256: z.string(),
+  descriptionSha: z.string(),
+  reviewedSha: z.string().nullable(),
+  reviewedDescriptionSha: z.string().nullable(),
+  enabled: z.boolean(),
+  origin: skillOriginSchema,
+  scanHits: z.array(z.string()),
+  bodyPath: z.string(),
+});
+export type SkillEntryWire = z.output<typeof skillEntrySchema>;
+
+export const librarySkillsListRpc = defineRpc({
+  name: "library.skills.list",
+  input: empty,
+  output: z.object({ skills: z.array(skillEntrySchema) }),
+});
+
+export const librarySkillsAddRpc = defineRpc({
+  name: "library.skills.add",
+  input: z
+    .object({
+      id: z.string().regex(SAFE_ID),
+      title: z.string().min(1),
+      description: z.string().max(1024).default(""),
+      body: z.string().min(1),
+      origin: skillOriginSchema.default("manual"),
+    })
+    .strict(),
+  output: z.object({ skill: skillEntrySchema }),
+});
+
+export const librarySkillsReviewRpc = defineRpc({
+  name: "library.skills.review",
+  input: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ reviewedSha: z.string(), reviewedDescriptionSha: z.string() }),
+});
+
+export const librarySkillsEnableRpc = defineRpc({
+  name: "library.skills.enable",
+  input: z.object({ id: z.string().regex(SAFE_ID), enabled: z.boolean() }).strict(),
+  output: z.object({ skill: skillEntrySchema }),
+});
+
+/** F14 /learn：learn 产出 origin=learn、默认 pending（评审门照走）。 */
+export const librarySkillsLearnRpc = defineRpc({
+  name: "library.skills.learn",
+  input: z
+    .object({
+      botId: z.string().regex(SAFE_ID),
+      title: z.string().min(1),
+      description: z.string().max(1024).optional(),
+      body: z.string().min(1),
+    })
+    .strict(),
+  output: z.object({ skill: skillEntrySchema }),
+});
+
+/** ── library.mcp.*（F13 MCP 库）── */
+const mcpToolSchema = z.object({ name: z.string().min(1), descriptionSha: z.string().regex(/^[a-f0-9]{64}$/) });
+export const mcpEntrySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  transport: z.enum(["stdio", "http"]),
+  command: z.string().nullable(),
+  url: z.string().nullable(),
+  envKeys: z.array(z.string()),
+  egress: z.array(z.string()),
+  pin: z.string(),
+  tools: z.array(mcpToolSchema),
+  reviewedFingerprint: z.string().nullable(),
+  enabled: z.boolean(),
+});
+export type McpEntryWire = z.output<typeof mcpEntrySchema>;
+
+export const libraryMcpListRpc = defineRpc({
+  name: "library.mcp.list",
+  input: empty,
+  output: z.object({ servers: z.array(mcpEntrySchema) }),
+});
+
+export const libraryMcpAddRpc = defineRpc({
+  name: "library.mcp.add",
+  input: z
+    .object({
+      id: z.string().regex(SAFE_ID),
+      title: z.string().min(1),
+      transport: z.enum(["stdio", "http"]),
+      command: z.string().optional(),
+      url: z.string().optional(),
+      envKeys: z.array(z.string()).default([]),
+      egress: z.array(z.string()).default([]),
+      pin: z.string().min(1),
+      tools: z.array(mcpToolSchema).default([]),
+    })
+    .strict(),
+  output: z.object({ server: mcpEntrySchema }),
+});
+
+export const libraryMcpReviewRpc = defineRpc({
+  name: "library.mcp.review",
+  input: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ reviewedFingerprint: z.string() }),
+});
+
+export const libraryMcpEnableRpc = defineRpc({
+  name: "library.mcp.enable",
+  input: z.object({ id: z.string().regex(SAFE_ID), enabled: z.boolean() }).strict(),
+  output: z.object({ server: mcpEntrySchema }),
+});

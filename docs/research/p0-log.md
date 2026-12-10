@@ -1065,3 +1065,24 @@ docs-only：redaction 通过；typecheck 0 / 404 tests（无代码变更，复�
 - P2（F19 崩溃语义）：新增不变量测试——租约过期 → interrupted + `scheduler.lease-expired` 审计 + 不隐式重试（executeCalls 不增）。**测试暴露真缺陷**：`dispatchNow = new Date()` 用墙钟而租约对账用 `deps.now()`，假时钟下时间基准不一致（生产同为实时无感，但确定性受损）——已改 `this.deps.now()`。
 - F25/F32 的 A2A 对齐结论已在 `landscape-2026-12.md` §4 记录（不引运行时，任务对象/回执语义对齐 Agent Card）。
 - 门禁：typecheck 0 / **405/405** / redaction 通过。
+
+## 接线批：F12/F13/F14 服务端接线（2026-12-09；第十批）
+
+> 依据 `landscape-2026-12.md` + design「F12/F13 接线设计」。范围=服务端 RPC 族 + 注入面 + 门禁；client 技能/MCP 面板留后续切片（RPC 已可用）。
+
+### 实现
+- `server/library.ts` 升级：SKILL.md 目录约定（`skills/<id>/SKILL.md`，frontmatter name/description，name=id 且 `^[a-z0-9]+(-[a-z0-9]+)*$`）；双哈希评审门（内容 sha + description 基线，enable 时以当前 meta 重算对比——meta 篡改即拒）；注入扫描 8 模式（warn-only，scanHits 进 meta）；`materializeSkills` 复制 enabled 技能到 bot workspace `.claude/skills/`（只增不删）。
+- 新 `server/library-mcp.ts`：MCP 条目（transport/command/url/envKeys/egress/pin/tools 快照）+ fingerprint 评审门（pin/工具描述任一变化 → 回 pending）；http 仅 https 或 localhost；v1 不联网探测（无 MCP client 依赖）。
+- `shared/contracts.ts` +9 RPC：`library.skills.{list,add,review,enable,learn}`、`library.mcp.{list,add,review,enable}`（共 34 RPC）。
+- `index.server.ts`：handler + `auditMutation` 双行 + host 生效值门控（F12/F13 fail-closed，F14 requires F12）；provision 两处（create/send）按 F12 生效值传注入器。
+- `shared/flags.ts`：UNIMPLEMENTED_FLAGS 移除 F12/F13/F14（doctor 自动不再标注）。
+- `scripts/design-check.ts`：LD-4 RPC 名正则支持三段名（`library.skills.list`）。
+- tests：library 8 条（SKILL.md/双哈希/rug-pull/注入扫描/learn/id 校验/注入面）+ library-mcp 4 条。
+
+### 门禁
+typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；实机：reload running + rpc-smoke 8/8 + F12/F14 门控实测（见下条）。
+
+### 实机门控验证（同日）
+- `library.skills.list` / `library.mcp.list` → `{skills:[]}` / `{servers:[]}`（空库正常）。
+- F14 门控：临时 `flags.set F14=false`（host）→ `library.skills.learn` 拒绝「F14 未启用：library 面 fail-closed」；`value:null` 恢复默认后 learn 通过（F14 属 core 环默认 on——首验曾误判为"意外放行"，实为默认值正确）。
+- 测试产物（learn-nope-* 两条）与临时 flag 覆盖已清理，flags.json 恢复 `{}`。
