@@ -1105,3 +1105,4 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 注册 Settings 屏 `bots-plus-library`（LogoIcon），i18n zh/en 各 +20 键（572 键，未翻译 0）。
 - 门禁：typecheck 0 / 416/416 / i18n 572 键 0 未翻译 / design-check LD-1~5（34 rpc）/ redaction 通过；reload running + rpc-smoke 8/8。
 - **残余**：浏览器自动化宿主断连，设置屏未实机截图（DOM/视觉走查待宿主恢复）；新增技能表单未做（当前入口=learn/RPC）。
+- 补「新增技能」表单（id/标题/描述/正文 → library.skills.add，提交后待评审）；i18n 582 键；门禁复跑全绿。

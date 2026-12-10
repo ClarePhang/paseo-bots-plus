@@ -570,5 +570,15 @@
   "library.scan.warn": "注入扫描命中：{hits}",
   "library.toast.reviewed": "已记录评审基线",
   "library.toast.enabled": "已启用",
-  "library.toast.disabled": "已停用"
+  "library.toast.disabled": "已停用",
+  "library.add.title": "新增技能",
+  "library.add.id": "技能 id",
+  "library.add.id.hint": "小写字母/数字/连字符，≤64（须等于目录名）。",
+  "library.add.name": "标题",
+  "library.add.description": "描述（≤1024）",
+  "library.add.body": "正文（Markdown）",
+  "library.add.body.placeholder": "# 技能正文…",
+  "library.add.action": "加入待评审",
+  "library.add.busy": "提交中…",
+  "library.toast.added": "已加入，待评审"
 }

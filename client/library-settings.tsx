@@ -9,11 +9,12 @@ import {
   libraryMcpListRpc,
   libraryMcpReviewRpc,
   librarySkillsEnableRpc,
+  librarySkillsAddRpc,
   librarySkillsListRpc,
   librarySkillsReviewRpc,
 } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
-import { Button } from "./controls/index.ts";
+import { Button, FormTextArea, SheetActions } from "./controls/index.ts";
 import { fmt } from "./editors/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
@@ -30,6 +31,7 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
   const skills = useRpcPoll(client, librarySkillsListRpc, {}, 30_000);
   const mcp = useRpcPoll(client, libraryMcpListRpc, {}, 30_000);
   const [busy, setBusy] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ id: "", title: "", description: "", body: "" });
   const toast = useToast();
 
   async function act(key: string, fn: () => Promise<unknown>, done: string) {
@@ -47,6 +49,17 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
     }
   }
 
+  async function addSkill() {
+    if (busy || !draft.id.trim() || !draft.title.trim() || !draft.body.trim()) return;
+    await act("add-skill", () => client.rpc(librarySkillsAddRpc, {
+      id: draft.id.trim(),
+      title: draft.title.trim(),
+      description: draft.description.trim(),
+      body: draft.body,
+    }), "library.toast.added");
+    setDraft({ id: "", title: "", description: "", body: "" });
+  }
+
   const small = { fontSize: 12, color: theme.colors.foregroundMuted } as const;
   const warn = { fontSize: 12, color: theme.colors.statusDanger } as const;
 
@@ -57,6 +70,59 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
           {skills.loading ? <Loading /> : null}
           {skills.error ? <Text style={warn}>{skills.error}</Text> : null}
           {!skills.loading && (skills.data?.skills ?? []).length === 0 ? <Text style={small}>{t("library.skills.empty")}</Text> : null}
+          <View style={{ gap: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+            <Text style={{ fontSize: 13, color: theme.colors.foreground }}>{t("library.add.title")}</Text>
+            <Text style={small}>{t("library.add.id.hint")}</Text>
+            <FormTextArea
+              colors={theme.colors}
+              monospace
+              accessibilityLabel={t("library.add.id")}
+              placeholder={t("library.add.id")}
+              value={draft.id}
+              autoCapitalize="none"
+              autoCorrect={false}
+              minHeight={48}
+              editable={busy === null}
+              onChangeText={(v: string) => setDraft((d) => ({ ...d, id: v }))}
+            />
+            <FormTextArea
+              colors={theme.colors}
+              accessibilityLabel={t("library.add.name")}
+              placeholder={t("library.add.name")}
+              value={draft.title}
+              minHeight={48}
+              editable={busy === null}
+              onChangeText={(v: string) => setDraft((d) => ({ ...d, title: v }))}
+            />
+            <FormTextArea
+              colors={theme.colors}
+              accessibilityLabel={t("library.add.description")}
+              placeholder={t("library.add.description")}
+              value={draft.description}
+              minHeight={48}
+              editable={busy === null}
+              onChangeText={(v: string) => setDraft((d) => ({ ...d, description: v }))}
+            />
+            <FormTextArea
+              colors={theme.colors}
+              accessibilityLabel={t("library.add.body")}
+              value={draft.body}
+              onChangeText={(v: string) => setDraft((d) => ({ ...d, body: v }))}
+              minHeight={120}
+              placeholder={t("library.add.body.placeholder")}
+              editable={busy === null}
+            />
+            <SheetActions>
+              <Button
+                colors={theme.colors}
+                variant="default"
+                label={busy === "add-skill" ? t("library.add.busy") : t("library.add.action")}
+                loading={busy === "add-skill"}
+                disabled={busy !== null || !draft.id.trim() || !draft.title.trim() || !draft.body.trim()}
+                onPress={() => void addSkill()}
+              />
+            </SheetActions>
+          </View>
           {(skills.data?.skills ?? []).map((row: SkillRow) => (
             <View key={row.id} style={{ gap: 6, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
               <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>

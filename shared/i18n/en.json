@@ -570,5 +570,15 @@
   "library.scan.warn": "Injection scan hits: {hits}",
   "library.toast.reviewed": "Review baseline recorded",
   "library.toast.enabled": "Enabled",
-  "library.toast.disabled": "Disabled"
+  "library.toast.disabled": "Disabled",
+  "library.add.title": "Add skill",
+  "library.add.id": "Skill id",
+  "library.add.id.hint": "Lowercase letters/digits/hyphens, <=64 (must equal the directory name).",
+  "library.add.name": "Title",
+  "library.add.description": "Description (<=1024)",
+  "library.add.body": "Body (Markdown)",
+  "library.add.body.placeholder": "# Skill body...",
+  "library.add.action": "Add for review",
+  "library.add.busy": "Submitting...",
+  "library.toast.added": "Added, pending review"
 }
