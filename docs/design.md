@@ -149,7 +149,7 @@ $PASEO_HOME/plugin-data/bots-plus/
 - 技能存储：`library/skills/<id>/SKILL.md`（frontmatter `name`/`description` 必填；name=目录名=id，匹配 `^[a-z0-9]+(-[a-z0-9]+)*$`；description ≤1024）+ 附文件；`meta.json` 在现有 `sha256/reviewedSha/enabled` 上增 `descriptionSha` 与 `origin: manual|import|learn`。
 - 评审门：内容 sha 或 descriptionSha 任一与 reviewed 不一致 → 回 pending（防 rug-pull：描述变更即行为变更）；自然语言注入扫描（指令性模式命中**仅告警进评审面、不自动拒**，避免误杀正常技能）；import/learn 产出默认 pending，review 一致后才可 enable。
 - 注入（v1）：enabled 技能在 provision/refresh 时复制到 bot workspace `.claude/skills/<id>/`（与宿主 `npx skills add` 同款目录约定；复制非软链；宿主 0.20 已有 `agent.skills.*` RPC 但插件 SDK 未暴露，待其开放后切换）。
-- MCP 库（F13）：`library/mcp/<id>.json`（command/url/env 白名单/egress allowlist + pin 版本或内容哈希）+ `tools.snapshot.json`（工具名 + description sha）；拉取/更新时 diff 快照，变更即回 pending；per-bot 授权沿用 `mcpServerIds`。
+- MCP 库（F13）：`library/mcp/<id>.json`（command/url/env 白名单/egress allowlist + pin 版本或内容哈希）+ tools 快照（工具名 + description sha）；任何字段变化 → fingerprint 变 → 回 pending。**v1 范围=目录/评审/启用状态；注入 bot chat config 待 v2**（当前 chat 注入面 http-only 且需秘密头，先不引秘密存储；per-bot 授权仍走 Paseo MCP 注册）。
 - RPC/门控：`library.skills.list/add/review/enable/disable/learn`、`library.mcp.list/add/review/enable/test`；全部走 `auditMutation` 双行；F12/F13/F14 off → RPC fail-closed 拒绝（与 M2 flag-off 口径一致）。
 
 **与上游 0.2.0 的导入导出映射（D10，v1.2 修正）**：字段一一对应（provider/model 拆分后与上游 schema 对齐）；上游 `routines[].schedule` 五态 union 原样兼容；导入时新增字段取默认值（circuitBreaker=10、lease=manualRetry、flags={}、channels={}）；导出时丢弃 bots+ 专有字段。兼容层放 `server/compat.ts`，**以上游真实导出样例做 golden fixture**（vendor 后从其源码/设置结构提取，不只自造往返）等值测试。

@@ -1086,3 +1086,4 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - `library.skills.list` / `library.mcp.list` → `{skills:[]}` / `{servers:[]}`（空库正常）。
 - F14 门控：临时 `flags.set F14=false`（host）→ `library.skills.learn` 拒绝「F14 未启用：library 面 fail-closed」；`value:null` 恢复默认后 learn 通过（F14 属 core 环默认 on——首验曾误判为"意外放行"，实为默认值正确）。
 - 测试产物（learn-nope-* 两条）与临时 flag 覆盖已清理，flags.json 恢复 `{}`。
+- **范围诚实标注**：F13 v1=目录/评审/启用状态，**MCP 条目注入 bot chat config 待 v2**（chat 注入面 http-only + 需秘密头，避免半成品秘密存储）；flags.md/design 同步。F12 注入（.claude/skills 复制）与 F14 learn 均为真实运行时效果。
