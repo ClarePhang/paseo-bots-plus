@@ -1,0 +1,124 @@
+/** F12/F13/F14 库设置面：技能与 MCP 的评审/启用管理（RPC 于接线批就绪；本屏=最小可用 UI）。
+ * 评审门语义见 design §3.1：待评审 → 评审（登记基线）→ 启用；description/内容变更回待评审。 */
+import { useState } from "react";
+import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { Loading, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { Text, View } from "react-native";
+import {
+  libraryMcpEnableRpc,
+  libraryMcpListRpc,
+  libraryMcpReviewRpc,
+  librarySkillsEnableRpc,
+  librarySkillsListRpc,
+  librarySkillsReviewRpc,
+} from "../shared/contracts.ts";
+import { t } from "../shared/locales.ts";
+import { Button } from "./controls/index.ts";
+import { fmt } from "./editors/index.ts";
+import { useRpcPoll } from "./use-rpc-poll.ts";
+
+type SkillRow = { id: string; title: string; description: string; enabled: boolean; reviewedSha: string | null; origin: "manual" | "import" | "learn"; scanHits: string[] };
+type McpRow = { id: string; title: string; transport: "stdio" | "http"; pin: string; tools: unknown[]; enabled: boolean; reviewedFingerprint: string | null };
+
+function statusKey(row: { enabled: boolean; reviewedSha?: string | null; reviewedFingerprint?: string | null }): string {
+  if (row.enabled) return "library.status.enabled";
+  const reviewed = row.reviewedSha ?? row.reviewedFingerprint;
+  return reviewed ? "library.status.reviewed" : "library.status.pending";
+}
+
+export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { client: PluginClientContext }) {
+  const skills = useRpcPoll(client, librarySkillsListRpc, {}, 30_000);
+  const mcp = useRpcPoll(client, libraryMcpListRpc, {}, 30_000);
+  const [busy, setBusy] = useState<string | null>(null);
+  const toast = useToast();
+
+  async function act(key: string, fn: () => Promise<unknown>, done: string) {
+    if (busy) return;
+    setBusy(key);
+    try {
+      await fn();
+      toast.show(t(done), { variant: "success" });
+      skills.refresh();
+      mcp.refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const small = { fontSize: 12, color: theme.colors.foregroundMuted } as const;
+  const warn = { fontSize: 12, color: theme.colors.statusDanger } as const;
+
+  return (
+    <View style={{ gap: 12, paddingVertical: 8 }}>
+      <SettingsSection title={t("library.skills.section")} info={t("library.skills.info")}>
+        <SettingsCard>
+          {skills.loading ? <Loading /> : null}
+          {skills.error ? <Text style={warn}>{skills.error}</Text> : null}
+          {!skills.loading && (skills.data?.skills ?? []).length === 0 ? <Text style={small}>{t("library.skills.empty")}</Text> : null}
+          {(skills.data?.skills ?? []).map((row: SkillRow) => (
+            <View key={row.id} style={{ gap: 6, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+              <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>
+              <Text style={small}>
+                {row.id} · {t(`library.origin.${row.origin}`)} · {t(statusKey(row))}
+              </Text>
+              {row.description ? <Text style={small}>{row.description}</Text> : null}
+              {row.scanHits.length > 0 ? <Text style={warn}>{fmt(t("library.scan.warn"), { hits: row.scanHits.join(", ") })}</Text> : null}
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Button
+                  colors={theme.colors}
+                  label={t("library.action.review")}
+                  disabled={busy !== null || row.enabled}
+                  onPress={() => void act(`review:${row.id}`, () => client.rpc(librarySkillsReviewRpc, { id: row.id }), "library.toast.reviewed")}
+                />
+                <Button
+                  colors={theme.colors}
+                  variant={row.enabled ? "secondary" : "default"}
+                  label={row.enabled ? t("library.action.disable") : t("library.action.enable")}
+                  disabled={busy !== null}
+                  onPress={() =>
+                    void act(`enable:${row.id}`, () => client.rpc(librarySkillsEnableRpc, { id: row.id, enabled: !row.enabled }), row.enabled ? "library.toast.disabled" : "library.toast.enabled")
+                  }
+                />
+              </View>
+            </View>
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("library.mcp.section")} info={t("library.mcp.info")}>
+        <SettingsCard>
+          {mcp.loading ? <Loading /> : null}
+          {mcp.error ? <Text style={warn}>{mcp.error}</Text> : null}
+          {!mcp.loading && (mcp.data?.servers ?? []).length === 0 ? <Text style={small}>{t("library.mcp.empty")}</Text> : null}
+          {(mcp.data?.servers ?? []).map((row: McpRow) => (
+            <View key={row.id} style={{ gap: 6, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+              <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>
+              <Text style={small}>
+                {row.id} · {fmt(t("library.mcp.meta"), { transport: row.transport, pin: row.pin, tools: String(row.tools.length) })} · {t(statusKey(row))}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Button
+                  colors={theme.colors}
+                  label={t("library.action.review")}
+                  disabled={busy !== null || row.enabled}
+                  onPress={() => void act(`mcp-review:${row.id}`, () => client.rpc(libraryMcpReviewRpc, { id: row.id }), "library.toast.reviewed")}
+                />
+                <Button
+                  colors={theme.colors}
+                  variant={row.enabled ? "secondary" : "default"}
+                  label={row.enabled ? t("library.action.disable") : t("library.action.enable")}
+                  disabled={busy !== null}
+                  onPress={() =>
+                    void act(`mcp-enable:${row.id}`, () => client.rpc(libraryMcpEnableRpc, { id: row.id, enabled: !row.enabled }), row.enabled ? "library.toast.disabled" : "library.toast.enabled")
+                  }
+                />
+              </View>
+            </View>
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+    </View>
+  );
+}

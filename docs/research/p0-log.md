@@ -1099,3 +1099,9 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **L9** MCP URL 用 `new URL()` 严格校验（`https:///x` 实际归一为合法 host——复核该条前提有误，改测真正无主机 `https://`）；egress 仅 host[:port]。
 - 测试：library 11 条 + mcp 5 条（新增并发/穿越/复验/残留/旧格式）。
 - 门禁：typecheck 0 / **416/416** / design-check LD-1~5 / redaction 通过。
+
+### 接线批客户端切片：技能与 MCP 库设置面（2026-12-09，同日续）
+- 新 `client/library-settings.tsx`：技能（F12/F14）与 MCP（F13）两节——列表（id/origin/状态/description/注入扫描告警）+ 评审/启用/停用；RPC 走既有 `useRpcPoll` 30s 轮询；写操作 busy 单飞 + toast；空态与 flag-off 错误态（fail-closed 可见）。
+- 注册 Settings 屏 `bots-plus-library`（LogoIcon），i18n zh/en 各 +20 键（572 键，未翻译 0）。
+- 门禁：typecheck 0 / 416/416 / i18n 572 键 0 未翻译 / design-check LD-1~5（34 rpc）/ redaction 通过；reload running + rpc-smoke 8/8。
+- **残余**：浏览器自动化宿主断连，设置屏未实机截图（DOM/视觉走查待宿主恢复）；新增技能表单未做（当前入口=learn/RPC）。

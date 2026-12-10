@@ -13,6 +13,7 @@ import { PresetsSettingsScreen } from "./client/presets-settings.tsx";
 import { UsageReviewScreen } from "./client/usage-review.tsx";
 import { OfficePanel } from "./client/office-panel.tsx";
 import { fmt } from "./client/editors/index.ts";
+import { LibrarySettingsScreen } from "./client/library-settings.tsx";
 import { LogoIcon } from "./client/logo-icon.tsx";
 
 function BotsItem(props: PluginSidebarItemProps) {
@@ -74,6 +75,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSettingsScreen({ id: "bots-plus-compat", title: t("compat.screen.title"), icon: LogoIcon, Component: (p) => <CompatSettingsScreen {...p} client={client} /> }),
     client.addSettingsScreen({ id: "bots-plus-presets", title: t("presets.screen.title"), icon: LogoIcon, Component: (p) => <PresetsSettingsScreen {...p} /> }),
     client.addSettingsScreen({ id: "bots-plus-usage", title: t("usage.screen.title"), icon: LogoIcon, Component: (p) => <UsageReviewScreen {...p} client={client} /> }),
+    client.addSettingsScreen({ id: "bots-plus-library", title: t("library.screen.title"), icon: LogoIcon, Component: (p) => <LibrarySettingsScreen {...p} client={client} /> }),
     client.addCommandCenterItem({
       id: "bots-plus",
       title: t("command.bots.title"),
