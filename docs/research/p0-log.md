@@ -1201,3 +1201,13 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 门禁：typecheck 0 / **438 tests** / i18n 622 键 / design-check LD-1..5 全 PASS / redaction 0 命中。
 - **LD-4 再次抓真问题**：3 个新 RPC 未入 design §3.6「RPC 全集」锚行 → design-check FAIL 阻断，补锚后 44 rpc in sync（锚行机制第二次实证，见 2026-12-09 首跑记录）。
 - 文档同步：design §3.6（+`memory.logs.*` 行）、flags.md F04 行（去「日志面未接」）、README 门禁基线（432→438 tests / 41→44 RPC / 615→622 i18n）。
+
+## 发布候选 rc.2：CHANGELOG + 隔离安装演练（2026-12-11）
+- **CHANGELOG.md 新建**（Keep a Changelog）：`v0.1.0-rc.1..HEAD` 27 commit / 63 文件归并（F04 记忆+日志、F12/F13/F14 库、F19、F31、F34、品牌、宿主加载兼容；记忆并发与 19 项审查修复）；版本号 `0.1.0` → `0.1.0-rc.2`（package.json + lock 同步）。
+- **隔离 PASEO_HOME 全新安装演练**（`paseo plugin install <repo> --home <tmp>`）：
+  - daemon 首次启动撞 6767 占用（真实 daemon 在跑）→ 隔离 config `daemon.listen=127.0.0.1:16767` 后正常。
+  - `pluginsEnabled` 默认缺失 → 插件装上是 `status: disabled`、reload 报 "Plugins are globally disabled"；置 `true` 后 `status: running`，"Plugin ready"。
+  - 生产树演练：`git archive HEAD` → `npm ci --omit=dev --ignore-scripts`（0 依赖，890ms）→ 宿主注入 `@getpaseo/plugin`+`zod` → `index.server.ts` 加载 OK（default export = function）。
+  - 观察（良性）：全新 home 下 plugin.load 早于 `paseo.pid` 落盘 → `[askbot] delegated 归属重建失败` 一次告警；`sharedConnection` 失败即置空重试，refresh 回填兜底按设计生效，第二次调用自愈。未修。
+  - **踩坑**：`paseo daemon config set` 不吃 `--home`（无该参数），按 `$HOME` 定位，误改真实 `~/.paseo/config.json` 端口；已当场还原 6767 并确认真实 daemon 运行正常。后续演练改为显式改隔离 `config.json`。
+- 门禁：typecheck 0 / 438 tests / i18n 622 / design-check LD-1..5 PASS / redaction 0。

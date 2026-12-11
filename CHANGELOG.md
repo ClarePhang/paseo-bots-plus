@@ -1,0 +1,35 @@
+# Changelog
+
+格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本遵循语义化版本（预发布阶段）。
+
+## [0.1.0-rc.2] - 2026-12-11
+
+基线：`v0.1.0-rc.1`（2026-12-01）。本版累计 27 个 commit、63 个文件。
+
+### Added
+
+- **F04 记忆面**：`memory.list/read/write/undo`——`MEMORY.md` 与 `topics/*.md` 查看/编辑，写路径 journal 先于写，undo 保留最近 200 条；bot 详情「记忆」节（保存二次确认 + 撤销）；`buildBotChatConfig` 追加恒定记忆协议段（不注入内容）。
+- **F04 日志面**：`memory.logs.list/read/delete`——`logs/chats/YYYY-MM-DD.md` 按日浏览与删除（删除走审计）；写入只走调度终态 `appendLog`（done/failed/interrupted），RPC 不提供写，避免日志成为第二套记忆写路径；bot 详情「日志」节。
+- **F12/F13/F14 共享库**：`library.skills.{list,add,review,enable,learn}` + `library.mcp.{list,add,review,enable}`——SKILL.md 目录/评审/启用、双哈希评审门、注入扫描、bot workspace `.claude/skills/` 注入；设置页「技能与 MCP 库」+ 新增技能表单。F13 v1 范围=目录/评审/启用状态（MCP 条目注入 chat config 留待 v2）。
+- **F19 显式重试**：`routines.retry`——仅 interrupted run 可人工重放一次，审计 `scheduler.manual-retry`；运行明细卡重试按钮。
+- **F31 团队包**：`teams.import`——单文件团队包全量预校验后一次性创建；bot flags 全关、channels 剥离、运行态清空；Teams 区导入卡。
+- **F34 Nightmare**：`nightmare.run`——手动聚合 failed/interrupted run → 模型复盘 → `memory/pitfalls/*.md`，审计 + F34 usage 事件。
+- **品牌资产**：`assets/icon.svg` 矢量母版 + `assets/icon.png`，9 个插件 UI 图标位统一应用。
+- **宿主兼容**：daemon 直连改为宿主加载（`server/daemon-client.ts`），`requirements` 取下界 `>=0.18.0`，不再绑定单一宿主版本；类型全部派生自宿主注入的插件 SDK。
+
+### Fixed
+
+- **记忆并发**：journal/refs 写入串行化 + CAS 应用；修正 prune 语义（此前并发读改写可能互相覆盖）。
+- **全量审查 19 项**：重试槽位保留、F31 授权字段剥离、F24 依赖闭包、回环地址拒绝、宿主加载加固、导入扫描放宽、PATH 锚 realpath 还原、图标黑角与合成检查。
+- **web 确认框**：`confirmDialog` 在无桌面桥（app.paseo.sh）时直接返回 false，导致记忆保存、团队归档等确认动作静默失效——改为 `globalThis.confirm` 回退（桌面桥优先，行为不变）。
+- **pre-push hook**：改用 `PASEO_PUSH_CONFIRM` 环境变量确认（原交互路径不可达，推送被误判拒绝）。
+
+### Docs
+
+- `docs/design.md` §3.6「RPC 全集」锚行 41 → 44 法（新增 `memory.logs.*`），LD-4 同源校验持续生效。
+- `docs/flags.md`：F04 行去掉「日志面未接」；`docs/execution.md` 新增「冻结待触发清单」（F22/F27/F28/F30/F32 解冻条件）。
+- `docs/research/p0-log.md`：F04 记忆面/日志面、app.paseo.sh 自验收、依赖面核验、隔离安装演练记录。
+
+### 门禁
+
+typecheck 0（双 tsconfig）· 438 tests · i18n 622 键（未翻译 0）· design-check LD-1..5 PASS · redaction 0 命中。
