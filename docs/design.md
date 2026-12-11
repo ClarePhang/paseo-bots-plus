@@ -364,7 +364,7 @@ $BOTS_PLUS_DIR/
 - **触发（F26，v1.2 修正）**：`turn.after` 后置**空闲计时**（bot 空闲 >30min）且距上次固化 >24h，由 scheduler 扫描标记"待 Dream"（**弃用 `agent.close.after`**——长驻 chat 可能永不触发）。
 - **四阶段流水线（F26，沿 dream-skill）**：Orient（读清单 + shasum 快照）→ Gather（定向 grep：用户纠正/偏好变更/重复模式四类信号，不全量读）→ Consolidate（合并重复、相对日期转绝对、矛盾标注不自动删）→ Prune/Index（重建 ≤200 行索引；**90 天无引用条目归档——`lastReferencedAt` 存控制面 `refs/<botId>.json`（v1.4 曾定 `memory/.refs.json`；前移控制面已完成——B-4 非阻断待办销账），memory 注入/读取时更新**）。
 - **写回安全（硬闸门）**：产出 **diff 预览 → 用户确认才写回**；红线：不静默破坏原始证据、不编造事实；模型用 `dreamModel`（廉价专用，成本隔离）。
-- **默认值路线（D-1 选项 1，用户已拍板；v1.2 闸门修正）**：P2 仅手动 `/dream`（F15 记录触发样本）→ P3 晋级默认开（bot 级可关）：**≥8 次手动样本为必要条件，「固化前后 15 任务对照」为充分条件**（03 固化管线第 4 条；单用户样本不作统计检验声称）。
+- **默认值路线（D-1 选项 1，用户已拍板；v1.2 闸门修正）**：P2 仅手动触发：bot 详情「记忆固化（F26）」节的「运行 dream」按钮（`dream.run`；F15 记录触发样本）→ P3 晋级默认开（bot 级可关）：**≥8 次手动样本为必要条件，「固化前后 15 任务对照」为充分条件**（03 固化管线第 4 条；单用户样本不作统计检验声称）。
 - **Nightmare（F34，手动 `/nightmare`，requires F04+F17）**：失败/卡住会话的发现走 **F17 observatory 导出或 daemon agents 历史**（SDK 拉 history，勿用 hook timeline）→ 提取雷区地图（反复错误路径 / 误导性工具结果 / 用户纠正方式）→ 写 `memory/pitfalls/*.md`；相似模式再现时的**注入点 = bot 创建时的 systemPrompt 附加段或 MCP 工具**（`turn.before` 不能改上下文）。与 F18 分工：**F18 出"修复脚本提案"，F34 出"经验教训记忆"**。
 - **域隔离铁律不变**：固化严格限定 bot 自己的会话历史（opendreams 跨域 −20pp 教训）。
 

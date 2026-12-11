@@ -1211,3 +1211,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
   - 观察（良性）：全新 home 下 plugin.load 早于 `paseo.pid` 落盘 → `[askbot] delegated 归属重建失败` 一次告警；`sharedConnection` 失败即置空重试，refresh 回填兜底按设计生效，第二次调用自愈。未修。
   - **踩坑**：`paseo daemon config set` 不吃 `--home`（无该参数），按 `$HOME` 定位，误改真实 `~/.paseo/config.json` 端口；已当场还原 6767 并确认真实 daemon 运行正常。后续演练改为显式改隔离 `config.json`。
 - 门禁：typecheck 0 / 438 tests / i18n 622 / design-check LD-1..5 PASS / redaction 0。
+
+## F26 试点启动：dream 触发入口（2026-12-11）
+- **缺口发现**：F26 开启后客户端无触发入口——`dream.run` 只有 RPC，审批面只处理 `dream.apply`；「手动 /dream」在 UI 未接线。试点无法自服务。
+- **补最小入口**：bot 详情 knowledge 组新增「记忆固化（F26）」节（`DreamSection`，沿 NightmareSection 结构）：运行按钮 + reason/topics + diff 预览 + 归档建议 + 「写回需审批」提示；F26 off → FlagOffNote；zh/en 双语 10 键。
+- **冒烟**：`bot_test_1` 上 `dream.run` → `dream-failed`，卡片 body 明确 `Expected config.provider in "provider/model" format`（测试 bot 无 provider），失败卡已驳回清理；入口链路（RPC→卡片→审批面）通。
+- **运行时**：host flags 置 `F26=true`（effective/source 已核验），插件 reload 后 running。
+- 文档：design F26 行改写为 UI 入口；CHANGELOG 增 Unreleased。

@@ -2,6 +2,12 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本遵循语义化版本（预发布阶段）。
 
+## [Unreleased]
+
+### Added
+
+- **F26 dream 触发入口**：bot 详情新增「记忆固化（F26）」节——「运行 dream」按钮调用 `dream.run`，展示 reason / diff 预览 / 归档建议，并提示写回需在审批面确认（此前只有 `dream.apply` 的审批面，无触发入口）。
+
 ## [0.1.0-rc.2] - 2026-12-11
 
 基线：`v0.1.0-rc.1`（2026-12-01）。本版累计 27 个 commit、63 个文件。

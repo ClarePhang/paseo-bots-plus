@@ -12,6 +12,7 @@ import {
   botsGetRpc,
   botsListRpc,
   doctorRunRpc,
+  dreamRunRpc,
   flagsListRpc,
   flagsSetRpc,
   librarySkillsLearnRpc,
@@ -857,6 +858,59 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
   );
 }
 
+/** F26：dream 手动触发（四阶段固化；产出 diff 预览 → 审批面确认 → dream.apply 写回）。 */
+function DreamSection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<RpcOutput<typeof dreamRunRpc> | null>(null);
+  async function run() {
+    if (busy || !enabled) return;
+    setBusy(true);
+    try {
+      const r = await client.rpc(dreamRunRpc, { botId: bot.id });
+      setResult(r);
+      if (r.reason === "proposed") toast.show(t("bots.dream.proposed"), { variant: "success" });
+      else if (r.reason === "no-changes") toast.show(t("bots.dream.nochanges"));
+      else toast.error(t("bots.dream.failed"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={{ padding: 12, gap: 8 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.dream.info")}</Text>
+      <SheetActions>
+        <Button
+          colors={theme.colors}
+          variant="outline"
+          label={busy ? t("bots.dream.busy") : t("bots.dream.action")}
+          loading={busy}
+          disabled={!enabled || busy}
+          onPress={() => void run()}
+        />
+      </SheetActions>
+      {result ? (
+        <>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+            {fmt(t("bots.dream.reason"), { reason: result.reason, topics: result.topicsRead })}
+          </Text>
+          {result.diff ? (
+            <FormTextArea colors={theme.colors} accessibilityLabel="diff" value={result.diff} minHeight={160} monospace editable={false} onChangeText={() => {}} />
+          ) : null}
+          {result.pruneSuggestions.length > 0 ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+              {fmt(t("bots.dream.prune"), { list: result.pruneSuggestions.join(", ") })}
+            </Text>
+          ) : null}
+          {result.cardId ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.dream.approvalHint")}</Text> : null}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
 /** F34：nightmare 手动复盘（失败聚合 → 雷区记忆）。 */
 function NightmareSection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
   const toast = useToast();
@@ -1101,6 +1155,18 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
             <>
               {!flagOn("F04") ? <FlagOffNote theme={theme} flagId="F04" /> : null}
               <MemorySection theme={theme} bot={bot} client={client} enabled={flagOn("F04")} />
+            </>
+          ),
+        },
+        {
+          id: "dream",
+          group: "knowledge",
+          title: t("bots.section.dream"),
+          keywords: "dream 固化 记忆 consolidation prune 归档 F26",
+          content: (
+            <>
+              {!flagOn("F26") ? <FlagOffNote theme={theme} flagId="F26" /> : null}
+              <DreamSection theme={theme} bot={bot} client={client} enabled={flagOn("F26")} />
             </>
           ),
         },
