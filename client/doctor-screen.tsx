@@ -7,7 +7,7 @@ import { doctorRunRpc } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/index.ts";
-import { MONO_FONT, MONO_PROPS } from "./controls/native.ts";
+import { errorText, MONO_FONT, MONO_PROPS } from "./controls/native.ts";
 
 type DoctorReport = RpcOutput<typeof doctorRunRpc>;
 
@@ -23,7 +23,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
       setReport(await client.rpc(doctorRunRpc, {}));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setRunning(false);
     }

@@ -99,8 +99,8 @@ export function SheetFooter({ children }: { children: ReactNode }) {
 /** Trailing actions under a sheet's text area, like "Append system prompt" (end-aligned, gap 8). */
 export function SheetActions({ children, leading }: { children: ReactNode; leading?: ReactNode }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>{leading}</View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, rowGap: 8 }}>
+      <View style={{ flex: 1, minWidth: 120, alignItems: "flex-start" }}>{leading}</View>
       {children}
     </View>
   );

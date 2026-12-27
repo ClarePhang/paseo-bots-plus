@@ -3,10 +3,11 @@ import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/c
 import { Loading, Modal, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { botsListRpc, flagsListRpc, flagsSetRpc } from "../shared/contracts.ts";
-import { FLAG_BY_ID, FLAGS } from "../shared/flags.ts";
+import { FLAG_BY_ID, FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
 import type { FlagDef } from "../shared/flags.ts";
 import { t } from "../shared/locales.ts";
 import { Button, SearchField } from "./controls/index.ts";
+import { errorText } from "./controls/native.ts";
 import { fmt } from "./editors/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
@@ -75,7 +76,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
       });
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
       return false;
     } finally {
       setBusyIds((prev) => {
@@ -109,7 +110,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
       });
       setPendingConfirm(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   }
 
@@ -162,7 +163,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
               return (
                 <SettingsSwitch
                   key={f.id}
-                  label={`${f.id} ${def?.title ?? f.id}`}
+                  label={`${f.id} ${def?.title ?? f.id}${UNIMPLEMENTED_FLAGS.includes(f.id) ? t("doctor.flags.unimplementedSuffix") : ""}`}
                   hint={
                     unmet.length > 0
                       ? description
@@ -195,12 +196,15 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
               ? fmt(t("flags.confirm.body"), {
                   title: FLAG_BY_ID.get(pendingConfirm.id)?.title ?? pendingConfirm.id,
                   id: pendingConfirm.id,
-                  scope: isHost ? t("flags.confirm.scope.host") : fmt(t("flags.confirm.scope.bot"), { botId: botId ?? "" }),
+                  scope: pendingConfirm.scopeKey === "@host" ? t("flags.confirm.scope.host") : fmt(t("flags.confirm.scope.bot"), { botId: pendingConfirm.scopeKey.slice(4) }),
                   action: pendingConfirm.next ? t("flags.confirm.action.on") : t("flags.confirm.action.off"),
                 })
               : ""}
           </Text>
           {noteKey ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, marginTop: 4 }}>{t(noteKey)}</Text> : null}
+          {pendingConfirm && UNIMPLEMENTED_FLAGS.includes(pendingConfirm.id) ? (
+            <Text style={{ color: theme.colors.statusWarning, fontSize: 12, marginTop: 4 }}>{t("doctor.unimplemented.note")}</Text>
+          ) : null}
           <View style={{ flexDirection: "row", gap: 10, marginTop: 16 }}>
             <Button colors={theme.colors} label={t("flags.confirm.confirm")} variant="default" style={{ flex: 1 }} disabled={confirmBusy} loading={confirmBusy} onPress={() => void confirmPending()} />
             <Button colors={theme.colors} label={t("flags.confirm.cancel")} variant="outline" style={{ flex: 1 }} onPress={() => setPendingConfirm(null)} />

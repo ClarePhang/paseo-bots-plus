@@ -9,7 +9,7 @@ import { Button } from "./controls/index.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { fmt } from "./editors/form-logic.ts";
-import { withAlpha } from "./controls/native.ts";
+import { errorText, withAlpha } from "./controls/native.ts";
 import { useCrew, useShown, useWake, type Crew } from "./crew-state.ts";
 import {
   STATE_LABEL,
@@ -806,7 +806,7 @@ function RunDetailCard({
         if (alive) setRun(result.runs[0] ?? null);
       })
       .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) setError(errorText(e));
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -825,7 +825,7 @@ function RunDetailCard({
       if (!result.ok) throw new Error(result.reason ?? "not-interrupted");
       setRefreshTick((tick) => tick + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setRetrying(false);
     }

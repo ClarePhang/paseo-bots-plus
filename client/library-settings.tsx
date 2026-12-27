@@ -16,6 +16,7 @@ import {
 } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
 import { Button, FormTextArea, SheetActions } from "./controls/index.ts";
+import { errorText } from "./controls/native.ts";
 import { fmt } from "./editors/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
@@ -48,7 +49,7 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
       mcp.refresh();
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
       return false;
     } finally {
       setBusy(null);

@@ -1266,3 +1266,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
   - 库设置页无 MCP 添加表单、评审不见技能正文（盲审）、`statusKey` 不比当前指纹（改后仍显「已启用」但实际注入跳过）且 enabled 时禁重审、4 个无 label 的 FormTextArea。
   - 原始 `e.message` 直弹 20 处（带 requestType/code 尾巴），已有 `errorText()` 仅 6 处使用。
 - 修复分 A（快修，无契约）/ B（库评审闭环，list 输出加可选字段）/ C（详情折叠懒挂载 + flags.title 双语 + F08 off 提示）三批，待拍板后执行。
+
+## UI 快修批 A 实施（2026-12-27）
+- U1-1：新增纯模块 `client/poll-coordinator.ts`（`drive` 循环检查 rerun 到 finally 清 active 无 await 原子段），`useRpcPoll` 改由它调度——effect 首次/手动 refresh `force:true`（in-flight 时登记 rerun 补跑最新 task），interval `force:false`（不叠加）；单测覆盖合并、最新闭包、cancel、异常恢复。
+- 其余：`flags-settings` 接 `UNIMPLEMENTED_FLAGS` 行徽标 + 弹窗提示 + 正文 scope 用 `pendingConfirm.scopeKey`；`approvals-screen` 非记忆卡改「记录确认」+ 仅记录说明 + `approvals.toast.recorded`（清掉无引用的旧键 `approvals.confirm`/`approvals.toast.confirmed`，净键数 632→633）；9 个展示文件统一 `errorText`；`SheetActions` 加 `flexWrap:wrap`。
+- 门禁测试 `tests/ui-polish-gates.test.ts`（源码锚防回归）+ `tests/poll-coordinator.test.ts`（6 例）：全量 464 tests。

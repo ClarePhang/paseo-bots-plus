@@ -5,6 +5,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { approvalsDecideRpc, approvalsPendingRpc, dreamApplyRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/index.ts";
+import { errorText } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 const pollMs = 4_000;
@@ -60,7 +61,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
         return;
       }
       if (!isMemoryWrite) {
-        toast.show(t("approvals.toast.confirmed"), { variant: "success" });
+        toast.show(t("approvals.toast.recorded"), { variant: "success" });
         return;
       }
       const applied = await client.rpc(dreamApplyRpc, { botId, cardId });
@@ -75,7 +76,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
         setFailedApplies((prev) => ({ ...prev, [cardId]: { botId } }));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
       if (isMemoryWrite && approve) setFailedApplies((prev) => ({ ...prev, [cardId]: { botId } }));
     } finally {
       setBusyCard(null);
@@ -97,7 +98,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
         toast.error(applyReasonText(applied.reason));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusyCard(null);
     }
@@ -124,6 +125,9 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
             <View style={{ backgroundColor: theme.colors.surface0, borderRadius: 8, padding: 10 }}>
               <Markdown>{card.body || t("approvals.body.empty")}</Markdown>
             </View>
+            {!write ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("approvals.note.recordOnly")}</Text>
+            ) : null}
             <View style={{ flexDirection: "row", gap: 10, marginTop: 4 }}>
               <Pressable
                 accessibilityRole="button"
@@ -133,7 +137,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
                 style={({ pressed }) => ({ flex: 1, minHeight: 44, justifyContent: "center", backgroundColor: theme.colors.accent, borderRadius: 8, paddingVertical: 10, opacity: busy ? 0.5 : pressed ? 0.85 : 1 })}
               >
                 <Text style={{ color: theme.colors.accentForeground, textAlign: "center", fontSize: 14, fontWeight: "600" }}>
-                  {busyCard === card.cardId ? t("common.processing") : write ? t("approvals.approveWrite") : t("approvals.confirm")}
+                  {busyCard === card.cardId ? t("common.processing") : write ? t("approvals.approveWrite") : t("approvals.recordDecision")}
                 </Text>
               </Pressable>
               <Pressable

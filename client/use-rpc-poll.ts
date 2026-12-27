@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import type { PluginRpcContract, RpcInput, RpcOutput } from "@getpaseo/plugin";
+import { errorText } from "./controls/native.ts";
+import { PollCoordinator } from "./poll-coordinator.ts";
 
 type RpcClient = Pick<PluginClientContext, "rpc">;
 
@@ -27,26 +29,25 @@ export function useRpcPoll<C extends PluginRpcContract>(
   const inputKey = JSON.stringify(input ?? {});
   const [boundKey, setBoundKey] = useState(inputKey);
   const lastDataKey = useRef<string | null>(null);
-  /** 当前 in-flight 请求的作用域（inputKey）：null=空闲。按作用域记账——切作用域时旧请求
-   * 的 finally 不会误清新作用域的记账，新作用域首次 load 不被旧请求吞掉（U 批修正）。 */
-  const inFlightKey = useRef<string | null>(null);
+  const coordRef = useRef<PollCoordinator | null>(null);
+  if (!coordRef.current) coordRef.current = new PollCoordinator();
+  const coord = coordRef.current;
+  const prevKeyRef = useRef(inputKey);
   useEffect(() => {
     if (boundKey !== inputKey) {
-      // 作用域/参数已变：立刻清旧值，避免旧 effective 值被当成新作用域的当前状态。
+      // 作用域/参数已变：立刻清旧值，避免旧 effective 值被当成新作用域的当前状态；取消旧 key 补跑。
+      coord.cancel(prevKeyRef.current);
+      prevKeyRef.current = inputKey;
       setBoundKey(inputKey);
       setData(null);
       setError(null);
       lastDataKey.current = null;
-      // 旧作用域的 in-flight 请求结果将被 alive 丢弃，记账一并作废——放行新作用域的首次 load。
-      inFlightKey.current = null;
     }
-  }, [boundKey, inputKey]);
+  }, [boundKey, inputKey, coord]);
   useEffect(() => {
     if (boundKey !== inputKey) return;
     let alive = true;
-    const load = async () => {
-      if (inFlightKey.current !== null) return;
-      inFlightKey.current = inputKey;
+    const task = async () => {
       try {
         const next = (await client.rpc(contract, JSON.parse(inputKey) as RpcInput<C>)) as RpcOutput<C>;
         if (!alive) return;
@@ -58,23 +59,21 @@ export function useRpcPoll<C extends PluginRpcContract>(
         }
         setError(null);
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        // 仅当记账仍属于本请求的作用域才清——防旧请求 finally 误清新作用域的记账。
-        if (inFlightKey.current === inputKey) inFlightKey.current = null;
+        if (alive) setError(errorText(e));
       }
     };
-    void load();
+    // force:true：若旧请求仍在途，登记 rerun——在途结束后由协调器用最新 task 补跑，手动 refresh 不再被吞。
+    coord.schedule(inputKey, task, { force: true });
     if (intervalMs === null) {
       return () => {
         alive = false;
       };
     }
-    const timer = setInterval(() => void load(), intervalMs);
+    const timer = setInterval(() => coord.schedule(inputKey, task, { force: false }), intervalMs);
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, [client, contract, intervalMs, inputKey, boundKey, tick]);
+  }, [client, contract, intervalMs, inputKey, boundKey, tick, coord]);
   return { data, error, loading: data === null && error === null, refresh };
 }

@@ -9,6 +9,7 @@ import { Text, View } from "react-native";
 import { approvalsProposeRpc, botsListRpc, flagsListRpc, usageWeeklyRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
 import { CardNote } from "./controls/index.ts";
+import { errorText } from "./controls/native.ts";
 import { fmt } from "./editors/index.ts";
 import { rankByTriggered, splitVerdicts, type VerdictName, type VerdictRow, type WeeklyStatRow } from "./usage-model.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
@@ -103,7 +104,7 @@ export function UsageReviewScreen({ theme, client }: PluginSurfaceProps & { clie
       });
       toast.show(fmt(t("usage.propose.done"), { cardId: card.cardId }), { variant: "success" });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorText(error));
     } finally {
       setBusy(false);
     }

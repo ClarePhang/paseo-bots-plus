@@ -9,6 +9,13 @@
 - **F13 v2 一期：MCP 库条目注入 bot chat**：`bot.mcpServerIds` 授权生效——库条目须已启用且评审指纹一致；一期限无秘密子集（stdio 无 `envKeys` / http 无 headers，含 `envKeys` 的条目跳过并记 skip reason）。主聊天/例行 provision 与 delegated chat 创建时注入，`bots.update`（改 `mcpServerIds`）及 `library.mcp.review/enable` 后对存量主聊天尝试 `setOptions` 热同步（审计 `library.mcp.sync`；**ACP 限制**：运行中会话拒改 `mcpServers`，此类 provider 需新聊天/重开会话生效）。relay 名保留不可占用。
 - **F26 dream 触发入口**：bot 详情新增「记忆固化（F26）」节——「运行 dream」按钮调用 `dream.run`，展示 reason / diff 预览 / 归档建议，并提示写回需在审批面确认（此前只有 `dream.apply` 的审批面，无触发入口）。
 
+### Fixed
+
+- **轮询刷新被吞（U1-1）**：新增 `PollCoordinator`——手动 `refresh()` 若在 in-flight 期间触发，在途完成后立即用最新 task 补跑一次（不再最长等满 30s 显示旧徽标）；interval 触发保持不叠加空跑。
+- **未实现 flag 误开误导**：Flags 设置页行标题显示「未实现」徽标、确认弹窗提示无运行时效果（此前只在 Doctor 页标注）；确认弹窗正文 scope 改用冻结的 `pendingConfirm.scopeKey`（防显示作用域与实际写入不一致）。
+- **非记忆审批卡误导文案**：非 `memory-write` 卡按钮改「记录确认」、附「仅记录决定不自动执行」说明与诚实 toast（原先批准 `fix-script`/`routine-disabled`/`flag-promotion` 无任何下游执行，但文案让用户以为已生效）。
+- **错误提示清洗**：9 个展示层文件统一使用 `errorText()` 剥离 `Request failed:` / `requestType=` / `code=` 包装；`SheetActions` 支持窄屏换行。
+
 ## [0.1.0-rc.2] - 2026-12-11
 
 基线：`v0.1.0-rc.1`（2026-12-01）。本版累计 27 个 commit、63 个文件。

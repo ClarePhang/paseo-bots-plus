@@ -7,6 +7,7 @@ import { botsListRpc, compatExportUpstreamRpc, compatImportUpstreamRpc } from ".
 import { t } from "../shared/locales.ts";
 import { Button, FormTextArea, SheetActions } from "./controls/index.ts";
 import { fmt } from "./editors/index.ts";
+import { errorText } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 /** L2 UX 对齐（上游 BotsSettings TeamSection 形态）：compat.import-upstream/export-upstream 的设置面闭环。
@@ -33,7 +34,7 @@ export function CompatSettingsScreen({ theme, client }: PluginSurfaceProps & { c
       await copyText(file.json);
       toast.show(fmt(t("compat.export.toast"), { title: selected.title || selected.name }), { variant: "success" });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -50,7 +51,7 @@ export function CompatSettingsScreen({ theme, client }: PluginSurfaceProps & { c
       toast.show(fmt(t("compat.import.toast"), { title: created?.title || created?.name || imported.botId }), { variant: "success" });
       setJson("");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(null);
     }

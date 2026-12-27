@@ -224,7 +224,7 @@ function useModelCatalog(): ModelCatalog {
           });
       })
       .catch((error) => {
-        if (alive) setCatalog({ loading: false, error: error instanceof Error ? error.message : String(error), providers: [] });
+        if (alive) setCatalog({ loading: false, error: errorText(error), providers: [] });
       });
     return () => {
       alive = false;
@@ -496,7 +496,7 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
       await client.rpc(flagsSetRpc, { scope: "bot", botId, id, value: !current });
       flags.refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -645,7 +645,7 @@ function SkillsSection({ theme, bot, client, canLearn }: { theme: PluginScreenPr
       setTitle("");
       setBody("");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -720,7 +720,7 @@ function LogsSection({ theme, bot, client, enabled }: { theme: PluginScreenProps
         if (alive) setText(r.text);
       })
       .catch((e: unknown) => {
-        if (alive) toast.error(e instanceof Error ? e.message : String(e));
+        if (alive) toast.error(errorText(e));
       })
       .finally(() => {
         if (alive) setBusy(false);
@@ -741,7 +741,7 @@ function LogsSection({ theme, bot, client, enabled }: { theme: PluginScreenProps
       setText("");
       days.refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -785,7 +785,7 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
         if (alive) setText(r.text);
       })
       .catch((e: unknown) => {
-        if (alive) toast.error(e instanceof Error ? e.message : String(e));
+        if (alive) toast.error(errorText(e));
       })
       .finally(() => {
         if (alive) setBusy(false);
@@ -804,7 +804,7 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
       toast.show(t("bots.memory.saved"), { variant: "success" });
       files.refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -821,7 +821,7 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
         files.refresh();
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -873,7 +873,7 @@ function DreamSection({ theme, bot, client, enabled }: { theme: PluginScreenProp
       else if (r.reason === "no-changes") toast.show(t("bots.dream.nochanges"));
       else toast.error(t("bots.dream.failed"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -924,7 +924,7 @@ function NightmareSection({ theme, bot, client, enabled }: { theme: PluginScreen
       setResult(r.ok ? fmt(t("bots.nightmare.done"), { id: r.pitfallId ?? "" }) : fmt(t("bots.nightmare.reason"), { reason: r.reason ?? "unknown" }));
       if (!r.ok) toast.error(t("bots.nightmare.failed"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
