@@ -1366,3 +1366,9 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 纯模块 `client/bot-list-model.ts`（`sortBotsForList` 未归档在前+pin 顺序优先、`visibleBotsForList` 默认隐归档且主动搜索可命中归档、hiddenArchived 计数）。
 - `BotsScreen` 重写工具栏与行结构（`bot-list-model` 零依赖可测）；删旧 `EntryRow` 与旧 `BotCard`，pin 用 `useBotsPlusUi().commit(togglePinnedBot)`（与侧栏共享同一 device settings，主列表 pin 后侧栏立即同步出现），kebab 菜单「保存为预设」走 `botsGetRpc` 拉全量 bot 后 `presetFromBot` + 既有 `presets.commit`。Teams 区默认收起不挂载（收起时不发 teams RPC 轮询）。i18n 736 键（删 2 个无引用旧键加 6 键），测试 **508 tests**。
 - 桌面 Electron 窗口未显示侧栏新子行的解释：无头 Chromium 全新加载可见 `Bots+` 下审批/Doctor 两行；用户截图主行右侧滑杆为宿主/项设置图标、组件仍为窗口内缓存旧前端 bundle → 需在桌面窗口 Ctrl+R / 重开窗口加载最新插件前端包。
+
+## Q38 A：侧栏单行角标 + 审批/Doctor 页优化（2026-12-27）
+- 侧栏：`BotsPlusSidebarItem` 去掉 `id="approvals"`/`id="doctor"` 两个子行，`Bots+` 主行 `trailing` 改为 `[待批角标(>0 时) + SettingsGear]`；`approvals` 15s 轮询调为 10s；onBots 含 `approvals`/`doctor` 打开时也高亮主行。`sidebar-settings.ts` 移除 `showShortcuts`（zod 默认 strip 旧 key 无需 bump version），Modal 与 `settings-hub` 同步删该 switch（旧键清理 i18n）。注：`bridgeStatusKind` 比较服务端中文哨兵 `"未启用"` 会触发 `check-i18n.mjs` 对 client 字符串字面量的 CJK 扫描 → 放字典键 `doctor.bridge.offState`（中英同为 `"未启用"` 代表服务端 wire 值）由 `t()` 传入比较。
+- 审批页：轮询 4s→10s；加 `approvals.scopeNote`（区分插件提案与宿主工具权限审批）、居中空态卡（`approvals.emptyTitle`/`emptyHint`/返回 Bots 按钮）；卡片 meta 的 `botId` 经 `bots.list` 映射 bot 名。
+- Doctor 页：F16 `flagsListRpc` 门控（off 渲染 FlagOffNote 不自动跑）；flags 数据回来后 `autoRanRef` 守卫自动 `run()` 一次；标题 `doctor.action.label` 从写死的 `"doctor.run"` 改为「系统自检」/「System check」；纯模块 `client/doctor-model.ts` 修掉原 Doctor 两处误报——① 非 effective flag 全涂红（含默认关 F20–F34，现在默认关为灰点、只有 `requiresUnmet` 非空为黄点）；② `circuitStates` 存的是 run 状态（`done`/`skipped` 原来也被涂红，现按 done/closed/ok/skipped=正常、running/queued=进行中、failed/interrupted/disabled=需关注）；`bridgeHealth` 缺 audit 键即链健康（有 `audit` 键才是哈希链损坏），`未启用` 为中性 off。三区（flag 明细 / 桥与例行 / 审计尾）默认折叠。
+- 测试 `tests/doctor-model.test.ts` 4 例（含 Q38 A 门禁）；全量 **512 tests** / i18n **753 键**。本地提交未推远端。

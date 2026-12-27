@@ -2,7 +2,7 @@
  * 宿主 addSettingsScreen 无 params，故纯壳不自带 ScrollView（宿主设置页自带滚动）；作为 screen 打开时由外层包 ScrollView。 */
 import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { SettingsCard, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { t } from "../shared/locales.ts";
 import { Button } from "./controls/index.ts";
@@ -44,13 +44,6 @@ function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] })
   return (
     <View style={{ gap: 14 }}>
       <SettingsCard>
-        <SettingsSwitch
-          label={t("sidebar.settings.showShortcuts")}
-          hint={t("sidebar.settings.showShortcutsHint")}
-          value={values?.showShortcuts ?? true}
-          disabled={!values}
-          onValueChange={(v) => void commit((s) => ({ ...s, showShortcuts: v }))}
-        />
         <SettingsSelect
           label={t("sidebar.settings.pinnedOpen")}
           value={values?.pinnedOpen ?? "detail"}

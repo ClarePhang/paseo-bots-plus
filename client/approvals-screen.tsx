@@ -1,15 +1,16 @@
 import { useState } from "react";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
-import { Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { approvalsDecideRpc, approvalsPendingRpc, dreamApplyRpc, flagsListRpc } from "../shared/contracts.ts";
+import { approvalsDecideRpc, approvalsPendingRpc, botsListRpc, dreamApplyRpc, flagsListRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/index.ts";
 import { errorText } from "./controls/native.ts";
+import { Button } from "./controls/index.ts";
 import { FlagOffNote } from "./bots-screen.tsx";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
-const pollMs = 4_000;
+const pollMs = 10_000;
 
 /** kind 标签：approvals.kind.* 有键用键，未知 kind 原样回显（fail-open 数据面）。 */
 function kindLabel(kind: string): string {
@@ -42,6 +43,7 @@ function applyReasonText(reason: string): string {
 export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & { client: PluginClientContext }) {
   const pending = useRpcPoll(client, approvalsPendingRpc, {}, pollMs);
   const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
+  const bots = useRpcPoll(client, botsListRpc, {}, 30_000);
   const f08On = flags.data?.flags.find((f) => f.id === "F08")?.effective ?? true;
   const [busyCard, setBusyCard] = useState<string | null>(null);
   const [failedApplies, setFailedApplies] = useState<Record<string, { botId: string }>>({});
@@ -108,14 +110,26 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
   }
 
   const cards = pending.data?.cards ?? [];
+  const botNameOf = (botId: string): string => {
+    const row = (bots.data?.bots ?? []).find((b) => b.id === botId);
+    return row ? row.title || row.name || botId : botId;
+  };
   const isWrite = (kind: string) => kind === "memory-write";
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 12 }}>
       {!f08On ? <FlagOffNote theme={theme} flagId="F08" /> : null}
       {pending.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{pending.error}</Text> : null}
       {pending.loading ? <Loading /> : null}
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("approvals.scopeNote")}</Text>
       {!pending.loading && cards.length === 0 && Object.keys(failedApplies).length === 0 && !pending.error ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, paddingVertical: 20 }}>{t("approvals.empty")}</Text>
+        <View style={{ alignItems: "center", justifyContent: "center", paddingVertical: 48, paddingHorizontal: 20, gap: 10, borderRadius: 12, backgroundColor: theme.colors.surface1 }}>
+          <Icon name="ShieldCheck" size={34} color={theme.colors.foregroundMuted} />
+          <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>{t("approvals.emptyTitle")}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{t("approvals.emptyHint")}</Text>
+          <View style={{ marginTop: 6 }}>
+            <Button colors={theme.colors} variant="outline" label={t("approvals.backToBots")} onPress={() => client.openScreen({ screenId: "bots" })} />
+          </View>
+        </View>
       ) : null}
       {cards.map((card) => {
         const write = isWrite(card.kind);
@@ -124,7 +138,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
           <View key={card.cardId} style={{ backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 8 }}>
             <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>{card.title}</Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-              {kindLabel(card.kind)} · {card.botId} · {new Date(card.createdAt).toLocaleString()}
+              {kindLabel(card.kind)} · {botNameOf(card.botId)} · {new Date(card.createdAt).toLocaleString()}
             </Text>
             <View style={{ backgroundColor: theme.colors.surface0, borderRadius: 8, padding: 10 }}>
               <Markdown>{card.body || t("approvals.body.empty")}</Markdown>

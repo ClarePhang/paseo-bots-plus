@@ -9,8 +9,6 @@ export const botsPlusUiSettings = defineSettings({
   scope: "device",
   version: 1,
   schema: z.object({
-    /** 左侧栏 Bots+ 下显示「审批」「Doctor」快捷行。 */
-    showShortcuts: z.boolean().default(true),
     /** 固定在左侧栏 Bots+ 下方的 bot id（按固定顺序，最多 MAX_SIDEBAR_PINS 个）。 */
     pinnedBots: z.array(z.string().min(1)).max(MAX_SIDEBAR_PINS).default([]),
     /** 点击置顶 bot 打开哪里：bot 详情页（detail）或原生主聊天（chat）。 */

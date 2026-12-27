@@ -21,7 +21,7 @@ test("侧栏设置：defineSettings 为 device scope、id 合法、默认值与�
   assert.equal(botsPlusUiSettings.scope, "device");
   assert.equal(botsPlusUiSettings.version, 1);
   assert.deepEqual(botsPlusUiSettings.schema.parse({}), DEFAULT_BOTS_PLUS_UI);
-  assert.deepEqual(DEFAULT_BOTS_PLUS_UI, { showShortcuts: true, pinnedBots: [], pinnedOpen: "detail", defaultProvider: "", defaultPresetId: "" });
+  assert.deepEqual(DEFAULT_BOTS_PLUS_UI, { pinnedBots: [], pinnedOpen: "detail", defaultProvider: "", defaultPresetId: "" });
   assert.throws(() => botsPlusUiSettings.schema.parse({ pinnedBots: Array.from({ length: 9 }, (_, i) => `b${i}`) }));
   assert.throws(() => botsPlusUiSettings.schema.parse({ pinnedOpen: "other" }));
 });
@@ -81,9 +81,11 @@ test("办公室摘要卡：点角色先选 selectedAgentId 不直跳 openAgent�
   assert.ok(op.includes('t("office.card.openChat")') && op.includes('client.openScreen({ screenId: "bot-detail", params: { botId: bid'), "摘要卡缺打开聊天/查看 bot 按钮");
 });
 
-test("侧栏子行统一 Bots+ 前缀：审批行复用 screen.approvals.title（Bots+ 审批），无裸「审批」文案键", () => {
+test("侧栏只留 Bots+ 一行 + 待批角标（Q38 A）：无审批/Doctor 子行，齿轮入口设置保留", () => {
   const si = read("client/sidebar-item.tsx");
-  assert.ok(si.includes('label={t("screen.approvals.title")}'), "审批快捷行未用带 Bots+ 前缀的标题键");
-  assert.ok(si.includes('label={t("screen.doctor.title")}'), "Doctor 快捷行未用带 Bots+ 前缀的标题键");
-  assert.ok(!si.includes('label={t("sidebar.approvals")}'), "仍残留无前缀的审批 label");
+  assert.ok(!si.includes('id="approvals"') && !si.includes('id="doctor"'), "侧栏仍渲染审批/Doctor 子行");
+  assert.ok(si.includes("pendingCount > 0") && si.includes("sidebar.pendingBadgeA11y"), "Bots+ 主行未挂待批角标");
+  assert.ok(si.includes("SettingsGear"), "侧栏齿轮入口设置应保留");
+  const hub = read("client/settings-hub.tsx");
+  assert.ok(!hub.includes("showShortcuts") && !si.includes("showShortcuts"), "设置面仍残留已移除的 showShortcuts 开关");
 });

@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { approvalsPendingRpc, botsListRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
+import { fmt } from "./editors/form-logic.ts";
 import { Button } from "./controls/index.ts";
 import { stateColor } from "./office-view.tsx";
 import { BOT_LABEL, botOf, crewState } from "./model.ts";
@@ -42,7 +43,7 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
 
   const pinnedIds = values.pinnedBots;
   const bots = useRpcPoll(client, botsListRpc, {}, pinnedIds.length > 0 || gearOpen ? 30_000 : null);
-  const approvals = useRpcPoll(client, approvalsPendingRpc, {}, values.showShortcuts ? 15_000 : null);
+  const approvals = useRpcPoll(client, approvalsPendingRpc, {}, 10_000);
   const crew = useCrew(paseo, pinnedIds.length > 0);
 
   const botList = useMemo(() => (bots.data?.bots ?? []).filter((b) => !b.archived), [bots.data]);
@@ -66,7 +67,7 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
   }, [pinnedBots, crew.agents]);
 
   const screenId = currentScreen?.screenId ?? null;
-  const onBots = screenId === "bots" || screenId === "bot-detail";
+  const onBots = screenId === "bots" || screenId === "bot-detail" || screenId === "approvals" || screenId === "doctor";
   const pendingCount = approvals.data?.cards.length ?? 0;
   const pinnedActive = pinnedBots.some((b) => screenId === "bot-detail" && currentScreen?.params.botId === b.id);
 
@@ -96,43 +97,27 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
         label="Bots+"
         active={onBots && !pinnedActive}
         onPress={() => openScreen({ screenId: "bots" })}
-        trailing={<SettingsGear theme={theme} onPress={() => setGearOpen(true)} />}
+        trailing={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+            {pendingCount > 0 ? (
+              <View
+                accessibilityLabel={fmt(t("sidebar.pendingBadgeA11y"), { count: pendingCount })}
+                style={{
+                  minWidth: 20,
+                  paddingHorizontal: 6,
+                  paddingVertical: 2,
+                  borderRadius: 10,
+                  backgroundColor: theme.colors.statusWarning,
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: "700", color: theme.colors.surface0 }}>{pendingCount}</Text>
+              </View>
+            ) : null}
+            <SettingsGear theme={theme} onPress={() => setGearOpen(true)} />
+          </View>
+        }
       />
-      {values.showShortcuts ? (
-        <>
-          <SidebarRow
-            id="approvals"
-            icon="ShieldCheck"
-            label={t("screen.approvals.title")}
-            active={screenId === "approvals"}
-            onPress={() => openScreen({ screenId: "approvals" })}
-            trailing={
-              pendingCount > 0 ? (
-                <View
-                  accessibilityLabel={String(pendingCount)}
-                  style={{
-                    minWidth: 22,
-                    paddingHorizontal: 6,
-                    paddingVertical: 2,
-                    borderRadius: 10,
-                    backgroundColor: theme.colors.statusWarning,
-                    alignItems: "center",
-                  }}
-                >
-                  <Text style={{ fontSize: 11, fontWeight: "700", color: theme.colors.surface0 }}>{pendingCount}</Text>
-                </View>
-              ) : undefined
-            }
-          />
-          <SidebarRow
-            id="doctor"
-            icon="Stethoscope"
-            label={t("screen.doctor.title")}
-            active={screenId === "doctor"}
-            onPress={() => openScreen({ screenId: "doctor" })}
-          />
-        </>
-      ) : null}
       {pinnedBots.map((bot) => {
         const dot = dotStateByBot.get(bot.id) ?? "idle";
         return (
@@ -162,12 +147,6 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
         <Modal.Content>
           <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
             <SettingsCard>
-              <SettingsSwitch
-                label={t("sidebar.settings.showShortcuts")}
-                hint={t("sidebar.settings.showShortcutsHint")}
-                value={values.showShortcuts}
-                onValueChange={(v) => void commit((s) => ({ ...s, showShortcuts: v }))}
-              />
               <SettingsSelect
                 label={t("sidebar.settings.pinnedOpen")}
                 value={values.pinnedOpen}
