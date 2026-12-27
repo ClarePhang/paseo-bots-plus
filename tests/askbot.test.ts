@@ -112,7 +112,7 @@ interface PortHarness {
 }
 
 /** 组装被测端口：rows 即 registry 视图，mountTools 返回固定 http 配置。 */
-function harness(rows: DelegationBotRow[]): PortHarness {
+function harness(rows: DelegationBotRow[], extraDeps: Record<string, unknown> = {}): PortHarness {
   const agents = new Map<string, FakeAgent>();
   const created: Array<Record<string, unknown>> = [];
   const calls: string[] = [];
@@ -133,6 +133,7 @@ function harness(rows: DelegationBotRow[]): PortHarness {
     },
     delegated,
     mountTools: async () => ({ type: "http", url: "http://127.0.0.1:1/bots/b/b", headers: { Authorization: "Bearer t" } }),
+    ...extraDeps,
   });
   return { port, agents, created, calls, audits, usage, rows };
 }
@@ -475,4 +476,33 @@ test("F09 kill-switch：off 时不派生 alwaysAllow（f25-quiet 的 list_bots �
   const off = derivePreapproved({ alwaysAllow: always, contactBots: "allow", f33: true, f25: false, f09: false }, ["bots-plus", "other"]);
   assert.ok(!off.grants.some((g) => g.server === "other"), "F09 off 不得派生白名单预批");
   assert.ok(off.grants.some((g) => g.server === "bots-plus" && g.tool === "list_bots"), "f25-quiet 来源不受 F09 影响");
+});
+
+test("F13 v2：delegated chat 注入库 MCP 且保留 relay；target F13 关时不注入也不取库", async () => {
+  const asker = botInput({});
+  const target = botInput({ mcpServerIds: ["mcp_a"], workspaceId: "ws_mcp_target" });
+  let fetchCount = 0;
+  const h = harness(
+    [row(asker), row(target, { F33: true, F25: true, F10: true, F13: true })],
+    {
+      libraryServers: async (botId: string) => {
+        fetchCount += 1;
+        assert.equal(botId, target.id);
+        return { mcp_a: { type: "stdio", command: "npx", args: ["-y", "pkg"] } };
+      },
+    },
+  );
+  await h.port.askBot({ bot: target.id, message: "hi", wait: false }, { botId: asker.id, agentId: "asker_chat" });
+  assert.equal(fetchCount, 1);
+  const config = h.created[0].config as { mcpServers: Record<string, { type: string }> };
+  assert.equal(config.mcpServers.mcp_a.type, "stdio");
+  assert.ok(config.mcpServers["bots-plus"], "F33 relay 仍注入");
+
+  const off = harness(
+    [row(asker), row(target, { F33: true, F25: true, F10: true, F13: false })],
+    { libraryServers: async () => { throw new Error("must not fetch when F13 off"); } },
+  );
+  await off.port.askBot({ bot: target.id, message: "hi", wait: false }, { botId: asker.id, agentId: "asker_chat" });
+  const offConfig = off.created[0].config as { mcpServers: Record<string, unknown> };
+  assert.deepEqual(Object.keys(offConfig.mcpServers), ["bots-plus"], "F13 off 只注入 relay，不取库");
 });

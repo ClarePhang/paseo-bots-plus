@@ -5,6 +5,7 @@ import { ensureDir } from "./storage.ts";
 import { workspaceDir } from "./paths.ts";
 import { derivePreapproved, knownProvider, safeModeId, projectProviderOptions } from "./policy-gate.ts";
 import { RELAY_MCP_NAME, type McpServerConfig } from "./relay.ts";
+import { mergeChatMcpServers, type ChatMcpServerSpec } from "./mcp-inject.ts";
 import type { Bot } from "../shared/bot-schema.ts";
 
 export const BOT_LABEL = "bots-plus.bot";
@@ -36,7 +37,7 @@ export interface BotChatConfig {
     thinkingOptionId?: string;
     systemPrompt: string;
     providerOptions?: Record<string, unknown>;
-    mcpServers?: Record<string, McpServerConfig>;
+    mcpServers?: Record<string, ChatMcpServerSpec>;
     toolPolicy?: { preapproved: Array<{ kind: "mcp"; server: string; tool: string }> };
   };
   /** preapproved 中含 contactBots="allow" 派生的 ask_bot → 调用方落审计 `source:"f25-quiet"`。 */
@@ -48,7 +49,7 @@ export interface BotChatConfig {
  * （clamp ② 两类来源：F09 alwaysAllow 派生 ∪ f25-quiet 只读+allow 的 ask_bot）；F33 off → 一律不注入（kill-switch）。 */
 export function buildBotChatConfig(
   bot: Bot,
-  opts: { f10: boolean; f33: boolean; f25: boolean; f09: boolean },
+  opts: { f10: boolean; f33: boolean; f25: boolean; f09: boolean; libraryMcp?: Record<string, ChatMcpServerSpec> },
   mcp: McpServerConfig | null,
 ): BotChatConfig {
   if (!bot.model) throw new Error(`bot ${bot.id} 缺少 model：SDK 需要 "provider/model" 合成格式`);
@@ -58,7 +59,8 @@ export function buildBotChatConfig(
   if (stripped.length > 0) {
     console.warn(`[clamp] bot ${bot.id} providerOptions 危险/未验证键已剥离（provider-aware F10）：${stripped.join(",")}`);
   }
-  const mcpServers = mcp ? { [RELAY_MCP_NAME]: mcp } : undefined;
+  const mergedMcp = mergeChatMcpServers(opts.libraryMcp ?? {}, mcp);
+  const mcpServers = Object.keys(mergedMcp).length > 0 ? mergedMcp : undefined;
   const { grants, f25Quiet } = derivePreapproved(
     { alwaysAllow: bot.alwaysAllow, contactBots: bot.contactBots, f33: opts.f33 && mcp !== null, f25: opts.f25, f09: opts.f09 },
     mcp ? [RELAY_MCP_NAME] : [],
@@ -116,7 +118,7 @@ export async function provisionPrimaryChat(
   api: PaseoApi,
   bot: Bot,
   persist: (botId: string, patch: { workspaceId?: string; primaryChatId?: string; routineChatId?: string }) => Promise<Bot>,
-  opts: { f10: boolean; f33?: boolean; f25?: boolean; f09?: boolean },
+  opts: { f10: boolean; f33?: boolean; f25?: boolean; f09?: boolean; libraryMcp?: Record<string, ChatMcpServerSpec> },
   inject?: { mcp: (agentId: string) => Promise<McpServerConfig | null> },
   skills?: (dir: string) => Promise<void>,
 ): Promise<ProvisionResult> {
@@ -147,7 +149,7 @@ export async function provisionPrimaryChat(
     const idempotencyKey = `bots-plus-primary-${bot.id}-${bot.revision}`;
     const agentId = injectActive ? agentIdFromKey(idempotencyKey) : undefined;
     const mcp = injectActive && agentId ? await inject!.mcp(agentId) : null;
-    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true, f09: opts.f09 !== false }, mcp);
+    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true, f09: opts.f09 !== false, ...(opts.libraryMcp ? { libraryMcp: opts.libraryMcp } : {}) }, mcp);
     f25Quiet ||= chat.f25Quiet;
     const agent = await workspaceRef.agents.create({
       idempotencyKey,
@@ -165,7 +167,7 @@ export async function provisionPrimaryChat(
     const idempotencyKey = `bots-plus-routine-${bot.id}-${bot.revision}`;
     const agentId = injectActive ? agentIdFromKey(idempotencyKey) : undefined;
     const mcp = injectActive && agentId ? await inject!.mcp(agentId) : null;
-    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true, f09: opts.f09 !== false }, mcp);
+    const chat = buildBotChatConfig(bot, { f10: opts.f10, f33: injectActive, f25: opts.f25 === true, f09: opts.f09 !== false, ...(opts.libraryMcp ? { libraryMcp: opts.libraryMcp } : {}) }, mcp);
     f25Quiet ||= chat.f25Quiet;
     const routineAgent = await workspaceRef.agents.create({
       idempotencyKey,

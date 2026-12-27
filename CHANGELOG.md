@@ -6,6 +6,7 @@
 
 ### Added
 
+- **F13 v2 一期：MCP 库条目注入 bot chat**：`bot.mcpServerIds` 授权生效——库条目须已启用且评审指纹一致；一期限无秘密子集（stdio 无 `envKeys` / http 无 headers，含 `envKeys` 的条目跳过并记 skip reason）。主聊天/例行 provision 与 delegated chat 创建时注入，`bots.update`（改 `mcpServerIds`）及 `library.mcp.review/enable` 后对存量主聊天做 `setOptions` 热同步（审计 `library.mcp.sync`）。relay 名保留不可占用。
 - **F26 dream 触发入口**：bot 详情新增「记忆固化（F26）」节——「运行 dream」按钮调用 `dream.run`，展示 reason / diff 预览 / 归档建议，并提示写回需在审批面确认（此前只有 `dream.apply` 的审批面，无触发入口）。
 
 ## [0.1.0-rc.2] - 2026-12-11

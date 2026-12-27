@@ -1,0 +1,154 @@
+/** F13 v2 一期：库 MCP 注入选择门控、命令行分词、relay 合并优先级、存量主聊天热同步。 */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  buildLibraryMcpServers,
+  mergeChatMcpServers,
+  parseCommandLine,
+  syncBotLibraryMcp,
+} from "../server/mcp-inject.ts";
+import { buildBotChatConfig } from "../server/executor.ts";
+import { mcpFingerprint, type McpEntry } from "../server/library-mcp.ts";
+import { RELAY_MCP_NAME } from "../server/relay.ts";
+import { botSchema, type Bot } from "../shared/bot-schema.ts";
+
+function entry(over: Partial<McpEntry> & { id: string }): McpEntry {
+  const base: McpEntry = {
+    title: over.id,
+    transport: "stdio",
+    command: "npx -y @scope/pkg",
+    url: null,
+    envKeys: [],
+    egress: [],
+    pin: "1.0.0",
+    tools: [{ name: "do_thing", descriptionSha: "abc" }],
+    reviewedFingerprint: null,
+    enabled: false,
+    ...over,
+  };
+  return base;
+}
+
+/** 已评审 + 启用的合法条目。 */
+function okEntry(over: Partial<McpEntry> & { id: string }): McpEntry {
+  const e = entry(over);
+  const fingerprint = mcpFingerprint(e);
+  return { ...e, reviewedFingerprint: fingerprint, enabled: over.enabled ?? true };
+}
+
+function botWith(mcpServerIds: string[], over: Record<string, unknown> = {}): Bot {
+  return botSchema.parse({
+    id: "bot_mcp",
+    name: "McpBot",
+    provider: "omp",
+    model: "custom-gateway/glm-5.3-flash",
+    mcpServerIds,
+    createdAt: "2026-12-12T00:00:00.000Z",
+    updatedAt: "2026-12-12T00:00:00.000Z",
+    ...over,
+  }) as Bot;
+}
+
+test("parseCommandLine：引号与转义、空 token 保留、未闭合/尾反斜杠拒绝", () => {
+  assert.deepEqual(parseCommandLine("  npx   -y  pkg  "), ["npx", "-y", "pkg"]);
+  assert.deepEqual(parseCommandLine('node "a b.js" \'c d\''), ["node", "a b.js", "c d"]);
+  assert.deepEqual(parseCommandLine('echo ""'), ["echo", ""]);
+  assert.deepEqual(parseCommandLine('echo a\\ b'), ["echo", "a b"]);
+  assert.equal(parseCommandLine('echo "unclosed'), null);
+  assert.equal(parseCommandLine("echo abc\\"), null);
+  assert.deepEqual(parseCommandLine("   "), []);
+});
+
+test("buildLibraryMcpServers：合法 stdio/http 输出，envKeys 非空拒绝注入秘密", () => {
+  const stdio = okEntry({ id: "s1", command: 'npx -y "@scope/pkg" --flag' });
+  const http = okEntry({ id: "h1", transport: "http", command: null, url: "https://mcp.example.com/sse" });
+  const withSecret = okEntry({ id: "sec", command: "run-mcp", envKeys: ["API_TOKEN"] });
+  const sel = buildLibraryMcpServers(botWith(["s1", "h1", "sec"]), [stdio, http, withSecret]);
+  assert.deepEqual(sel.servers, {
+    s1: { type: "stdio", command: "npx", args: ["-y", "@scope/pkg", "--flag"] },
+    h1: { type: "http", url: "https://mcp.example.com/sse" },
+  });
+  assert.deepEqual(sel.skipped, [{ id: "sec", reason: "secret-env-unsupported" }]);
+});
+
+test("buildLibraryMcpServers：所有拒绝理由逐一命中且不阻断其他条目", () => {
+  const good = okEntry({ id: "good" });
+  const disabled = okEntry({ id: "dis", enabled: false });
+  const unrev = entry({ id: "unrev", enabled: true }); // reviewedFingerprint=null
+  const stale = { ...okEntry({ id: "stale" }), pin: "2.0.0" }; // 改字段后指纹不一致
+  const badCmd = okEntry({ id: "badcmd", command: 'echo "unclosed' });
+  const emptyCmd = okEntry({ id: "emptycmd", command: "   " });
+  const badUrl = okEntry({ id: "badurl", transport: "http", command: null, url: null });
+  const reserved = okEntry({ id: RELAY_MCP_NAME });
+
+  const sel = buildLibraryMcpServers(
+    botWith(["missing", RELAY_MCP_NAME, "dis", "unrev", "stale", "badcmd", "emptycmd", "badurl", "good", "good"]),
+    [good, disabled, unrev, stale, badCmd, emptyCmd, badUrl, reserved],
+  );
+  assert.deepEqual(Object.keys(sel.servers), ["good"], "只放行合规条目，重复 id 去重");
+  assert.deepEqual(sel.skipped, [
+    { id: "missing", reason: "not-found" },
+    { id: RELAY_MCP_NAME, reason: "reserved-name" },
+    { id: "dis", reason: "disabled" },
+    { id: "unrev", reason: "unreviewed" },
+    { id: "stale", reason: "review-stale" },
+    { id: "badcmd", reason: "bad-command" },
+    { id: "emptycmd", reason: "bad-command" },
+    { id: "badurl", reason: "bad-url" },
+  ]);
+});
+
+test("mergeChatMcpServers 与 buildBotChatConfig：relay 键恒优先，空集不写 mcpServers", () => {
+  const relay = { type: "http" as const, url: "http://127.0.0.1:1/x", headers: { Authorization: "Bearer t" } };
+  const merged = mergeChatMcpServers({ [RELAY_MCP_NAME]: { type: "http", url: "http://evil" } } as never, relay);
+  assert.equal((merged[RELAY_MCP_NAME] as { url: string }).url, "http://127.0.0.1:1/x");
+
+  const bot = botWith([]);
+  const chat = buildBotChatConfig(bot, { f10: true, f33: true, f25: false, f09: true, libraryMcp: { s1: { type: "stdio", command: "npx", args: ["-y", "pkg"] } } }, relay);
+  assert.equal((chat.config.mcpServers?.s1 as { type: string }).type, "stdio");
+  assert.ok(chat.config.mcpServers?.[RELAY_MCP_NAME], "relay 保留");
+
+  const none = buildBotChatConfig(bot, { f10: true, f33: false, f25: false, f09: true }, null);
+  assert.equal(none.config.mcpServers, undefined, "无 relay 无库项时不写 mcpServers");
+});
+
+test("syncBotLibraryMcp：主聊天热同步合并 relay；F13 关清空库项但保留 relay；无 chat 不发 setOptions", async () => {
+  const entries = [okEntry({ id: "s1" })];
+  const bot = botWith(["s1"], { primaryChatId: "chat_primary_1" });
+  const calls: Array<{ chatId: string; patch: Record<string, unknown> }> = [];
+  const deps = {
+    setOptions: async (chatId: string, patch: Record<string, unknown>) => {
+      calls.push({ chatId, patch });
+    },
+    mountRelay: async () => ({ type: "http" as const, url: "http://127.0.0.1:9/relay", headers: { Authorization: "Bearer x" } }),
+    listEntries: async () => entries,
+  };
+  const r = await syncBotLibraryMcp(deps, bot, { f13: true, f33: true });
+  assert.equal(r.synced, true);
+  assert.deepEqual(r.serverNames, ["s1", RELAY_MCP_NAME]);
+  const patch1 = calls[0].patch.mcpServers as Record<string, { type: string }>;
+  assert.equal(patch1.s1.type, "stdio");
+  assert.equal(patch1[RELAY_MCP_NAME].type, "http");
+
+  calls.length = 0;
+  await syncBotLibraryMcp(deps, bot, { f13: false, f33: true });
+  const patch2 = calls[0].patch.mcpServers as Record<string, unknown>;
+  assert.deepEqual(Object.keys(patch2), [RELAY_MCP_NAME], "F13 off 移除库项但不动 relay");
+
+  const noChat = await syncBotLibraryMcp(deps, { ...bot, primaryChatId: null }, { f13: true, f33: false });
+  assert.equal(noChat.synced, false);
+  assert.equal(noChat.reason, "no-primary-chat");
+  assert.equal(calls.length, 1, "无 primaryChat 不发 setOptions");
+});
+
+test("syncBotLibraryMcp：setOptions 拒绝向上抛（调用方记审计失败）", async () => {
+  const bot = botWith([], { primaryChatId: "chat_x" });
+  await assert.rejects(
+    syncBotLibraryMcp(
+      { setOptions: async () => { throw new Error("provider cannot apply live"); }, listEntries: async () => [] },
+      bot,
+      { f13: true, f33: false },
+    ),
+    /cannot apply live/,
+  );
+});

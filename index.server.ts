@@ -83,6 +83,8 @@ import { runNightmare } from "./server/nightmare.ts";
 import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./server/memory.ts";
 import { appendChatLog, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
 import { addMcp, listMcp, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
+import { buildLibraryMcpServers, syncBotLibraryMcp, type ChatMcpServerSpec } from "./server/mcp-inject.ts";
+import type { PaseoApi } from "./server/paseo-types.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
@@ -149,6 +151,10 @@ export default function contribute(server: PluginServerContext) {
         usage: (entry) => usageWrite(entry).catch(() => {}),
         delegated: delegatedChats,
         mountTools: (botId, agentId) => relay.mountTools(botId, agentId),
+        libraryServers: async (botId) => {
+          const row = await getBot(registryDir, botId, await hostFlags());
+          return row ? libraryServersForBot(row.bot) : {};
+        },
       }),
     ),
   );
@@ -177,6 +183,37 @@ export default function contribute(server: PluginServerContext) {
   const f14On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F14")?.effective ?? true;
   const f24On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F24")?.effective ?? false;
   const f08On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F08")?.effective ?? true;
+  /** F13 v2：bot 生效 F13（host ∧ bot 覆盖）→ 过滤后的库 MCP 注入表。 */
+  const libraryServersForBot = async (bot: Bot): Promise<Record<string, ChatMcpServerSpec>> => {
+    const host = await hostFlags();
+    const f13 = computeFlags(bot.flags, host).find((f) => f.id === "F13")?.effective ?? true;
+    if (!f13) return {};
+    return buildLibraryMcpServers(bot, await listMcp(libraryDir)).servers;
+  };
+  /** 存量主聊天热同步（审计先于动作；失败不阻断配置编辑，新 chat 仍带最新配置）。 */
+  const syncLibraryMcpSafe = async (api: PaseoApi, botId: string, trigger: string): Promise<void> => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row) return;
+    const eff = (id: string, dflt = false): boolean => computeFlags(row.bot.flags, host).find((f) => f.id === id)?.effective ?? dflt;
+    const base = { botId, trigger };
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "library.mcp.sync", phase: "intent", payload: { ...base, mcpServerIds: row.bot.mcpServerIds } });
+    try {
+      const result = await syncBotLibraryMcp(
+        {
+          setOptions: (chatId, patch) => api.agents.ref(chatId).setOptions(patch),
+          mountRelay: eff("F33") ? (bId, aId) => relay.mountTools(bId, aId) : undefined,
+          listEntries: () => listMcp(libraryDir),
+        },
+        row.bot,
+        { f13: eff("F13", true), f33: eff("F33") },
+      );
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "library.mcp.sync", phase: "result", payload: { ...base, ok: result.synced, serverNames: result.serverNames, skipped: result.skipped } });
+    } catch (error) {
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "library.mcp.sync", phase: "result", payload: { ...base, ok: false, error: String(error).slice(0, 200) } });
+      console.warn(`[mcp] 主聊天库注入热同步失败（新 chat 仍带配置）：bot=${botId} ${String(error).slice(0, 160)}`);
+    }
+  };
   const usageWrite = async (entry: Parameters<typeof recordUsage>[1]): Promise<void> => {
     if (!(await f15On())) return;
     await recordUsage(usageDir, entry);
@@ -280,7 +317,7 @@ export default function contribute(server: PluginServerContext) {
         context.paseo,
         bot.bot,
         (botId, patch) => updateBot(registryDir, { id: botId, ...patch }, bot.bot.revision),
-        { f10, f33, f25, f09 },
+        { f10, f33, f25, f09, libraryMcp: await libraryServersForBot(bot.bot) },
         // F33 生效才注入（relay 惰性启动；F33 off 不建端口）
         f33 ? { mcp: (agentId) => relay.mountTools(bot.bot.id, agentId) } : undefined,
         // F12 生效才把 enabled 技能复制进 bot workspace（.claude/skills）
@@ -304,7 +341,7 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
-  server.handle(botsUpdateRpc, async ({ bot: patch, expectedRevision }) => {
+  server.handle(botsUpdateRpc, async ({ bot: patch, expectedRevision }, context) => {
     const host = await hostFlags();
     const current = await getBot(registryDir, patch.id, {});
     if (!current) throw new Error(`bot 不存在：${patch.id}`);
@@ -344,6 +381,7 @@ export default function contribute(server: PluginServerContext) {
       console.warn(`[history] 快照落盘失败（best-effort 跳过）：bot=${patch.id}：${String(error).slice(0, 160)}`);
     }
     await usageWrite({ flag: "F01", botId: bot.id, event: "metric", value: "update" });
+    if (patch.mcpServerIds !== undefined) await syncLibraryMcpSafe(context.paseo, bot.id, "bots.update");
     syncImTargetsSafe("bots.update");
     return { bot };
   });
@@ -481,7 +519,7 @@ export default function contribute(server: PluginServerContext) {
       context.paseo,
       row.bot,
       (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
-      { f10, f33, f25, f09 },
+      { f10, f33, f25, f09, libraryMcp: await libraryServersForBot(row.bot) },
       f33 ? { mcp: (agentId) => relay.mountTools(botId, agentId) } : undefined,
       f12 ? (dir) => materializeSkills(libraryDir, dir).then(() => {}) : undefined,
     );
@@ -727,15 +765,26 @@ export default function contribute(server: PluginServerContext) {
       server: await addMcp(libraryDir, input),
     }));
   });
-  server.handle(libraryMcpReviewRpc, async ({ id }) => {
+  /** 库条目评审/启停后，把引用了该 id 的 bot 主聊天热同步（一次 listBots）。 */
+  const resyncBotsUsingMcp = async (api: PaseoApi, mcpId: string, trigger: string): Promise<void> => {
+    const rows = await listBots(registryDir, await hostFlags());
+    for (const r of rows) {
+      if (r.bot.mcpServerIds.includes(mcpId)) await syncLibraryMcpSafe(api, r.bot.id, trigger);
+    }
+  };
+  server.handle(libraryMcpReviewRpc, async ({ id }, context) => {
     requireFlag(await f13On(), "F13");
-    return auditMutation("library.mcp.review", { id }, async () => reviewMcp(libraryDir, id));
+    const out = await auditMutation("library.mcp.review", { id }, async () => reviewMcp(libraryDir, id));
+    await resyncBotsUsingMcp(context.paseo, id, "library.mcp.review");
+    return out;
   });
-  server.handle(libraryMcpEnableRpc, async ({ id, enabled }) => {
+  server.handle(libraryMcpEnableRpc, async ({ id, enabled }, context) => {
     requireFlag(await f13On(), "F13");
-    return auditMutation("library.mcp.enable", { id, enabled }, async () => ({
+    const out = await auditMutation("library.mcp.enable", { id, enabled }, async () => ({
       server: await setMcpEnabled(libraryDir, id, enabled),
     }));
+    await resyncBotsUsingMcp(context.paseo, id, "library.mcp.enable");
+    return out;
   });
 
   // ── memory.*（F04）：bot 生效值门控；写路径 journal 先于写 + 审计双行 ──

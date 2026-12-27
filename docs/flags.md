@@ -29,7 +29,7 @@
 | F10 | 读写二分审批（v1.1：+sensitive 三级与参数模式） | core | **ON** | 同上 | 全靠白名单，无分类 | OpenDots | — | 审批耗时；误拒率 |
 | F11 | 审计日志（先于动作+哈希链） | core | **ON** | 同上 | **不允许关闭**（M2：铁律 5 审计先于动作，显式 off 被拒绝；UI 标红） | OpenBot | — | 审计查询次数 |
 | F12 | 技能库+SHA 评审门 | core | **ON** | 导入默认关+评审门已内建安全 | 技能面板隐藏 | paseo-bots | F01 | 技能启用数；评审耗时 |
-| F13 | MCP 库+per-bot 授权（v1：目录+评审门+启用状态；chat 注入待 v2） | core | **ON** | 同上 | MCP 面板隐藏 | paseo-bots | F01 | MCP 调用成功率 |
+| F13 | MCP 库+per-bot 授权（目录+评审门+启用状态；chat 注入一期=无秘密子集） | core | **ON** | 同上 | MCP 面板隐藏 | paseo-bots | F01 | MCP 调用成功率 |
 | F14 | /learn 技能沉淀 | core | **ON** | 低成本高价值，有评审门兜底 | 面板隐藏 | paseo-bots | F12 | /learn 次数→技能被启用数 |
 | F15 | 本地用量遥测（JSONL） | core | **ON** | 固化管线数据来源；仅本地 | off=不写 usage JSONL（周评审无数据） | 自设计 | F01 | 计数完整率 |
 | F16 | doctor 自检 | core | **ON** | 部署验收标配 | 无法自检 | OpenTag | F01 | doctor 通过率 |
@@ -54,7 +54,7 @@
 
 > **接线形态拍板（2026-12-09）**：F12 采用 SKILL.md（AAIF 标准）为存储格式，定位=库管理+评审门（安装/选择复用宿主，插件 SDK 暂无 skills API）；F13 按 MCP 安全清单（描述快照/变更重审/出站白名单）——详见 execution「接线批」节与 `research/landscape-2026-12.md`。
 >
-> **未实现标注（M3，2026-11-30 全量审查；2026-12-09 接线批更新）**：**F12/F13/F14 已接线**——`library.skills.list/add/review/enable/learn` + `library.mcp.list/add/review/enable`（双哈希评审门 + 注入扫描 + bot workspace `.claude/skills/` 注入）；**F13 v1 范围=目录/评审/启用状态，MCP 条目注入 bot chat config 待 v2**（chat 注入面 http-only 且需秘密头，先不引秘密存储）；`library.mcp.test` 推迟（v1 不联网探测）；**F19 已接线**（`routines.retry`：仅 interrupted 可人工重放一次，审计 `scheduler.manual-retry`；运行明细卡重试按钮）；**F31 已接线**（`teams.import` 团队包：全量预校验后一次性创建，bot flags 全关 + channels 剥离 + 运行态清空；UI 在 Teams 区）；**F34 已接线**（`nightmare.run`：手动触发，聚合 failed/interrupted run → 模型复盘 → `memory/pitfalls/*.md`，审计 + F34 usage 事件；requires F04+F17）；F22/F27/F28/F30/F32 矩阵在册但**尚无运行时实现**——开启不产生运行时效果（**F28 另受上游阻塞**：SDK 无运行中切模型 API，见 execution 冻结待触发清单）；doctor（`unimplementedFlags`）与设置页标注。F29 头像已实现（client 确定性渲染），语音字段仅存储未消费。
+> **未实现标注（M3，2026-11-30 全量审查；2026-12-09 接线批更新）**：**F12/F13/F14 已接线**——`library.skills.list/add/review/enable/learn` + `library.mcp.list/add/review/enable`（双哈希评审门 + 注入扫描 + bot workspace `.claude/skills/` 注入）；**F13 chat 注入一期已接线**（按 `bot.mcpServerIds` 授权 + 评审指纹复核；限无秘密子集：stdio 无 envKeys / http 无 headers；provision 与 delegated 建 chat 时注入，存量主聊天经 `setOptions` 热同步；秘密 env/headers 仍待 secrets store 接线）；`library.mcp.test` 推迟（v1 不联网探测）；**F19 已接线**（`routines.retry`：仅 interrupted 可人工重放一次，审计 `scheduler.manual-retry`；运行明细卡重试按钮）；**F31 已接线**（`teams.import` 团队包：全量预校验后一次性创建，bot flags 全关 + channels 剥离 + 运行态清空；UI 在 Teams 区）；**F34 已接线**（`nightmare.run`：手动触发，聚合 failed/interrupted run → 模型复盘 → `memory/pitfalls/*.md`，审计 + F34 usage 事件；requires F04+F17）；F22/F27/F28/F30/F32 矩阵在册但**尚无运行时实现**——开启不产生运行时效果（**F28 另受上游阻塞**：SDK 无运行中切模型 API，见 execution 冻结待触发清单）；doctor（`unimplementedFlags`）与设置页标注。F29 头像已实现（client 确定性渲染），语音字段仅存储未消费。
 
 ## requires 依赖边（与 execution §4.2 一致）
 

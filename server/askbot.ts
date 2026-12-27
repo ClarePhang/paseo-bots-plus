@@ -13,6 +13,7 @@ import {
   BOT_ROLE_LABEL,
   buildBotChatConfig,
 } from "./executor.ts";
+import type { ChatMcpServerSpec } from "./mcp-inject.ts";
 import { defineTool, type McpServerConfig, type RelayTool } from "./relay.ts";
 import type { Bot } from "../shared/bot-schema.ts";
 import { z } from "zod";
@@ -195,6 +196,8 @@ export interface DelegationDeps {
   delegated: DelegatedChats;
   /** relay per-chat 注入配置（F33 on 的 target 才调用；lazily start）。 */
   mountTools: (botId: string, agentId: string) => Promise<McpServerConfig | null>;
+  /** F13 v2：bot 授权库 MCP（已按 F13 生效与库门控过滤）；缺省不注入。 */
+  libraryServers?: (botId: string) => Promise<Record<string, ChatMcpServerSpec>>;
   now?: () => number;
 }
 
@@ -361,9 +364,16 @@ export function createDelegationPort(deps: DelegationDeps): DelegationPort {
         const agentId = randomUUID();
         // 三态门：F33 off → target 的 delegated chat 也不注入整个 server（kill-switch）
         const mcp = targetF33 ? await deps.mountTools(target.bot.id, agentId) : null;
+        const libraryMcp = rowFlag(target, "F13") && deps.libraryServers ? await deps.libraryServers(target.bot.id) : {};
         const chat = buildBotChatConfig(
           target.bot,
-          { f10: rowFlag(target, "F10"), f33: targetF33, f25: rowFlag(target, "F25"), f09: rowFlag(target, "F09") },
+          {
+            f10: rowFlag(target, "F10"),
+            f33: targetF33,
+            f25: rowFlag(target, "F25"),
+            f09: rowFlag(target, "F09"),
+            ...(Object.keys(libraryMcp).length > 0 ? { libraryMcp } : {}),
+          },
           mcp,
         );
         const agent = await paseo.workspaces.ref(target.bot.workspaceId).agents.create({

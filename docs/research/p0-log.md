@@ -1218,3 +1218,11 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **冒烟**：`bot_test_1` 上 `dream.run` → `dream-failed`，卡片 body 明确 `Expected config.provider in "provider/model" format`（测试 bot 无 provider），失败卡已驳回清理；入口链路（RPC→卡片→审批面）通。
 - **运行时**：host flags 置 `F26=true`（effective/source 已核验），插件 reload 后 running。
 - 文档：design F26 行改写为 UI 入口；CHANGELOG 增 Unreleased。
+
+## F13 v2 一期：MCP 库条目注入 bot chat（2026-12-27）
+- **可行性修正**：查宿主 0.20.3 协议 `mcpServers` 为 discriminated union（`stdio: {command,args?,env?}` / `http: {url,headers?}` / `sse`）——design 旧注「chat 注入面 http-only」过时；且 `agents.ref().setOptions` 支持热改（top-level 替换），存量主聊天不必重建。故一期可落地无秘密子集。
+- **门控口径**：`bot.mcpServerIds`（AccessEditor 早已能编辑）∩ 库内 `enabled` ∩ 使用时复核 `reviewedFingerprint === mcpFingerprint(entry)`（防评审后篡改）；保留名 `bots-plus`（RELAY_MCP_NAME）跳过 `reserved-name` 且合并时 relay 恒优先。
+- **一期边界**：`envKeys` 非空 → `secret-env-unsupported` 跳过（不做半截 secret 存储）；http 只给 `url`（无 headers）。秘密 env/headers 接 `fileSecretsStore` 同款 0600 存储留待下一期。
+- **分词**：库只有 `command` 字符串 → 自写 `parseCommandLine`（单双引号/反斜杠，未闭合或尾反斜杠拒绝），拆成 `command` + `args`（无 shell 展开）。
+- **三个注入面**：provision（主/例行）经 `opts.libraryMcp` → `buildBotChatConfig`；delegated 经 askbot `deps.libraryServers`（target 生效 F13 门控）；存量主聊天 `syncBotLibraryMcp`（`bots.update` 改 `mcpServerIds`、`library.mcp.review/enable` 后按引用触发），审计 `library.mcp.sync` intent/result 双行，失败 console.warn 不阻断编辑。F13 关 → 传空库表（保留 relay），实现 kill-switch 移除已注入项。
+- **测试**：`tests/mcp-inject.test.ts`（分词、6 类拒绝+重复去重、relay 优先、热同步三态与异常上抛）+ `tests/askbot.test.ts` 增 delegated 注入与 F13 off 不取库用例。
