@@ -715,6 +715,11 @@ export default function contribute(server: PluginServerContext) {
         await stopWebhook();
       }
     }
+    // F33 运行时 kill-switch：host F33 不再生效 → 收掉 relay 监听端口（否则可见工具虽空但端口常驻）。
+    if (scope === "host" && id === "F33") {
+      const hostF33 = computeFlags({}, await hostFlags()).find((f) => f.id === "F33")?.effective ?? false;
+      if (!hostF33) await relay.close().catch((error) => console.warn("[relay] 关闭失败：", String(error).slice(0, 120)));
+    }
     syncImTargetsSafe(`flags.set.${scope}`);
     return result;
   });

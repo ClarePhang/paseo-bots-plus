@@ -47,9 +47,9 @@
 | F28 | 小模型路由器 | smart | OFF | 增加模型依赖 | 手选 bot | OpenMausBot | F01 | 路由准确率；手动重@率 |
 | F29 | 语音/头像 | smart | OFF | 依赖外部付费凭据 | 纯文本+像素头像 | paseo-bots | —（TTS 凭据由 doctor 检查） | 语音使用时长 |
 | F30 | Composio 互联应用 | smart | OFF | 外部 SaaS+relay | apps 字段忽略 | paseo-bots | —（Composio key 由 doctor 检查） | app 调用成功率 |
-| F31 | 团队包单文件导入 | smart | OFF | 导入面（默认全关+剥密钥） | 不提供包导入 | OpenMausBot | F12 | 包导入次数 |
+| F31 | 团队包单文件导入 | smart | OFF | 导入面（默认全关+剥密钥） | 不提供包导入 | OpenMausBot | F12+F24 | 包导入次数 |
 | F32 | 跨 host 分派 | smart | OFF | 需多 host 注册 | 单 host | paseo-bots | —（多 host 由 doctor 检查） | 跨 host 任务成功率 |
-| F33 | Paseo 工具注入（编排权；注入名 `bots-plus`） | smart | OFF | **安全敏感**：bot 获得 host 编排权 | bot 无 Paseo 工具（上游默认同） | paseo-bots | — | Paseo 工具调用成功率。**变更仅对新 chat 生效（既有 chat config 已固化）** |
+| F33 | Paseo 工具注入（编排权；注入名 `bots-plus`） | smart | OFF | **安全敏感**：bot 获得 host 编排权 | bot 无 Paseo 工具、relay 监听端口关闭（上游默认同） | paseo-bots | — | Paseo 工具调用成功率。**注入变更对新 chat 生效（既有 chat config 已固化）** |
 | F34 | Nightmare 失败复盘（手动 /nightmare） | smart | OFF | 补 /learn 只沉淀成功的缺口；手动触发避免噪音 | 不产出雷区记忆 | DeepSeek v1.1 提案（附录 B） | F04+F17 | Pitfall 被引用次数；触发频率 |
 
 > **接线形态拍板（2026-12-09）**：F12 采用 SKILL.md（AAIF 标准）为存储格式，定位=库管理+评审门（安装/选择复用宿主，插件 SDK 暂无 skills API）；F13 按 MCP 安全清单（描述快照/变更重审/出站白名单）——详见 execution「接线批」节与 `research/landscape-2026-12.md`。

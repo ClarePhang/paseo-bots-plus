@@ -1248,3 +1248,11 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 版本事实：本机已装上游 0.14.0（disabled），npm 最新 0.15.0（当天发布，拉包 `/tmp/pbots-npm` 只读分析，临时包不入仓）；宿主已升 0.22.4。
 - 主要结论：不抄自绘 ChatPane；优先吸收 P0 三项（`mcpProbe` 手动填充工具快照让 F13 评审门名副其实、修我们 F13 一期 `parseCommandLine` 吞 Windows 路径反斜杠、`turn.after` 接普通聊天日志 + `redactSecrets`）；P1 五项（磁盘写 journal diff + 按条目 undo/CAS、O_NOFOLLOW 有界读、CLI listen 解析 + PASEO_PASSWORD、例行审批超时判失败、F28 冻结理由窄化）。
 - 顺带核实不误报：0.22.4 `providers.snapshot().entries` 仍含 37 模型（compactSnapshot 并存，模型选择器不坏）；`materializeSkills` 有 manifest 清理（仅 F12 off 时不触发清理，列小修）。
+
+## ③ Flag 默认审查与全开测试（2026-12-27）
+- 报告 `docs/research/flags-default-review-2026-12.md`；L1/L2 落 `tests/flag-matrix.test.ts`（9→10 例，全套 456 tests）。
+- **测试抓真问题 ×2**：
+  1. `flags.md` F31 requires 列写 `F12`，与代码/`execution.md` 的 `F12+F24` 漂移 → 修文档并以测试锁同源。
+  2. **L3 隔离全开实证 F33 kill-switch 缺口**：开 F33 时 relay 惰性监听端口，关 F33 后 `relayVisibleTools` 虽置空（工具 fail-closed），但监听端口不收（`flags.set` 只接了 F21 的启停）→ 已在 `flags.set` 补 host F33 失效时 `relay.close()`，并在隔离环境实机复验端口从 LISTEN 变释放。顺带清掉 relay 日志误导性 `spike` 字样。
+- **环境坑记**：WSL 下关闭端口后裸 TCP `connect` 仍会瞬时成功（后续 HTTP `ECONNRESET`，`ss` 无监听）——探活必须做完整 HTTP 请求。L3 全程显式 `--home` + 手改隔离 config（不碰 `paseo daemon config set`），跑完真实 `config.json`/`flags.json`/`targets` sha256 不变，隔离目录已删。
+- **默认裁决**：19 默认开全部维持；渠道 4 与未实现 5 项全维持 off；唯一建议试晋级候选为 **F34**（已接线、纯手动按钮、requires 全默认开），留待拍板后连同基线测试精确化一起改。

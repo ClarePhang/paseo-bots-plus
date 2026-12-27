@@ -305,7 +305,7 @@ F12/F13/F14（library RPC 族 + `/learn` 入口）与 F19（Interrupted 显式�
 
 | Flag | 冻结原因 | 触发条件（何时解冻） |
 |---|---|---|
-| **F28 路由器** | **上游 SDK 阻塞**：0.18.1 与宿主 0.20.3 的 `@getpaseo/client` d.ts 均无「运行中切模型」API（`setOptions` 只改 agent options，不含 model/provider；chat 的 model 仅在 `agents.create` 时确定） | Paseo 暴露 per-agent model/provider 切换面（或允许更新 systemPrompt/model） |
+| **F28 路由器** | **本体未实现 + 部分宿主限制（2026-12-27 窄化修正）**：路由器逻辑未写（在 `UNIMPLEMENTED_FLAGS`、默认关）；切模型/档位在**低层 `DaemonClient`** 其实已有（`setAgentModel`/`applyAgentConfig`，上游 `daemon-control.ts` 已用，带 `features.agentConfigApply` 门控），早前「宿主无切模型 API」系只查了高层 `PaseoApi`；但 `systemPrompt` 仍不可运行中改，且 ACP 系 `mcpServers` 运行中不可改 | 拍板「仅切 model/档位（随下次 session open 生效）」路由语义并落地路由器本体（+L1/L2 测试）；若要同步改 systemPrompt 仍需上游 API 或新建 chat |
 | F22 晨报 | 需真实信噪比样本（分诊准确率/误报率）才能定阈值 | F15 固化管线首评（≥30 天 usage）+ 分诊人工标注 ≥20 条 |
 | F27 主动触发器 | 触发源未定（文件变化 / observatory 停因 / agent 在线状态）——先选源再实现 | 产品拍板触发源；observatory 停因桥（F17）稳定产出 ≥2 周 |
 | F30 Composio | 外部 SaaS 凭据与 relay 账号模型 | 有可用 Composio key + 账号绑定方案 |

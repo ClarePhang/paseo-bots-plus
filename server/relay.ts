@@ -312,7 +312,7 @@ export class Relay {
         await this.close();
         throw error;
       }
-      breadcrumb(`listening 127.0.0.1:${port}（${this.tools.length} tools，spike）`);
+      breadcrumb(`listening 127.0.0.1:${port}（${this.tools.length} tools）`);
       return port;
     })();
     return this.listening;
