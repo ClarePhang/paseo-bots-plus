@@ -1350,3 +1350,6 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 方案：不改动 `permissionByRequest`（只含 write/sensitive 且管 writeOccurred 归因，铁律 3 语义不动）；新增独立 `openPermissionWaits`（任何 cls 登记幂等最早 sinceMs，上限 500，`resolvePermissionOutcome` 核销 + 30min 陈旧清扫），`index.server` 在非 question 的 `isToolCall` permission.before 调 `notePermissionSeen`。
 - 安全门（`reconcilePermissionWaits` 在 `reconcileOrphans` 后跑）：要求 ① 内存 `pendingByAgent` 有匹配 botId/routineId/runId 且 `sent && !dispatching` 的占位（reload 后无占位不干预，交 30min 租约）；② `openPermissionWaits` 存在该 agent 且 `sinceMs >= run.startedAt` 的请求；③ `waited >= permissionWaitTimeoutMs`（默认 5min，`<=0` 禁用）。满足后 CAS 引用比对删占位、重读盘仍本 run running 才写 `interrupted`（`writeOccurred` 保持真实值不强置 true，因 interrupted 本身不自动重试）+ day jsonl + 审计 `scheduler.permission-wait-timeout` + `logRun`（F04 日志）+ `report.toHuman++`。晚到 `turn.after` 由既有 `st.state !== "running"` 分支忽略。
 - 测试 `tests/permission-wait-timeout.test.ts` 4 例（5min 边界、提前答复不误判且后续 done、纯思考 20min 不杀、早于 run 的权限不算/reload 无占位不动/0 禁用）；全量 **503 tests**。
+
+## 办公室角色摘要卡（2026-12-27）
+- 方案正文承诺的「点角色先开摘要卡」补齐：`selectedAgentId` 状态 → `OfficeScene` 既有 `selected` prop 高亮边框 + 底部内嵌卡片（不 absolute 遮挡场景），`SheetActions` 三按钮（`navigation` 在旧宿主可能 undefined，按契约文档「undefined 隐藏依赖能力」隐藏「打开聊天」）。目标离开目录经 useEffect 自动清选中。纯前端无新 RPC；源码门禁测试 `sidebar-office-s.test.ts` 增 1 例（全量 **504 tests** / i18n **733 键**）。

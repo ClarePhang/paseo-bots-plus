@@ -29,6 +29,9 @@
 
 ### Fixed
 
+- **办公室点角色先开摘要卡（不再一点跳出）**：像素场景 `onSelect` 与列表行点击改为选中角色（像素场景同步高亮该角色边框），底部弹出摘要卡显示角色状态点/名称/状态文案、所属 bot/模型/最近活跃时间，提供「打开聊天」「查看 bot」「关闭」按钮；仅点「打开聊天」才调用 `navigation.openAgent` 跳转。目标角色不在目录中时自动收起卡片。
+
+
 - **例行等待权限审批超时判转人工（吸收 failUnattended，权限超时对账）**：此前非 question 型权限请求卡在等审批时，例行会挂到 30min 租约超时才转 `lease-expired` 并占住单飞位。现在 `permission.before`（非 question 的 tool 请求）登记 `openPermissionWaits`（`permission.after` 核销），tick 对**持本 run 有效内存占位且权限等待持续超阈值**（`permissionWaitTimeoutMs` 默认 5min，<=0 禁用）的 run 提前转 `interrupted`（`stopReason=permission-wait-timeout:<sec>s`）、释放单飞占位、写审计 `scheduler.permission-wait-timeout` 并触发 F04 终态日志。不计熔断失败、不自动重试；晚到的 `turn.after` 自动忽略；无权限请求的长思考 turn 与插件 reload 后无内存占位的 run 均不误杀。
 
 

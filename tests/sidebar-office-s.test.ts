@@ -72,3 +72,11 @@ test("批 S 源码门禁：办公室窄屏不再锁列表、F24 空态有跳转�
   const detail = read("client/bots-screen.tsx");
   assert.ok(detail.includes("<SidebarPinRow botId={bot.id} />"), "bot 详情缺固定到侧栏开关");
 });
+
+test("办公室摘要卡：点角色先选 selectedAgentId 不直跳 openAgent，场景接 selected，卡内有打开聊天与查看 bot", () => {
+  const op = read("client/office-panel.tsx");
+  assert.ok(op.includes("selected={selectedAgentId}"), "像素场景未接 selected 高亮");
+  assert.ok(op.includes("onSelect={setSelectedAgentId}"), "场景 onSelect 仍直接跳走未开摘要卡");
+  assert.ok(op.includes("onOpen={setSelectedAgentId}"), "列表 onOpen 仍直接跳走未开摘要卡");
+  assert.ok(op.includes('t("office.card.openChat")') && op.includes('client.openScreen({ screenId: "bot-detail", params: { botId: bid'), "摘要卡缺打开聊天/查看 bot 按钮");
+});

@@ -5,7 +5,7 @@ import { Modal } from "@getpaseo/plugin/client/ui";
 import { FlatList, PixelRatio, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { botsListRpc, flagsListRpc, routinesRetryRpc, routinesStatusRpc, runsTailRpc, teamsListRpc } from "../shared/contracts.ts";
-import { Button, SearchField } from "./controls/index.ts";
+import { Button, SearchField, SheetActions } from "./controls/index.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { fmt } from "./editors/form-logic.ts";
@@ -222,6 +222,8 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   const board = useMemo(() => boardEntries(routines), [routines]);
   // 点击贴条打开的运行明细卡（非 FeedHub）：按需 runs.tail 拉明细。
   const [detailTarget, setDetailTarget] = useState<{ botId: string; routineId: string; name: string } | null>(null);
+  // 点角色先开摘要卡（不直接跳出办公室）；selected 同步传给像素场景高亮该角色。
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
   const office = mode === "office";
   // Small in a side pane, larger in a wide one, or the size picked by hand.
@@ -344,6 +346,16 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
     (agentId: string) => navigation?.openAgent({ agentId, serverId: host.id }),
     [navigation, host.id],
   );
+
+  const selectedNode = useMemo(
+    () => (selectedAgentId ? (nodes.get(selectedAgentId) ?? null) : null),
+    [nodes, selectedAgentId],
+  );
+  useEffect(() => {
+    if (selectedAgentId !== null && !nodes.has(selectedAgentId)) setSelectedAgentId(null);
+  }, [nodes, selectedAgentId]);
+  const selectedBotId = selectedNode ? botOf(selectedNode.agent) : null;
+  const selectedBotSummary = selectedBotId ? botsMap.get(selectedBotId) ?? null : null;
 
   // The list the office's cabinet opens: that one bot, alone.
   const closedBotGroup = useMemo(
@@ -530,10 +542,10 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
                 bubbles={feed.bubbles}
                 unread={feed.unread}
                 routineProps={routineProps}
-                selected={null}
+                selected={selectedAgentId}
                 highlighted={highlightSet}
                 still={reducedMotion}
-                onSelect={openAgent}
+                onSelect={setSelectedAgentId}
                 onLeft={onLeft}
                 onOpenClosed={(botId) => {
                   setClosedBot(botId);
@@ -556,9 +568,67 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
             now={now}
             phase={crew.phase}
             emptyLabel={t("office.empty.create")}
-            onOpen={openAgent}
+            onOpen={setSelectedAgentId}
           />
         )}
+        {selectedNode && !detailTarget ? (
+          <View
+            style={{
+              marginHorizontal: 12,
+              marginBottom: 10,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: theme.colors.surface1,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              gap: 8,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: stateColor(theme, selectedNode.state) }} />
+              <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: theme.colors.foreground }}>
+                {displayTitle(selectedNode.agent)}
+              </Text>
+              <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>{t(`crew.state.${selectedNode.state}`)}</Text>
+            </View>
+            <Text numberOfLines={1} style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>
+              {[
+                selectedBotSummary ? selectedBotSummary.name : null,
+                displayModel(selectedNode.agent),
+                formatAge(activityAt(selectedNode.agent), now),
+              ].filter(Boolean).join(" · ")}
+            </Text>
+            <SheetActions>
+              {navigation ? (
+                <Button
+                  colors={theme.colors}
+                  size="sm"
+                  variant="default"
+                  label={t("office.card.openChat")}
+                  onPress={() => {
+                    const id = selectedNode.agent.id;
+                    setSelectedAgentId(null);
+                    navigation.openAgent({ agentId: id, serverId: host.id });
+                  }}
+                />
+              ) : null}
+              {selectedBotSummary ? (
+                <Button
+                  colors={theme.colors}
+                  size="sm"
+                  variant="outline"
+                  label={fmt(t("office.card.openBot"), { name: selectedBotSummary.name })}
+                  onPress={() => {
+                    const bid = selectedBotSummary.id;
+                    setSelectedAgentId(null);
+                    client.openScreen({ screenId: "bot-detail", params: { botId: bid, title: selectedBotSummary.name } });
+                  }}
+                />
+              ) : null}
+              <Button colors={theme.colors} size="sm" variant="ghost" label={t("office.card.close")} onPress={() => setSelectedAgentId(null)} />
+            </SheetActions>
+          </View>
+        ) : null}
         {detailTarget ? (
           <RunDetailCard theme={theme} client={client} target={detailTarget} onClose={() => setDetailTarget(null)} />
         ) : null}
