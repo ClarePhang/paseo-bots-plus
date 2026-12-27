@@ -77,12 +77,12 @@ import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
 import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
 import { ApprovalService } from "./server/approvals.ts";
 import { currentWeek, verdict, weeklyStats } from "./server/usage.ts";
-import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, materializeSkills, reviewSkill } from "./server/library.ts";
+import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, listSkillsDetailed, materializeSkills, reviewSkill } from "./server/library.ts";
 import { parseTeamPack } from "./server/team-pack.ts";
 import { runNightmare } from "./server/nightmare.ts";
 import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./server/memory.ts";
 import { appendChatLog, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
-import { addMcp, listMcp, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
+import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
 import { buildLibraryMcpServers, syncBotLibraryMcp, type ChatMcpServerSpec } from "./server/mcp-inject.ts";
 import type { PaseoApi } from "./server/paseo-types.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
@@ -730,7 +730,7 @@ export default function contribute(server: PluginServerContext) {
   };
   server.handle(librarySkillsListRpc, async () => {
     requireFlag(await f12On(), "F12");
-    return { skills: await listSkills(libraryDir) };
+    return { skills: await listSkillsDetailed(libraryDir) };
   });
   server.handle(librarySkillsAddRpc, async (input) => {
     requireFlag(await f12On(), "F12");
@@ -762,7 +762,7 @@ export default function contribute(server: PluginServerContext) {
   // ── library.mcp.*（F13）：pin/工具描述快照/变更重审；v1 不联网探测 ──
   server.handle(libraryMcpListRpc, async () => {
     requireFlag(await f13On(), "F13");
-    return { servers: await listMcp(libraryDir) };
+    return { servers: (await listMcp(libraryDir)).map((srv) => ({ ...srv, reviewCurrent: mcpReviewCurrent(srv) })) };
   });
   server.handle(libraryMcpAddRpc, async (input) => {
     requireFlag(await f13On(), "F13");

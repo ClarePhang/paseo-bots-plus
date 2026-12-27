@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- **库评审闭环（批 B）**：MCP 库补新增表单（此前 UI 只能查看不能添加）；技能行支持展开阅读 `body` 正文再评审（不再盲审）；状态改为四态（未评审/已变更待重审/已评审/已启用）并基于服务端 `reviewCurrent` 实时比对——修复「启用后改内容仍显示已启用、但实际注入被拒」的假状态；已启用但内容漂移时允许直接点「评审」恢复；新增技能输入改为带 label 的 `InputField` 并即时校验 id 规范；MCP 区补充 `mcpServerIds` 绑定提示。
 - **轮询刷新被吞（U1-1）**：新增 `PollCoordinator`——手动 `refresh()` 若在 in-flight 期间触发，在途完成后立即用最新 task 补跑一次（不再最长等满 30s 显示旧徽标）；interval 触发保持不叠加空跑。
 - **未实现 flag 误开误导**：Flags 设置页行标题显示「未实现」徽标、确认弹窗提示无运行时效果（此前只在 Doctor 页标注）；确认弹窗正文 scope 改用冻结的 `pendingConfirm.scopeKey`（防显示作用域与实际写入不一致）。
 - **非记忆审批卡误导文案**：非 `memory-write` 卡按钮改「记录确认」、附「仅记录决定不自动执行」说明与诚实 toast（原先批准 `fix-script`/`routine-disabled`/`flag-promotion` 无任何下游执行，但文案让用户以为已生效）。

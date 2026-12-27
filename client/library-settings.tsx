@@ -1,11 +1,13 @@
-/** F12/F13/F14 库设置面：技能与 MCP 的评审/启用管理（RPC 于接线批就绪；本屏=最小可用 UI）。
- * 评审门语义见 design §3.1：待评审 → 评审（登记基线）→ 启用；description/内容变更回待评审。 */
+/** F12/F13/F14 库设置面：技能与 MCP 的评审/启用管理（批 B 闭环：正文预览 + reviewCurrent 真实状态 + MCP 添加表单）。
+ * 评审门语义见 design §3.1：待评审 → 评审（登记基线）→ 启用；内容/描述/指纹变化使 reviewCurrent=false（不会注入）。 */
 import { useState } from "react";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Loading, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { Loading, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
+import type { RpcOutput } from "@getpaseo/plugin";
 import {
   flagsListRpc,
+  libraryMcpAddRpc,
   libraryMcpEnableRpc,
   libraryMcpListRpc,
   libraryMcpReviewRpc,
@@ -15,18 +17,28 @@ import {
   librarySkillsReviewRpc,
 } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
-import { Button, FormTextArea, SheetActions } from "./controls/index.ts";
+import { Button, FormTextArea, InputField, SheetActions } from "./controls/index.ts";
 import { errorText } from "./controls/native.ts";
 import { fmt } from "./editors/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
-type SkillRow = { id: string; title: string; description: string; enabled: boolean; reviewedSha: string | null; origin: "manual" | "import" | "learn"; scanHits: string[] };
-type McpRow = { id: string; title: string; transport: "stdio" | "http"; pin: string; tools: unknown[]; enabled: boolean; reviewedFingerprint: string | null };
+type SkillRow = RpcOutput<typeof librarySkillsListRpc>["skills"][number];
+type McpRow = RpcOutput<typeof libraryMcpListRpc>["servers"][number];
 
-function statusKey(row: { enabled: boolean; reviewedSha?: string | null; reviewedFingerprint?: string | null }): string {
-  if (row.enabled) return "library.status.enabled";
-  const reviewed = row.reviewedSha ?? row.reviewedFingerprint;
-  return reviewed ? "library.status.reviewed" : "library.status.pending";
+const SKILL_ID_OK = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const SKILL_ID_LEN = 64;
+const MCP_ID_OK = /^[A-Za-z0-9_-]+$/;
+
+/** 四态徽标文案：未评审 / 已变更待重审 / 已启用 / 已评审待启用。 */
+function statusKey(row: { enabled: boolean; reviewed: boolean; reviewCurrent: boolean }): string {
+  if (!row.reviewed) return "library.status.pending";
+  if (!row.reviewCurrent) return "library.status.stale";
+  return row.enabled ? "library.status.enabled" : "library.status.reviewed";
+}
+
+/** 已启用且基线有效时不必重复评审；已启用但内容漂移时必须允许点「评审」恢复。 */
+function reviewDisabled(busy: boolean, row: { enabled: boolean; reviewCurrent: boolean }): boolean {
+  return busy || (row.enabled && row.reviewCurrent);
 }
 
 export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { client: PluginClientContext }) {
@@ -36,7 +48,10 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
   const skills = useRpcPoll(client, librarySkillsListRpc, {}, f12 ? 30_000 : null);
   const mcp = useRpcPoll(client, libraryMcpListRpc, {}, f13 ? 30_000 : null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [draft, setDraft] = useState({ id: "", title: "", description: "", body: "" });
+  const [skillDraft, setSkillDraft] = useState({ id: "", title: "", description: "", body: "" });
+  const [mcpDraft, setMcpDraft] = useState({ id: "", title: "", transport: "stdio" as "stdio" | "http", command: "", url: "", pin: "" });
+  const [epoch, setEpoch] = useState(0); // InputField 非受控：成功后递增 key 重挂载清空输入
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const toast = useToast();
 
   async function act(key: string, fn: () => Promise<unknown>, done: string): Promise<boolean> {
@@ -56,147 +71,259 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
     }
   }
 
+  const skillIdErr = skillDraft.id.length > 0 && (skillDraft.id.length > SKILL_ID_LEN || !SKILL_ID_OK.test(skillDraft.id)) ? t("library.add.id.invalid") : null;
+  const skillIdValid = skillDraft.id.length > 0 && skillDraft.id.length <= SKILL_ID_LEN && SKILL_ID_OK.test(skillDraft.id);
+  const mcpIdErr = mcpDraft.id.length > 0 && (!MCP_ID_OK.test(mcpDraft.id) || mcpDraft.id.length > 64) ? t("library.mcp.id.invalid") : null;
+
   async function addSkill() {
-    if (busy || !draft.id.trim() || !draft.title.trim() || !draft.body.trim()) return;
+    if (busy || !skillIdValid || !skillDraft.title.trim() || !skillDraft.body.trim()) return;
     const ok = await act("add-skill", () => client.rpc(librarySkillsAddRpc, {
-      id: draft.id.trim(),
-      title: draft.title.trim(),
-      description: draft.description.trim(),
-      body: draft.body,
+      id: skillDraft.id,
+      title: skillDraft.title.trim(),
+      description: skillDraft.description.trim(),
+      body: skillDraft.body,
     }), "library.toast.added");
-    if (ok) setDraft({ id: "", title: "", description: "", body: "" }); // 失败保留草稿可改后重试
+    if (ok) {
+      setSkillDraft({ id: "", title: "", description: "", body: "" }); // 失败保留草稿
+      setEpoch((e) => e + 1);
+    }
+  }
+
+  const mcpCanSubmit = mcpDraft.id.length > 0 && mcpDraft.id.length <= 64 && MCP_ID_OK.test(mcpDraft.id)
+    && mcpDraft.title.trim() !== ""
+    && mcpDraft.pin.trim() !== ""
+    && (mcpDraft.transport === "stdio" ? mcpDraft.command.trim() !== "" : mcpDraft.url.trim() !== "");
+
+  async function addMcp() {
+    if (busy || !mcpCanSubmit) return;
+    const ok = await act("add-mcp", () => client.rpc(libraryMcpAddRpc, {
+      id: mcpDraft.id,
+      title: mcpDraft.title.trim(),
+      transport: mcpDraft.transport,
+      ...(mcpDraft.transport === "stdio" ? { command: mcpDraft.command.trim() } : { url: mcpDraft.url.trim() }),
+      envKeys: [],
+      egress: [],
+      pin: mcpDraft.pin.trim(),
+      tools: [],
+    }), "library.toast.added");
+    if (ok) {
+      setMcpDraft((d) => ({ ...d, id: "", title: "", command: "", url: "", pin: "" }));
+      setEpoch((e) => e + 1);
+    }
   }
 
   const small = { fontSize: 12, color: theme.colors.foregroundMuted } as const;
-  const warn = { fontSize: 12, color: theme.colors.statusDanger } as const;
+  const warn = { fontSize: 12, color: theme.colors.statusWarning } as const;
+  const err = { fontSize: 12, color: theme.colors.statusDanger } as const;
 
   return (
     <View style={{ gap: 12, paddingVertical: 8 }}>
       {f12 ? (
-      <SettingsSection title={t("library.skills.section")} info={t("library.skills.info")}>
-        <SettingsCard>
-          {skills.loading ? <Loading /> : null}
-          {skills.error ? <Text style={warn}>{skills.error}</Text> : null}
-          {!skills.loading && (skills.data?.skills ?? []).length === 0 ? <Text style={small}>{t("library.skills.empty")}</Text> : null}
-          <View style={{ gap: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-            <Text style={{ fontSize: 13, color: theme.colors.foreground }}>{t("library.add.title")}</Text>
-            <Text style={small}>{t("library.add.id.hint")}</Text>
-            <FormTextArea
-              colors={theme.colors}
-              monospace
-              accessibilityLabel={t("library.add.id")}
-              placeholder={t("library.add.id")}
-              value={draft.id}
-              autoCapitalize="none"
-              autoCorrect={false}
-              minHeight={48}
-              editable={busy === null}
-              onChangeText={(v: string) => setDraft((d) => ({ ...d, id: v }))}
-            />
-            <FormTextArea
-              colors={theme.colors}
-              accessibilityLabel={t("library.add.name")}
-              placeholder={t("library.add.name")}
-              value={draft.title}
-              minHeight={48}
-              editable={busy === null}
-              onChangeText={(v: string) => setDraft((d) => ({ ...d, title: v }))}
-            />
-            <FormTextArea
-              colors={theme.colors}
-              accessibilityLabel={t("library.add.description")}
-              placeholder={t("library.add.description")}
-              value={draft.description}
-              minHeight={48}
-              editable={busy === null}
-              onChangeText={(v: string) => setDraft((d) => ({ ...d, description: v }))}
-            />
-            <FormTextArea
-              colors={theme.colors}
-              accessibilityLabel={t("library.add.body")}
-              value={draft.body}
-              onChangeText={(v: string) => setDraft((d) => ({ ...d, body: v }))}
-              minHeight={120}
-              placeholder={t("library.add.body.placeholder")}
-              editable={busy === null}
-            />
-            <SheetActions>
-              <Button
+        <SettingsSection title={t("library.skills.section")} info={t("library.skills.info")}>
+          <SettingsCard>
+            {skills.loading ? <Loading /> : null}
+            {skills.error ? <Text style={err}>{skills.error}</Text> : null}
+            {!skills.loading && (skills.data?.skills ?? []).length === 0 ? <Text style={small}>{t("library.skills.empty")}</Text> : null}
+            {(skills.data?.skills ?? []).map((row: SkillRow) => {
+              const open = expanded[`skill:${row.id}`] === true;
+              return (
+                <View key={row.id} style={{ gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+                  <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>
+                  <Text style={small}>
+                    {row.id} · {t(`library.origin.${row.origin}`)} · {t(statusKey({ enabled: row.enabled, reviewed: row.reviewedSha !== null, reviewCurrent: row.reviewCurrent }))}
+                  </Text>
+                  {row.description ? <Text style={small}>{row.description}</Text> : null}
+                  {row.enabled && !row.reviewCurrent ? <Text style={warn}>{t("library.status.staleActive")}</Text> : null}
+                  {row.scanHits.length > 0 ? <Text style={err}>{fmt(t("library.scan.warn"), { hits: row.scanHits.join(", ") })}</Text> : null}
+                  {open ? (
+                    <FormTextArea colors={theme.colors} accessibilityLabel={t("library.action.viewBody")} value={row.body} minHeight={180} monospace editable={false} onChangeText={() => {}} />
+                  ) : null}
+                  <SheetActions>
+                    <Button
+                      colors={theme.colors}
+                      variant="ghost"
+                      label={open ? t("library.action.hideBody") : t("library.action.viewBody")}
+                      disabled={busy !== null}
+                      onPress={() => setExpanded((prev) => ({ ...prev, [`skill:${row.id}`]: !open }))}
+                    />
+                    <Button
+                      colors={theme.colors}
+                      label={t("library.action.review")}
+                      disabled={reviewDisabled(busy !== null, row)}
+                      onPress={() => void act(`review:${row.id}`, () => client.rpc(librarySkillsReviewRpc, { id: row.id }), "library.toast.reviewed")}
+                    />
+                    <Button
+                      colors={theme.colors}
+                      variant={row.enabled ? "secondary" : "default"}
+                      label={row.enabled ? t("library.action.disable") : t("library.action.enable")}
+                      disabled={busy !== null}
+                      onPress={() =>
+                        void act(`enable:${row.id}`, () => client.rpc(librarySkillsEnableRpc, { id: row.id, enabled: !row.enabled }), row.enabled ? "library.toast.disabled" : "library.toast.enabled")
+                      }
+                    />
+                  </SheetActions>
+                </View>
+              );
+            })}
+            <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+              <Text style={{ fontSize: 13, color: theme.colors.foreground }}>{t("library.add.title")}</Text>
+              <InputField
+                key={`sid-${epoch}`}
                 colors={theme.colors}
-                variant="default"
-                label={busy === "add-skill" ? t("library.add.busy") : t("library.add.action")}
-                loading={busy === "add-skill"}
-                disabled={busy !== null || !draft.id.trim() || !draft.title.trim() || !draft.body.trim()}
-                onPress={() => void addSkill()}
+                label={t("library.add.id")}
+                hint={t("library.add.id.hint")}
+                error={skillIdErr}
+                initialValue={skillDraft.id}
+                monospace
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={(v: string) => setSkillDraft((d) => ({ ...d, id: v.trim() }))}
               />
-            </SheetActions>
-          </View>
-          {(skills.data?.skills ?? []).map((row: SkillRow) => (
-            <View key={row.id} style={{ gap: 6, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-              <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>
-              <Text style={small}>
-                {row.id} · {t(`library.origin.${row.origin}`)} · {t(statusKey(row))}
-              </Text>
-              {row.description ? <Text style={small}>{row.description}</Text> : null}
-              {row.scanHits.length > 0 ? <Text style={warn}>{fmt(t("library.scan.warn"), { hits: row.scanHits.join(", ") })}</Text> : null}
-              <View style={{ flexDirection: "row", gap: 8 }}>
+              <InputField
+                key={`stitle-${epoch}`}
+                colors={theme.colors}
+                label={t("library.add.name")}
+                initialValue={skillDraft.title}
+                onChangeText={(v: string) => setSkillDraft((d) => ({ ...d, title: v }))}
+              />
+              <InputField
+                key={`sdesc-${epoch}`}
+                colors={theme.colors}
+                label={t("library.add.description")}
+                initialValue={skillDraft.description}
+                onChangeText={(v: string) => setSkillDraft((d) => ({ ...d, description: v }))}
+              />
+              <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{t("library.add.body")}</Text>
+              <FormTextArea
+                colors={theme.colors}
+                accessibilityLabel={t("library.add.body")}
+                value={skillDraft.body}
+                onChangeText={(v: string) => setSkillDraft((d) => ({ ...d, body: v }))}
+                minHeight={120}
+                placeholder={t("library.add.body.placeholder")}
+                editable={busy === null}
+              />
+              <SheetActions>
                 <Button
                   colors={theme.colors}
-                  label={t("library.action.review")}
-                  disabled={busy !== null || row.enabled}
-                  onPress={() => void act(`review:${row.id}`, () => client.rpc(librarySkillsReviewRpc, { id: row.id }), "library.toast.reviewed")}
+                  variant="default"
+                  label={busy === "add-skill" ? t("library.add.busy") : t("library.add.action")}
+                  loading={busy === "add-skill"}
+                  disabled={busy !== null || !skillIdValid || !skillDraft.title.trim() || !skillDraft.body.trim()}
+                  onPress={() => void addSkill()}
                 />
-                <Button
-                  colors={theme.colors}
-                  variant={row.enabled ? "secondary" : "default"}
-                  label={row.enabled ? t("library.action.disable") : t("library.action.enable")}
-                  disabled={busy !== null}
-                  onPress={() =>
-                    void act(`enable:${row.id}`, () => client.rpc(librarySkillsEnableRpc, { id: row.id, enabled: !row.enabled }), row.enabled ? "library.toast.disabled" : "library.toast.enabled")
-                  }
-                />
-              </View>
+              </SheetActions>
             </View>
-          ))}
-        </SettingsCard>
-      </SettingsSection>
+          </SettingsCard>
+        </SettingsSection>
       ) : (
         <Text style={small}>{fmt(t("library.flag.off"), { flag: "F12" })}</Text>
       )}
 
       {f13 ? (
-      <SettingsSection title={t("library.mcp.section")} info={t("library.mcp.info")}>
-        <SettingsCard>
-          {mcp.loading ? <Loading /> : null}
-          {mcp.error ? <Text style={warn}>{mcp.error}</Text> : null}
-          {!mcp.loading && (mcp.data?.servers ?? []).length === 0 ? <Text style={small}>{t("library.mcp.empty")}</Text> : null}
-          {(mcp.data?.servers ?? []).map((row: McpRow) => (
-            <View key={row.id} style={{ gap: 6, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-              <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>
-              <Text style={small}>
-                {row.id} · {fmt(t("library.mcp.meta"), { transport: row.transport, pin: row.pin, tools: String(row.tools.length) })} · {t(statusKey(row))}
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Button
-                  colors={theme.colors}
-                  label={t("library.action.review")}
-                  disabled={busy !== null || row.enabled}
-                  onPress={() => void act(`mcp-review:${row.id}`, () => client.rpc(libraryMcpReviewRpc, { id: row.id }), "library.toast.reviewed")}
-                />
-                <Button
-                  colors={theme.colors}
-                  variant={row.enabled ? "secondary" : "default"}
-                  label={row.enabled ? t("library.action.disable") : t("library.action.enable")}
-                  disabled={busy !== null}
-                  onPress={() =>
-                    void act(`mcp-enable:${row.id}`, () => client.rpc(libraryMcpEnableRpc, { id: row.id, enabled: !row.enabled }), row.enabled ? "library.toast.disabled" : "library.toast.enabled")
-                  }
-                />
+        <SettingsSection title={t("library.mcp.section")} info={t("library.mcp.info")}>
+          <SettingsCard>
+            {mcp.loading ? <Loading /> : null}
+            {mcp.error ? <Text style={err}>{mcp.error}</Text> : null}
+            {!mcp.loading && (mcp.data?.servers ?? []).length === 0 ? <Text style={small}>{t("library.mcp.empty")}</Text> : null}
+            {(mcp.data?.servers ?? []).map((row: McpRow) => (
+              <View key={row.id} style={{ gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+                <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>
+                <Text style={small}>
+                  {row.id} · {fmt(t("library.mcp.meta"), { transport: row.transport, pin: row.pin, tools: String(row.tools.length) })} · {t(statusKey({ enabled: row.enabled, reviewed: row.reviewedFingerprint !== null, reviewCurrent: row.reviewCurrent }))}
+                </Text>
+                {row.enabled && !row.reviewCurrent ? <Text style={warn}>{t("library.status.staleActive")}</Text> : null}
+                <Text style={small}>{row.transport === "stdio" ? row.command : row.url}</Text>
+                <SheetActions>
+                  <Button
+                    colors={theme.colors}
+                    label={t("library.action.review")}
+                    disabled={reviewDisabled(busy !== null, row)}
+                    onPress={() => void act(`mcp-review:${row.id}`, () => client.rpc(libraryMcpReviewRpc, { id: row.id }), "library.toast.reviewed")}
+                  />
+                  <Button
+                    colors={theme.colors}
+                    variant={row.enabled ? "secondary" : "default"}
+                    label={row.enabled ? t("library.action.disable") : t("library.action.enable")}
+                    disabled={busy !== null}
+                    onPress={() =>
+                      void act(`mcp-enable:${row.id}`, () => client.rpc(libraryMcpEnableRpc, { id: row.id, enabled: !row.enabled }), row.enabled ? "library.toast.disabled" : "library.toast.enabled")
+                    }
+                  />
+                </SheetActions>
               </View>
+            ))}
+            <Text style={small}>{t("library.mcp.bindHint")}</Text>
+            <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+              <Text style={{ fontSize: 13, color: theme.colors.foreground }}>{t("library.mcp.form.title")}</Text>
+              <InputField
+                key={`mid-${epoch}`}
+                colors={theme.colors}
+                label={t("library.add.id")}
+                error={mcpIdErr}
+                initialValue={mcpDraft.id}
+                monospace
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={(v: string) => setMcpDraft((d) => ({ ...d, id: v.trim() }))}
+              />
+              <InputField
+                key={`mtitle-${epoch}`}
+                colors={theme.colors}
+                label={t("library.add.name")}
+                initialValue={mcpDraft.title}
+                onChangeText={(v: string) => setMcpDraft((d) => ({ ...d, title: v }))}
+              />
+              <SettingsSelect
+                label={t("library.mcp.form.transport")}
+                value={mcpDraft.transport}
+                options={[{ label: "stdio", value: "stdio" }, { label: "http", value: "http" }]}
+                onValueChange={(v: string) => setMcpDraft((d) => ({ ...d, transport: v === "http" ? "http" : "stdio" }))}
+              />
+              {mcpDraft.transport === "stdio" ? (
+                <InputField
+                  key={`mcmd-${epoch}`}
+                  colors={theme.colors}
+                  label={t("library.mcp.form.command")}
+                  initialValue={mcpDraft.command}
+                  monospace
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChangeText={(v: string) => setMcpDraft((d) => ({ ...d, command: v }))}
+                />
+              ) : (
+                <InputField
+                  key={`murl-${epoch}`}
+                  colors={theme.colors}
+                  label={t("library.mcp.form.url")}
+                  initialValue={mcpDraft.url}
+                  monospace
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChangeText={(v: string) => setMcpDraft((d) => ({ ...d, url: v }))}
+                />
+              )}
+              <InputField
+                key={`mpin-${epoch}`}
+                colors={theme.colors}
+                label={t("library.mcp.form.pin")}
+                initialValue={mcpDraft.pin}
+                monospace
+                onChangeText={(v: string) => setMcpDraft((d) => ({ ...d, pin: v }))}
+              />
+              <SheetActions>
+                <Button
+                  colors={theme.colors}
+                  variant="default"
+                  label={busy === "add-mcp" ? t("library.add.busy") : t("library.mcp.form.action")}
+                  loading={busy === "add-mcp"}
+                  disabled={busy !== null || !mcpCanSubmit}
+                  onPress={() => void addMcp()}
+                />
+              </SheetActions>
             </View>
-          ))}
-        </SettingsCard>
-      </SettingsSection>
+          </SettingsCard>
+        </SettingsSection>
       ) : (
         <Text style={small}>{fmt(t("library.flag.off"), { flag: "F13" })}</Text>
       )}

@@ -134,6 +134,30 @@ export async function listSkills(libraryDir: string): Promise<SkillEntry[]> {
   return (await readIndex(libraryDir)).toSorted((a, b) => a.id.localeCompare(b.id));
 }
 
+/** 库评审 UI 专用：附当前正文与「评审基线是否对应当前磁盘内容」（与 enableSkill/materializeSkills 复验口径一致）。
+ * 越界 bodyPath 或文件缺失不拖垮整表：返回空 body + reviewCurrent=false（评审门本身仍会在操作时拒绝）。 */
+export async function listSkillsDetailed(libraryDir: string): Promise<Array<SkillEntry & { body: string; reviewCurrent: boolean }>> {
+  const out: Array<SkillEntry & { body: string; reviewCurrent: boolean }> = [];
+  for (const entry of await listSkills(libraryDir)) {
+    const file = path.join(libraryDir, entry.bodyPath);
+    const rel = path.relative(path.join(libraryDir, "skills"), file);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      out.push({ ...entry, body: "", reviewCurrent: false });
+      continue;
+    }
+    try {
+      const [body, fileSha] = await Promise.all([fs.readFile(file, "utf8"), sha256File(file)]);
+      const reviewCurrent = entry.reviewedSha !== null
+        && entry.reviewedSha === fileSha
+        && entry.reviewedDescriptionSha === hashText(entry.description);
+      out.push({ ...entry, body, reviewCurrent });
+    } catch {
+      out.push({ ...entry, body: "", reviewCurrent: false });
+    }
+  }
+  return out;
+}
+
 /** addSkill：SKILL.md 落盘 + 双 sha + 注入扫描 + enabled=false（待评审）。 */
 export async function addSkill(
   libraryDir: string,

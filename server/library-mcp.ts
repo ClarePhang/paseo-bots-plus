@@ -123,6 +123,11 @@ export async function addMcp(
   return entry;
 }
 
+/** 评审基线是否对应当前配置/工具快照（与 buildLibraryMcpServers 注入门同口径）。 */
+export function mcpReviewCurrent(entry: McpEntry): boolean {
+  return entry.reviewedFingerprint !== null && entry.reviewedFingerprint === mcpFingerprint(entry);
+}
+
 /** review：登记当前 fingerprint 为评审基线；enable 前必须一致（变更即回 pending）。 */
 export async function reviewMcp(libraryDir: string, id: string): Promise<{ reviewedFingerprint: string }> {
   assertMcpId(id);

@@ -1271,3 +1271,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - U1-1：新增纯模块 `client/poll-coordinator.ts`（`drive` 循环检查 rerun 到 finally 清 active 无 await 原子段），`useRpcPoll` 改由它调度——effect 首次/手动 refresh `force:true`（in-flight 时登记 rerun 补跑最新 task），interval `force:false`（不叠加）；单测覆盖合并、最新闭包、cancel、异常恢复。
 - 其余：`flags-settings` 接 `UNIMPLEMENTED_FLAGS` 行徽标 + 弹窗提示 + 正文 scope 用 `pendingConfirm.scopeKey`；`approvals-screen` 非记忆卡改「记录确认」+ 仅记录说明 + `approvals.toast.recorded`（清掉无引用的旧键 `approvals.confirm`/`approvals.toast.confirmed`，净键数 632→633）；9 个展示文件统一 `errorText`；`SheetActions` 加 `flexWrap:wrap`。
 - 门禁测试 `tests/ui-polish-gates.test.ts`（源码锚防回归）+ `tests/poll-coordinator.test.ts`（6 例）：全量 464 tests。
+
+## 库评审闭环批 B 实施（2026-12-27）
+- 契约不加 RPC（LD-4 仍 44）：仅 `library.skills.list` 输出 item 加 `body` + `reviewCurrent`，`library.mcp.list` 输出 item 加 `reviewCurrent`（用 `.extend()` 只改 list，不动 add/enable 返回 schema）。
+- server：`library.ts` 新增 `listSkillsDetailed`（越界 bodyPath / 读文件失败容错为空 body + reviewCurrent=false，不泄露越界文件；reviewCurrent 口径同 enableSkill/materializeSkills 的 sha + descriptionSha 双校验）；`library-mcp.ts` 导出 `mcpReviewCurrent`。
+- 安全门未放宽：保留 `reviewSkill` 对「登记后被外部改盘」的拒绝（`tests/library.test.ts:70` 锁死）——skill 磁盘被改时 UI 弹明确原因与「以新 id 重新添加」指引；MCP 改配置后可直接重审恢复（无需先停用）。
+- UI `library-settings.tsx` 重写：MCP 新增表单（transport 切换 stdio/http、带 label InputField、pin 必填、失败留草稿/成功 epoch key 重挂载清空）、技能「查看正文/收起正文」、四态 statusKey + staleActive 警示、`reviewDisabled` 只在「enabled 且 reviewCurrent」时禁点评审、`mcpServerIds` 绑定指引。
+- 测试：`tests/library-review-view.test.ts` 3 例（含 wire `.output.parse` 校验与越界路径防护）。门禁：467 tests / i18n 646 / typecheck 0。

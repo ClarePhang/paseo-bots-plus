@@ -399,7 +399,7 @@ export type SkillEntryWire = z.output<typeof skillEntrySchema>;
 export const librarySkillsListRpc = defineRpc({
   name: "library.skills.list",
   input: empty,
-  output: z.object({ skills: z.array(skillEntrySchema) }),
+  output: z.object({ skills: z.array(skillEntrySchema.extend({ body: z.string(), reviewCurrent: z.boolean() })) }),
 });
 
 export const librarySkillsAddRpc = defineRpc({
@@ -462,7 +462,7 @@ export type McpEntryWire = z.output<typeof mcpEntrySchema>;
 export const libraryMcpListRpc = defineRpc({
   name: "library.mcp.list",
   input: empty,
-  output: z.object({ servers: z.array(mcpEntrySchema) }),
+  output: z.object({ servers: z.array(mcpEntrySchema.extend({ reviewCurrent: z.boolean() })) }),
 });
 
 export const libraryMcpAddRpc = defineRpc({
