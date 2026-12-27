@@ -76,6 +76,6 @@
 | **UI 快修批 A**（推荐立即做） | U1-1（refresh 不丢）+ U1-5（`errorText` 统一）+ U1-2（设置页未实现标识）+ P2-1（弹窗 scope 冻结）+ U1-3 文案诚实部分 + P2-4（SheetActions wrap） | 6–8 个 client 文件 + 新增纯函数测试 + 少量 i18n 键 | 无新 RPC、不改契约 |
 | **库评审闭环批 B** | U1-4 全部（MCP 添加表单、正文预览、reviewCurrent 状态、启用失效可重审、InputField 带 label、绑定提示） | `library-settings.tsx` + `server/library*.ts` list 输出补字段 + 测试 + i18n | output 加可选字段（向后兼容），RPC 数仍 44、LD-4 不变 |
 | **信息架构与英文化批 C** | P2-3（详情折叠与懒挂载、dream 归并）+ P2-2（`flags.title.*` 34 双语键）+ P2-5（F08 off 审批页提示） | `bots-screen.tsx`、`flags-settings.tsx`、i18n 双 json | 无契约变化；需重跑一次 390/1280 实机截图走查验收 |
-| **执行器补齐（另议）** | U1-3 中 `flag-promotion` / `routine-disabled` 批准真执行 | server approvals/index + 审计 | 可能需提案 payload schema，走契约评审 |
+| ~~执行器补齐~~ **核实后不实施（2026-12-27）** | 核查源码：`routine-disabled` 是 F07 熔断停用**后的通知卡**（标题「已自动停用」，scheduler.ts:682-690），`fix-script` 是建议人工处置卡（无执行 payload），`flag-promotion` 仅在枚举中声明、全仓无发出代码 | — | 批 A 的「仅记录决定」已是终态正确语义 |
 
 未勾选截图的前提下，若实施批 A 或 C，建议在同一批次内补跑 390×844 / 1280×800 实机截图验收（可放在隔离 PASEO_HOME 里造 bot 卡片/审批卡/flags 列表态，只测界面渲染与折叠交互，不需要真实模型跑 turn）。

@@ -1353,3 +1353,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 
 ## 办公室角色摘要卡（2026-12-27）
 - 方案正文承诺的「点角色先开摘要卡」补齐：`selectedAgentId` 状态 → `OfficeScene` 既有 `selected` prop 高亮边框 + 底部内嵌卡片（不 absolute 遮挡场景），`SheetActions` 三按钮（`navigation` 在旧宿主可能 undefined，按契约文档「undefined 隐藏依赖能力」隐藏「打开聊天」）。目标离开目录经 useEffect 自动清选中。纯前端无新 RPC；源码门禁测试 `sidebar-office-s.test.ts` 增 1 例（全量 **504 tests** / i18n **733 键**）。
+
+## 核查：审批「执行器补齐」项不成立（2026-12-27）
+- `routine-disabled`：scheduler `openCircuit` 中先 `rec.state="disabled"` + 审计 `scheduler.disabled` 落盘，再发标题「routine 已自动停用」的卡——属事后通知，无待执行动作；批 A 改的「仅记录决定」文案正确。
+- `fix-script`：F18 同因失败建议卡（正文建议人工沉淀脚本），不带机器可执行 payload。
+- `flag-promotion`：只在 `contracts.ts`/`ports.ts` 枚举与 i18n 键中出现，无任何 server 发出点——不为它写死执行器。保持枚举向后兼容不删（契约不破坏）。
