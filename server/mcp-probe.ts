@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import crypto from "node:crypto";
+import { maskSecretValues } from "./mcp-secrets.ts";
 import type { McpToolSnapshot } from "./library-mcp.ts";
 import { assertHttpMcpUrl } from "./library-mcp.ts";
 import { parseCommandLine } from "./mcp-inject.ts";
@@ -58,13 +59,14 @@ export async function probeWithTransport(request: RequestFn, notify: NotifyFn): 
   return collectTools(request, notify);
 }
 
-async function probeStdio(commandLine: string, signal: AbortSignal): Promise<McpToolSnapshot[]> {
+async function probeStdio(commandLine: string, signal: AbortSignal, env?: Record<string, string>): Promise<McpToolSnapshot[]> {
   const tokens = parseCommandLine(commandLine);
   if (!tokens || tokens.length === 0 || !tokens[0]) throw new Error(`MCP stdio command 无法解析：${commandLine.slice(0, 80)}`);
   const [command, ...args] = tokens as [string, ...string[]];
 
   return new Promise<McpToolSnapshot[]>((resolve, reject) => {
     const child = spawn(command, args, {
+      ...(env && Object.keys(env).length > 0 ? { env: { ...process.env, ...env } } : {}),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       detached: process.platform !== "win32", // 独立进程组：kill(-pid) 可带走 npx/uvx 子进程
@@ -86,7 +88,7 @@ async function probeStdio(commandLine: string, signal: AbortSignal): Promise<Mcp
     };
     const stderrHint = () => {
       const last = stderrTail.trim().split("\n").pop()?.trim();
-      return last ? `（stderr: ${redactSecrets(last.slice(-200))}）` : "";
+      return last ? `（stderr: ${maskSecretValues(redactSecrets(last.slice(-200)), env ?? {})}）` : "";
     };
     const finish = (error: Error | null, tools?: McpToolSnapshot[]) => {
       if (settled) return;
@@ -207,7 +209,7 @@ async function readSseResponse(response: Response, id: number): Promise<{ result
   throw new Error("MCP SSE 流结束但未收到对应请求的应答");
 }
 
-async function probeHttp(rawUrl: string, signal: AbortSignal): Promise<McpToolSnapshot[]> {
+async function probeHttp(rawUrl: string, signal: AbortSignal, headers?: Record<string, string>): Promise<McpToolSnapshot[]> {
   assertHttpMcpUrl(rawUrl); // SSRF fail-closed（即使库文件被手改）
   const url = rawUrl.trim();
   let sessionId: string | null = null;
@@ -220,6 +222,7 @@ async function probeHttp(rawUrl: string, signal: AbortSignal): Promise<McpToolSn
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": PROTOCOL_VERSION,
+        ...(headers ?? {}),
         ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
       },
       body: JSON.stringify(payload),
@@ -250,7 +253,7 @@ async function probeHttp(rawUrl: string, signal: AbortSignal): Promise<McpToolSn
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 3000);
       t.unref();
-      void fetch(url, { method: "DELETE", signal: ctrl.signal, headers: { "Mcp-Session-Id": sessionId } })
+      void fetch(url, { method: "DELETE", signal: ctrl.signal, headers: { "Mcp-Session-Id": sessionId, ...(headers ?? {}) } })
         .then((r) => r.body?.cancel())
         .catch(() => {})
         .finally(() => clearTimeout(t));
@@ -260,24 +263,26 @@ async function probeHttp(rawUrl: string, signal: AbortSignal): Promise<McpToolSn
 
 /** 对外入口：按条目 transport 探测并返回工具快照；超时抛错，绝不写入半截结果。 */
 export async function probeMcpTools(
-  target: { transport: "stdio" | "http"; command?: string | null; url?: string | null },
+  target: { transport: "stdio" | "http"; command?: string | null; url?: string | null; env?: Record<string, string>; headers?: Record<string, string> },
   opts: { timeoutMs?: number } = {},
 ): Promise<McpToolSnapshot[]> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const secretValues = { ...(target.env ?? {}), ...(target.headers ?? {}) };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     if (target.transport === "stdio") {
       if (!target.command?.trim()) throw new Error("stdio MCP 缺少 command");
-      return await probeStdio(target.command, ctrl.signal);
+      return await probeStdio(target.command, ctrl.signal, target.env);
     }
     if (!target.url) throw new Error("http MCP 缺少 url");
-    return await probeHttp(target.url, ctrl.signal);
+    return await probeHttp(target.url, ctrl.signal, target.headers);
   } catch (error) {
     if (ctrl.signal.aborted && !(error instanceof Error && error.message.includes("超时"))) {
       throw new Error(`MCP 探测超时（${Math.round(timeoutMs / 1000)}s）`);
     }
-    throw error;
+    const msg = error instanceof Error ? error.message : String(error);
+    throw new Error(maskSecretValues(msg, secretValues));
   } finally {
     clearTimeout(timer);
     ctrl.abort();

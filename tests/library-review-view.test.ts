@@ -75,7 +75,7 @@ test("MCP reviewCurrent：漂移后 false 但可直接重审恢复（与 skill �
   assert.equal(restored.enabled, true, "重审后保持启用，无需停用再启用");
 
   // wire schema 接受
-  const wire = libraryMcpListRpc.output.parse({ servers: restored ? [{ ...restored, reviewCurrent: mcpReviewCurrent(restored) }] : [] });
+  const wire = libraryMcpListRpc.output.parse({ servers: restored ? [{ ...restored, reviewCurrent: mcpReviewCurrent(restored), secretConfigured: { env: [], headers: [] } }] : [] });
   assert.equal(wire.servers[0].reviewCurrent, true);
   await fs.rm(dir, { recursive: true, force: true });
 });

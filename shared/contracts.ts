@@ -454,6 +454,7 @@ export const mcpEntrySchema = z.object({
   command: z.string().nullable(),
   url: z.string().nullable(),
   envKeys: z.array(z.string()),
+  headerKeys: z.array(z.string()).default([]),
   egress: z.array(z.string()),
   pin: z.string(),
   tools: z.array(mcpToolSchema),
@@ -465,7 +466,15 @@ export type McpEntryWire = z.output<typeof mcpEntrySchema>;
 export const libraryMcpListRpc = defineRpc({
   name: "library.mcp.list",
   input: empty,
-  output: z.object({ servers: z.array(mcpEntrySchema.extend({ reviewCurrent: z.boolean() })) }),
+  output: z.object({
+    servers: z.array(
+      mcpEntrySchema.extend({
+        reviewCurrent: z.boolean(),
+        /** 已配置秘密的键名列表（绝不回传密钥值明文）。 */
+        secretConfigured: z.object({ env: z.array(z.string()), headers: z.array(z.string()) }),
+      }),
+    ),
+  }),
 });
 
 export const libraryMcpAddRpc = defineRpc({
@@ -478,6 +487,7 @@ export const libraryMcpAddRpc = defineRpc({
       command: z.string().optional(),
       url: z.string().optional(),
       envKeys: z.array(z.string()).default([]),
+      headerKeys: z.array(z.string()).default([]),
       egress: z.array(z.string()).default([]),
       pin: z.string().min(1),
       tools: z.array(mcpToolSchema).default([]),
@@ -496,6 +506,21 @@ export const libraryMcpEnableRpc = defineRpc({
   name: "library.mcp.enable",
   input: z.object({ id: z.string().regex(SAFE_ID), enabled: z.boolean() }).strict(),
   output: z.object({ server: mcpEntrySchema }),
+});
+
+export const libraryMcpSecretSetRpc = defineRpc({
+  name: "library.mcp.secret.set",
+  input: z
+    .object({
+      id: z.string().regex(SAFE_ID),
+      env: z.record(z.string(), z.string()).optional(),
+      headers: z.record(z.string(), z.string()).optional(),
+    })
+    .strict(),
+  output: z.object({
+    ok: z.literal(true),
+    configured: z.object({ env: z.array(z.string()), headers: z.array(z.string()) }),
+  }),
 });
 
 export const libraryMcpProbeRpc = defineRpc({

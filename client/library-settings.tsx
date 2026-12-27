@@ -2,8 +2,8 @@
  * 评审门语义见 design §3.1：待评审 → 评审（登记基线）→ 启用；内容/描述/指纹变化使 reviewCurrent=false（不会注入）。 */
 import { useState } from "react";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Loading, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
-import { Text, View } from "react-native";
+import { Loading, Modal, SettingsCard, SettingsInput, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
 import {
   flagsListRpc,
@@ -12,6 +12,7 @@ import {
   libraryMcpListRpc,
   libraryMcpProbeRpc,
   libraryMcpReviewRpc,
+  libraryMcpSecretSetRpc,
   librarySkillsEnableRpc,
   librarySkillsAddRpc,
   librarySkillsListRpc,
@@ -42,6 +43,134 @@ function reviewDisabled(busy: boolean, row: { enabled: boolean; reviewCurrent: b
   return busy || (row.enabled && row.reviewCurrent);
 }
 
+function missingSecretKeys(row: McpRow): string[] {
+  const envSet = new Set(row.secretConfigured?.env ?? []);
+  const hdrSet = new Set(row.secretConfigured?.headers ?? []);
+  const missEnv = row.envKeys.filter((k) => !envSet.has(k));
+  const missHdr = (row.headerKeys ?? []).filter((k) => !hdrSet.has(k));
+  return [...missEnv, ...missHdr];
+}
+
+function parseKeyList(text: string): string[] {
+  return [...new Set(text.split(/[\s,，]+/).map((s) => s.trim()).filter(Boolean))];
+}
+
+/** write-only 密钥编辑弹窗：只显示键名与「已设置/未设置」，输入不回显明文（secureTextEntry），留空=不改动。 */
+function SecretModalBody({
+  theme,
+  client,
+  row,
+  onClose,
+  onSaved,
+}: {
+  theme: PluginSurfaceProps["theme"];
+  client: PluginClientContext;
+  row: McpRow;
+  onClose(): void;
+  onSaved(): void;
+}) {
+  const toast = useToast();
+  const [vals, setVals] = useState<{ env: Record<string, string>; headers: Record<string, string> }>({ env: {}, headers: {} });
+  const [saving, setSaving] = useState(false);
+  const envSet = new Set(row.secretConfigured?.env ?? []);
+  const hdrSet = new Set(row.secretConfigured?.headers ?? []);
+
+  async function send(env: Record<string, string> | undefined, headers: Record<string, string> | undefined) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await client.rpc(libraryMcpSecretSetRpc, { id: row.id, ...(env ? { env } : {}), ...(headers ? { headers } : {}) });
+      toast.show(t("library.secret.saved"), { variant: "success" });
+      onSaved();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const nonEmptyEnv = Object.fromEntries(Object.entries(vals.env).filter(([, v]) => v !== ""));
+  const nonEmptyHdr = Object.fromEntries(Object.entries(vals.headers).filter(([, v]) => v !== ""));
+  const hasChanges = Object.keys(nonEmptyEnv).length > 0 || Object.keys(nonEmptyHdr).length > 0;
+  const hasKeys = row.envKeys.length > 0 || (row.headerKeys ?? []).length > 0;
+  const small = { fontSize: 12, color: theme.colors.foregroundMuted } as const;
+
+  return (
+    <Modal title={fmt(t("library.secret.modalTitle"), { id: row.id })} open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <Modal.Content>
+        <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ gap: 10, paddingBottom: 8 }}>
+          <Text style={small}>{t("library.secret.info")}</Text>
+          {!hasKeys ? <Text style={small}>{t("library.secret.noDeclared")}</Text> : null}
+          {row.envKeys.length > 0 ? <Text style={{ fontSize: 13, fontWeight: "600", color: theme.colors.foreground }}>{t("library.secret.envGroup")}</Text> : null}
+          {row.envKeys.map((k) => {
+            const set = envSet.has(k);
+            return (
+              <View key={`env:${k}`} style={{ gap: 4 }}>
+                <SettingsInput
+                  label={`${k} · ${set ? t("library.secret.configured") : t("library.secret.unset")}`}
+                  hint={t("library.secret.inputHint")}
+                  placeholder={set ? "••••••••" : undefined}
+                  initialValue=""
+                  secureTextEntry
+                  onChangeText={(v) => setVals((prev) => ({ ...prev, env: { ...prev.env, [k]: v } }))}
+                />
+                {set ? (
+                  <Button
+                    colors={theme.colors}
+                    size="xs"
+                    variant="outline"
+                    label={fmt(t("library.secret.clearKey"), { key: k })}
+                    disabled={saving}
+                    onPress={() => void send({ [k]: "" }, undefined)}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+          {(row.headerKeys ?? []).length > 0 ? <Text style={{ fontSize: 13, fontWeight: "600", color: theme.colors.foreground }}>{t("library.secret.headerGroup")}</Text> : null}
+          {(row.headerKeys ?? []).map((k) => {
+            const set = hdrSet.has(k);
+            return (
+              <View key={`hdr:${k}`} style={{ gap: 4 }}>
+                <SettingsInput
+                  label={`${k} · ${set ? t("library.secret.configured") : t("library.secret.unset")}`}
+                  hint={t("library.secret.inputHint")}
+                  placeholder={set ? "••••••••" : undefined}
+                  initialValue=""
+                  secureTextEntry
+                  onChangeText={(v) => setVals((prev) => ({ ...prev, headers: { ...prev.headers, [k]: v } }))}
+                />
+                {set ? (
+                  <Button
+                    colors={theme.colors}
+                    size="xs"
+                    variant="outline"
+                    label={fmt(t("library.secret.clearKey"), { key: k })}
+                    disabled={saving}
+                    onPress={() => void send(undefined, { [k]: "" })}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+          {hasKeys ? (
+            <SheetActions>
+              <Button
+                colors={theme.colors}
+                variant="default"
+                label={saving ? t("common.processing") : t("library.secret.save")}
+                loading={saving}
+                disabled={saving || !hasChanges}
+                onPress={() => void send(nonEmptyEnv, nonEmptyHdr)}
+              />
+            </SheetActions>
+          ) : null}
+        </ScrollView>
+      </Modal.Content>
+    </Modal>
+  );
+}
+
 export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { client: PluginClientContext }) {
   const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
   const f12 = flags.data?.flags.find((f) => f.id === "F12")?.effective ?? false;
@@ -51,7 +180,8 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
   const [busy, setBusy] = useState<string | null>(null);
   const [probeId, setProbeId] = useState<string | null>(null);
   const [skillDraft, setSkillDraft] = useState({ id: "", title: "", description: "", body: "" });
-  const [mcpDraft, setMcpDraft] = useState({ id: "", title: "", transport: "stdio" as "stdio" | "http", command: "", url: "", pin: "" });
+  const [mcpDraft, setMcpDraft] = useState({ id: "", title: "", transport: "stdio" as "stdio" | "http", command: "", url: "", pin: "", envKeysText: "", headerKeysText: "" });
+  const [secretRowId, setSecretRowId] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0); // InputField 非受控：成功后递增 key 重挂载清空输入
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const toast = useToast();
@@ -117,13 +247,14 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
       title: mcpDraft.title.trim(),
       transport: mcpDraft.transport,
       ...(mcpDraft.transport === "stdio" ? { command: mcpDraft.command.trim() } : { url: mcpDraft.url.trim() }),
-      envKeys: [],
+      envKeys: parseKeyList(mcpDraft.envKeysText),
+      headerKeys: parseKeyList(mcpDraft.headerKeysText),
       egress: [],
       pin: mcpDraft.pin.trim(),
       tools: [],
     }), "library.toast.added");
     if (ok) {
-      setMcpDraft((d) => ({ ...d, id: "", title: "", command: "", url: "", pin: "" }));
+      setMcpDraft((d) => ({ ...d, id: "", title: "", command: "", url: "", pin: "", envKeysText: "", headerKeysText: "" }));
       setEpoch((e) => e + 1);
     }
   }
@@ -242,7 +373,10 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
             {mcp.loading ? <Loading /> : null}
             {mcp.error ? <Text style={err}>{mcp.error}</Text> : null}
             {!mcp.loading && (mcp.data?.servers ?? []).length === 0 ? <Text style={small}>{t("library.mcp.empty")}</Text> : null}
-            {(mcp.data?.servers ?? []).map((row: McpRow) => (
+            {(mcp.data?.servers ?? []).map((row: McpRow) => {
+              const missing = missingSecretKeys(row);
+              const hasSecretKeys = row.envKeys.length > 0 || (row.headerKeys ?? []).length > 0;
+              return (
               <View key={row.id} style={{ gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
                 <Text style={{ fontSize: 14, color: theme.colors.foreground }}>{row.title}</Text>
                 <Text style={small}>
@@ -250,14 +384,30 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
                 </Text>
                 {row.enabled && !row.reviewCurrent ? <Text style={warn}>{t("library.status.staleActive")}</Text> : null}
                 <Text style={small}>{row.transport === "stdio" ? row.command : row.url}</Text>
-                {row.tools.length === 0 && row.envKeys.length === 0 ? <Text style={warn}>{t("library.mcp.noToolsHint")}</Text> : null}
+                {hasSecretKeys ? (
+                  <Text style={missing.length > 0 ? warn : small}>
+                    {missing.length > 0
+                      ? fmt(t("library.secret.missingHint"), { list: missing.join(", ") })
+                      : t("library.secret.allReady")}
+                  </Text>
+                ) : null}
+                {row.tools.length === 0 && missing.length === 0 ? <Text style={warn}>{t("library.mcp.noToolsHint")}</Text> : null}
                 <SheetActions>
+                  {hasSecretKeys ? (
+                    <Button
+                      colors={theme.colors}
+                      variant="outline"
+                      label={t("library.secret.action")}
+                      disabled={busy !== null || probeId !== null}
+                      onPress={() => setSecretRowId(row.id)}
+                    />
+                  ) : null}
                   <Button
                     colors={theme.colors}
                     variant="outline"
                     label={probeId === row.id ? t("library.mcp.probing") : t("library.mcp.probe")}
                     loading={probeId === row.id}
-                    disabled={probeId !== null || busy !== null || row.envKeys.length > 0}
+                    disabled={probeId !== null || busy !== null || missing.length > 0}
                     onPress={() => void probeMcp(row.id)}
                   />
                   <Button
@@ -277,7 +427,8 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
                   />
                 </SheetActions>
               </View>
-            ))}
+              );
+            })}
             <Text style={small}>{t("library.mcp.bindHint")}</Text>
             <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
               <Text style={{ fontSize: 13, color: theme.colors.foreground }}>{t("library.mcp.form.title")}</Text>
@@ -329,6 +480,30 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
                 />
               )}
               <InputField
+                key={`menvk-${epoch}`}
+                colors={theme.colors}
+                label={t("library.secret.envKeysLabel")}
+                hint={t("library.secret.envKeysHint")}
+                initialValue={mcpDraft.envKeysText}
+                monospace
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={(v: string) => setMcpDraft((d) => ({ ...d, envKeysText: v }))}
+              />
+              {mcpDraft.transport === "http" ? (
+                <InputField
+                  key={`mhdrk-${epoch}`}
+                  colors={theme.colors}
+                  label={t("library.secret.headerKeysLabel")}
+                  hint={t("library.secret.headerKeysHint")}
+                  initialValue={mcpDraft.headerKeysText}
+                  monospace
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChangeText={(v: string) => setMcpDraft((d) => ({ ...d, headerKeysText: v }))}
+                />
+              ) : null}
+              <InputField
                 key={`mpin-${epoch}`}
                 colors={theme.colors}
                 label={t("library.mcp.form.pin")}
@@ -352,6 +527,19 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
       ) : (
         <Text style={small}>{fmt(t("library.flag.off"), { flag: "F13" })}</Text>
       )}
+      {secretRowId !== null && (mcp.data?.servers ?? []).some((r) => r.id === secretRowId) ? (
+        <SecretModalBody
+          key={secretRowId}
+          theme={theme}
+          client={client}
+          row={(mcp.data?.servers ?? []).find((r) => r.id === secretRowId)!}
+          onClose={() => setSecretRowId(null)}
+          onSaved={() => {
+            setSecretRowId(null);
+            mcp.refresh();
+          }}
+        />
+      ) : null}
     </View>
   );
 }

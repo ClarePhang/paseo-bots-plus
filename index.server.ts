@@ -26,6 +26,7 @@ import {
   libraryMcpEnableRpc,
   libraryMcpListRpc,
   libraryMcpProbeRpc,
+  libraryMcpSecretSetRpc,
   libraryMcpReviewRpc,
   librarySkillsAddRpc,
   librarySkillsEnableRpc,
@@ -85,12 +86,14 @@ import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./se
 import { appendChatLog, buildTurnLogSummary, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
 import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled, setMcpToolsSnapshot } from "./server/library-mcp.ts";
 import { probeMcpTools } from "./server/mcp-probe.ts";
+import { configuredSecretKeys, maskSecretValues, mcpSecretsStore, type McpSecretNamespaces } from "./server/mcp-secrets.ts";
 import { buildLibraryMcpServers, syncBotLibraryMcp, type ChatMcpServerSpec } from "./server/mcp-inject.ts";
 import type { PaseoApi } from "./server/paseo-types.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
 const libraryDir = path.join(dataRoot, "library");
+const mcpSecrets = mcpSecretsStore(secretsDir);
 
 const botsPlusSettings = defineSettings({
   id: "bots-plus",
@@ -185,12 +188,22 @@ export default function contribute(server: PluginServerContext) {
   const f14On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F14")?.effective ?? true;
   const f24On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F24")?.effective ?? false;
   const f08On = async (): Promise<boolean> => computeFlags({}, await hostFlags()).find((f) => f.id === "F08")?.effective ?? true;
+  /** F13 二期：只取条目 envKeys/headerKeys 白名单内的 secret 值组装注入表（内部内存使用，不落审计/日志）。 */
+  const loadMcpSecretsMap = async (entries: Array<{ id: string }>): Promise<Record<string, McpSecretNamespaces>> => {
+    const out: Record<string, McpSecretNamespaces> = {};
+    for (const e of entries) {
+      out[e.id] = await mcpSecrets.get(e.id);
+    }
+    return out;
+  };
   /** F13 v2：bot 生效 F13（host ∧ bot 覆盖）→ 过滤后的库 MCP 注入表。 */
   const libraryServersForBot = async (bot: Bot): Promise<Record<string, ChatMcpServerSpec>> => {
     const host = await hostFlags();
     const f13 = computeFlags(bot.flags, host).find((f) => f.id === "F13")?.effective ?? true;
     if (!f13) return {};
-    return buildLibraryMcpServers(bot, await listMcp(libraryDir)).servers;
+    const entries = await listMcp(libraryDir);
+    const secretsMap = await loadMcpSecretsMap(entries);
+    return buildLibraryMcpServers(bot, entries, secretsMap).servers;
   };
   /** 存量主聊天热同步（审计先于动作；失败不阻断配置编辑，新 chat 仍带最新配置）。 */
   const syncLibraryMcpSafe = async (api: PaseoApi, botId: string, trigger: string): Promise<void> => {
@@ -206,6 +219,7 @@ export default function contribute(server: PluginServerContext) {
           setOptions: (chatId, patch) => api.agents.ref(chatId).setOptions(patch),
           mountRelay: eff("F33") ? (bId, aId) => relay.mountTools(bId, aId) : undefined,
           listEntries: () => listMcp(libraryDir),
+          loadSecrets: (entries) => loadMcpSecretsMap(entries),
         },
         row.bot,
         { f13: eff("F13", true), f33: eff("F33") },
@@ -863,7 +877,13 @@ export default function contribute(server: PluginServerContext) {
   // ── library.mcp.*（F13）：pin/工具描述快照/变更重审；v1 不联网探测 ──
   server.handle(libraryMcpListRpc, async () => {
     requireFlag(await f13On(), "F13");
-    return { servers: (await listMcp(libraryDir)).map((srv) => ({ ...srv, reviewCurrent: mcpReviewCurrent(srv) })) };
+    const list = await listMcp(libraryDir);
+    const servers = [];
+    for (const srv of list) {
+      const doc = await mcpSecrets.get(srv.id);
+      servers.push({ ...srv, reviewCurrent: mcpReviewCurrent(srv), secretConfigured: configuredSecretKeys(srv, doc) });
+    }
+    return { servers };
   });
   server.handle(libraryMcpAddRpc, async (input) => {
     requireFlag(await f13On(), "F13");
@@ -888,12 +908,29 @@ export default function contribute(server: PluginServerContext) {
     requireFlag(await f13On(), "F13");
     const entry = (await listMcp(libraryDir)).find((srv) => srv.id === id);
     if (!entry) throw new Error(`MCP 不存在：${id}`);
-    if (entry.envKeys.length > 0) throw new Error(`含 envKeys 的条目需 secrets 接线后才能探测（一期不支持）：${id}`);
-    // 审计先于动作：intent 先落盘再 spawn/联网探测；探测失败不写回旧快照
+    const doc = await mcpSecrets.get(id);
+    const missingEnv = entry.envKeys.filter((k) => !doc.env[k]);
+    const missingHdr = (entry.headerKeys ?? []).filter((k) => !doc.headers[k]);
+    if (missingEnv.length > 0 || missingHdr.length > 0) {
+      throw new Error(`秘密值未配置齐（缺 env: ${missingEnv.join(",") || "无"}；header: ${missingHdr.join(",") || "无"}）——请先在「密钥」中填写`);
+    }
+    const env = Object.fromEntries(entry.envKeys.map((k) => [k, doc.env[k]]));
+    const headers = Object.fromEntries((entry.headerKeys ?? []).map((k) => [k, doc.headers[k]]));
+    // 审计先于动作：intent 先落盘再 spawn/联网探测；错误信息先过 maskSecretValues 再进审计与抛出
     return auditMutation("library.mcp.probe", { id, transport: entry.transport }, async () => {
-      const tools = await probeMcpTools({ transport: entry.transport, command: entry.command, url: entry.url });
-      const server = await setMcpToolsSnapshot(libraryDir, id, tools);
-      return { server, toolCount: tools.length };
+      try {
+        const tools = await probeMcpTools({
+          transport: entry.transport,
+          command: entry.command,
+          url: entry.url,
+          env,
+          headers,
+        });
+        const server = await setMcpToolsSnapshot(libraryDir, id, tools);
+        return { server, toolCount: tools.length };
+      } catch (error) {
+        throw new Error(maskSecretValues(error instanceof Error ? error.message : String(error), { ...env, ...headers }));
+      }
     });
   });
   server.handle(libraryMcpEnableRpc, async ({ id, enabled }, context) => {
@@ -902,6 +939,28 @@ export default function contribute(server: PluginServerContext) {
       server: await setMcpEnabled(libraryDir, id, enabled),
     }));
     await resyncBotsUsingMcp(context.paseo, id, "library.mcp.enable");
+    return out;
+  });
+
+  server.handle(libraryMcpSecretSetRpc, async ({ id, env, headers }, context) => {
+    requireFlag(await f13On(), "F13");
+    // auditMutation 包内做白名单校验与值校验：intent/result 只记键名，绝不记录密钥值
+    const out = await auditMutation(
+      "library.mcp.secret.set",
+      { id, envKeys: Object.keys(env ?? {}).sort(), headerKeys: Object.keys(headers ?? {}).sort() },
+      async () => {
+        const entry = (await listMcp(libraryDir)).find((srv) => srv.id === id);
+        if (!entry) throw new Error(`MCP 不存在：${id}`);
+        const badEnv = Object.keys(env ?? {}).filter((k) => !entry.envKeys.includes(k));
+        const badHdr = Object.keys(headers ?? {}).filter((k) => !(entry.headerKeys ?? []).includes(k));
+        if (badEnv.length > 0 || badHdr.length > 0) {
+          throw new Error(`密钥键不在条目白名单（envKeys/headerKeys）内，已拒绝：${[...badEnv, ...badHdr].join(", ")}`);
+        }
+        const saved = await mcpSecrets.set(id, { ...(env !== undefined ? { env } : {}), ...(headers !== undefined ? { headers } : {}) });
+        return { ok: true as const, configured: configuredSecretKeys(entry, saved) };
+      },
+    );
+    await resyncBotsUsingMcp(context.paseo, id, "library.mcp.secret.set");
     return out;
   });
 

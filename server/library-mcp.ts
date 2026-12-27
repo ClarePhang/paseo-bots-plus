@@ -23,6 +23,8 @@ export interface McpEntry {
   url: string | null;
   /** env 白名单（只存键名；值在 secrets store，write-only）。 */
   envKeys: string[];
+  /** HTTP header 秘密键白名单（只存键名；值在 secrets store，write-only；旧文件缺省为 []）。 */
+  headerKeys: string[];
   /** 出站主机白名单。 */
   egress: string[];
   /** 版本或内容哈希（pin 语义）。 */
@@ -56,12 +58,22 @@ export function assertHttpMcpUrl(url: string): void {
   if (parsed.hostname === "") throw new Error("http MCP url 缺少主机名");
 }
 
+/** 归一化旧文件可选字段（headerKeys 默认 []），所有读/写路径返回前统一走它。 */
+export function normalizeMcpEntry(entry: McpEntry): McpEntry {
+  return { ...entry, headerKeys: Array.isArray(entry.headerKeys) ? entry.headerKeys : [] };
+}
+
+const MCP_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const MCP_HEADER_KEY_RE = /^[A-Za-z][A-Za-z0-9-]{0,127}$/;
+
 export function mcpFingerprint(entry: Omit<McpEntry, "reviewedFingerprint" | "enabled">): string {
   const canonical = JSON.stringify({
     transport: entry.transport,
     command: entry.command,
     url: entry.url,
     envKeys: [...entry.envKeys].sort(),
+    // 仅非空时纳入指纹——保证无 headerKeys 的旧条目指纹逐字节不变（原评审基线不失效）
+    ...((entry.headerKeys ?? []).length > 0 ? { headerKeys: [...(entry.headerKeys ?? [])].sort() } : {}),
     egress: [...entry.egress].sort(),
     pin: entry.pin,
     tools: [...entry.tools].sort((a, b) => a.name.localeCompare(b.name)),
@@ -80,7 +92,7 @@ export async function listMcp(libraryDir: string): Promise<McpEntry[]> {
   const out: McpEntry[] = [];
   for (const name of names) {
     const entry = await readJson<McpEntry>(path.join(dir, name));
-    if (entry) out.push(entry);
+    if (entry) out.push(normalizeMcpEntry(entry));
   }
   return out.toSorted((a, b) => a.id.localeCompare(b.id));
 }
@@ -94,6 +106,7 @@ export async function addMcp(
     command?: string;
     url?: string;
     envKeys?: string[];
+    headerKeys?: string[];
     egress?: string[];
     pin: string;
     tools?: McpToolSnapshot[];
@@ -108,13 +121,18 @@ export async function addMcp(
       throw new Error(`egress 白名单项非法（仅 host[:port]）：${host}`);
     }
   }
+  const envKeys = [...new Set(input.envKeys ?? [])].sort();
+  const headerKeys = [...new Set(input.headerKeys ?? [])].sort();
+  for (const k of envKeys) if (!MCP_ENV_KEY_RE.test(k)) throw new Error(`非法 env 键名（须为环境变量名）：${k}`);
+  for (const k of headerKeys) if (!MCP_HEADER_KEY_RE.test(k)) throw new Error(`非法 header 键名：${k}`);
   const entry: McpEntry = {
     id: input.id,
     title: input.title,
     transport: input.transport,
     command: input.transport === "stdio" ? input.command!.trim() : null,
     url: input.transport === "http" ? input.url!.trim() : null,
-    envKeys: [...new Set(input.envKeys ?? [])].sort(),
+    envKeys,
+    headerKeys,
     egress: [...new Set(input.egress ?? [])].sort(),
     pin: input.pin,
     tools: (input.tools ?? []).map((t) => ({ name: t.name, descriptionSha: t.descriptionSha })),
@@ -136,8 +154,9 @@ export async function reviewMcp(libraryDir: string, id: string): Promise<{ revie
   assertMcpId(id);
   const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
   if (!entry) throw new Error(`MCP 不存在：${id}`);
-  const fingerprint = mcpFingerprint(entry);
-  await writeJsonAtomic(entryFile(libraryDir, id), { ...entry, reviewedFingerprint: fingerprint });
+  const base = normalizeMcpEntry(entry);
+  const fingerprint = mcpFingerprint(base);
+  await writeJsonAtomic(entryFile(libraryDir, id), { ...base, reviewedFingerprint: fingerprint });
   return { reviewedFingerprint: fingerprint };
 }
 
@@ -151,7 +170,7 @@ export async function setMcpEnabled(libraryDir: string, id: string, enabled: boo
       throw new Error(`评审门：配置/工具快照与评审基线不一致（变更需重审）：${id}`);
     }
   }
-  const next = { ...entry, enabled };
+  const next = { ...normalizeMcpEntry(entry), enabled };
   await writeJsonAtomic(entryFile(libraryDir, id), next);
   return next;
 }
@@ -163,7 +182,7 @@ export async function setMcpToolsSnapshot(libraryDir: string, id: string, tools:
   const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
   if (!entry) throw new Error(`MCP 不存在：${id}`);
   const next: McpEntry = {
-    ...entry,
+    ...normalizeMcpEntry(entry),
     tools: tools.map((t) => ({ name: t.name, descriptionSha: t.descriptionSha })),
   };
   await writeJsonAtomic(entryFile(libraryDir, id), next);

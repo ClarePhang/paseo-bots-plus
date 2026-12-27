@@ -25,6 +25,7 @@ function entry(over: Partial<McpEntry> & { id: string }): McpEntry {
     reviewedFingerprint: null,
     enabled: false,
     ...over,
+    headerKeys: over.headerKeys ?? [],
   };
   return base;
 }
@@ -68,7 +69,7 @@ test("buildLibraryMcpServers：合法 stdio/http 输出，envKeys 非空拒绝�
     s1: { type: "stdio", command: "npx", args: ["-y", "@scope/pkg", "--flag"] },
     h1: { type: "http", url: "https://mcp.example.com/sse" },
   });
-  assert.deepEqual(sel.skipped, [{ id: "sec", reason: "secret-env-unsupported" }]);
+  assert.deepEqual(sel.skipped, [{ id: "sec", reason: "secret-missing" }]);
 });
 
 test("buildLibraryMcpServers：所有拒绝理由逐一命中且不阻断其他条目", () => {

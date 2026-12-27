@@ -1336,3 +1336,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
   - 新 profile 首开会弹 22 次 `Allow plugin in this app?`——必须对 `bots-plus` 点 `Allow`（点 Don't allow 会导致本插件在侧栏不挂载，`Bots+` 文本为 0）；点文本对 RN-web 内部节点易 actionability 超时，改用 `boundingBox`/坐标点击最稳；命令中心 `Ctrl+K` 默认开工作区搜索，需先点 `Actions` 标签页再搜命令名。
   - 实测结果：`Bots+` 主行 + 齿轮图标 + 审批/Doctor 快捷行在宿主 Settings 未动情况下正常显示；列表→基本信息二级页→返回正常；齿轮弹窗勾选 pin 后左侧栏立即出现 `bot 测试 1` 行与状态点（证明 device scope `useSettings` 在宿主 0.22.4 生效）；命令中心 `用量评审` 打开 `bots-plus-settings-screen?tab=usage` 显示 6 Tab Hub 与用量面板。
 - 门禁：typecheck 0 / **495 tests** / i18n **712** / LD-4 45 / design-check / redaction 全过；插件 reload `running`。
+
+## F13 二期 secrets：env/header 秘密存储、注入与探测（2026-12-27）
+- 存储：`server/mcp-secrets.ts`（`mcpSecretsStore`）存 `secretsDir/mcp/<id>.json`（与 `secrets/hooks/` 同级独立子目录），`writeJsonAtomic(..., 0o600)`；每份 `{ env: {}, headers: {} }` 分命名空间防键名冲突；空串值删除键，NUL/CRLF(header)/8192 字符上限 fail-closed。
+- write-only 红线：RPC 只提供 `library.mcp.secret.set`（46 法），输出 `{ ok:true, configured:{env,headers} }` 与 `library.mcp.list` 的 `secretConfigured` 只回键名；`auditMutation` payload 也只传键名数组。设置后触发 `resyncBotsUsingMcp` 热同步引用 bot。
+- 指纹兼容：`mcpFingerprint` 对空 `headerKeys` **不写该键进 canonical JSON**——保证一期已评审条目指纹不变（有单测 `expectedOldSha` 逐字节比对验证）；`normalizeMcpEntry` 保证旧 JSON 读出/返回都带 `headerKeys: []`。
+- 注入与探测安全：`buildLibraryMcpServers` 第三参 secrets map 只挑 `entry.envKeys`/`entry.headerKeys` 键（store 里即便有额外键也不注入，测试断言 `UNRELATED_KEY` 不进 env）；缺值返回 `secret-missing`（取代一期 `secret-env-unsupported`）。`probeMcpTools` 接 `env`/`headers`（http 含 DELETE 会话清理也带 headers），stderr 与外层 catch 都走 `maskSecretValues`（替换长度 ≥4 的实际值）+ `redactSecrets`。
+- 测试：`tests/mcp-secrets.test.ts` 4 例（真子进程 env secret 校验与错误脱敏、本地 http Bearer 鉴权、0600/CRLF/清除、白名单隔离注入与旧指纹兼容）；全量 **499 tests** / i18n **730 键**。
