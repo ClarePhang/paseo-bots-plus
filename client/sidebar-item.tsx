@@ -9,7 +9,7 @@ import { Button } from "./controls/index.ts";
 import { stateColor } from "./office-view.tsx";
 import { BOT_LABEL, botOf, crewState } from "./model.ts";
 import { useCrew } from "./crew-state.ts";
-import { MAX_SIDEBAR_PINS, mainChatAgentId, summarizeBotStates, togglePinnedBot, type PinnedDotState } from "./sidebar-settings.ts";
+import { DEFAULT_BOTS_PLUS_UI, MAX_SIDEBAR_PINS, mainChatAgentId, summarizeBotStates, togglePinnedBot, type PinnedDotState } from "./sidebar-settings.ts";
 import { useBotsPlusUi } from "./use-ui-settings.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
@@ -37,7 +37,7 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
   const paseo = usePaseo();
   const toast = useToast();
   const { settings, commit } = useBotsPlusUi();
-  const values = settings.status === "ready" ? settings.values : { showShortcuts: true, pinnedBots: [], pinnedOpen: "detail" as const };
+  const values = settings.status === "ready" ? settings.values : DEFAULT_BOTS_PLUS_UI;
   const [gearOpen, setGearOpen] = useState(false);
 
   const pinnedIds = values.pinnedBots;

@@ -21,7 +21,7 @@ test("侧栏设置：defineSettings 为 device scope、id 合法、默认值与�
   assert.equal(botsPlusUiSettings.scope, "device");
   assert.equal(botsPlusUiSettings.version, 1);
   assert.deepEqual(botsPlusUiSettings.schema.parse({}), DEFAULT_BOTS_PLUS_UI);
-  assert.deepEqual(DEFAULT_BOTS_PLUS_UI, { showShortcuts: true, pinnedBots: [], pinnedOpen: "detail" });
+  assert.deepEqual(DEFAULT_BOTS_PLUS_UI, { showShortcuts: true, pinnedBots: [], pinnedOpen: "detail", defaultProvider: "", defaultPresetId: "" });
   assert.throws(() => botsPlusUiSettings.schema.parse({ pinnedBots: Array.from({ length: 9 }, (_, i) => `b${i}`) }));
   assert.throws(() => botsPlusUiSettings.schema.parse({ pinnedOpen: "other" }));
 });
@@ -60,7 +60,7 @@ test("mainChatAgentId：按 BOT_LABEL 归属、排除子代理、取最新 updat
 test("批 S 源码门禁：办公室窄屏不再锁列表、F24 空态有跳转、Board 只挂办公室模式；左侧栏走新组件", () => {
   const op = read("client/office-panel.tsx");
   assert.ok(!op.includes('if (layout.compact) setMode("list")'), "仍存在 compact 强制列表 effect");
-  assert.ok(op.includes('client.openSettings("bots-plus-flags")'), "F24 空态缺去 Flags 开启按钮");
+  assert.ok(op.includes('params: { tab: "flags" }'), "F24 空态缺去 Flags Tab 开启按钮");
   assert.ok(op.includes("highlighted={highlightSet}"), "场景未接状态筛选高亮");
   assert.ok(op.includes('{office ? <Board'), "Board 仍常驻列表模式");
 

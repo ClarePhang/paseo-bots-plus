@@ -28,7 +28,8 @@ import {
 import { FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
-import { blankNewBotDraft, botIdError, newBotFormError, newBotInput, presetFromBot, type NewBotDraft } from "../shared/settings-presets.ts";
+import { blankNewBotDraft, botIdError, newBotFormError, newBotInput, presetFromBot, seedNewBotDraft, type NewBotDraft } from "../shared/settings-presets.ts";
+import { useBotsPlusUi } from "./use-ui-settings.ts";
 import { t } from "../shared/locales.ts";
 import {
   AccessEditor,
@@ -182,7 +183,7 @@ function EntryRow({ theme, icon, tint, label, onPress, active }: {
  * 落定——置 loading 并 waitForReady 等一次（有界超时），到位后整表刷新；超时/失败按已得数据
  * 落定（编辑器对加载中字段渲染「目录加载中…」，超时后退自由文本），不轮询、不阻塞编辑器。
  */
-function useModelCatalog(): ModelCatalog {
+export function useModelCatalog(): ModelCatalog {
   const paseo = usePaseo();
   const [catalog, setCatalog] = useState<ModelCatalog>({ loading: true, error: null, providers: [] });
   useEffect(() => {
@@ -329,11 +330,22 @@ function NewBotSheet({ theme, client, settings, onClose }: {
   const colors = theme.colors;
   const toast = useToast();
   const catalog = useModelCatalog();
+  const { settings: uiSettings } = useBotsPlusUi();
   const [draft, setDraft] = useState<NewBotDraft>(blankNewBotDraft);
+  const [baseDraft, setBaseDraft] = useState<NewBotDraft>(blankNewBotDraft);
+  const [seeded, setSeeded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const presets = settings.status === "ready" ? settings.values.presets : [];
-  const dirty = JSON.stringify(draft) !== JSON.stringify(blankNewBotDraft());
+  // 两份本地设置文档就绪后播种一次「新建默认值」草稿并冻结脏检查基准（此后用户手改不重置基准）。
+  useEffect(() => {
+    if (seeded || uiSettings.status !== "ready" || settings.status === "loading") return;
+    const next = seedNewBotDraft(uiSettings.values, presets);
+    setDraft(next);
+    setBaseDraft(next);
+    setSeeded(true);
+  }, [seeded, uiSettings, settings.status, presets]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseDraft);
 
   /** 预设单选：再点取消；name 只在空时被预填（用户手填的 name/id/provider 恒优先，preset draft 只补其余）。 */
   function selectPreset(presetId: string | null) {

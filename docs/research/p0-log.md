@@ -1322,3 +1322,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
   - 注：`bots.list` RPC 行不含 `primaryChatId`，置顶行用 `useCrew` 的 agents 按 `botOf(agent)`（`bots-plus.bot` label）归属算状态，点击原生聊天用 `mainChatAgentId`（排除 `paseo.parent-agent-id` 子代理取最新 `updatedAt`）经 `openExternalUrl("paseo://h/<hostId>/agent/<agentId>")` 打开——零契约改动。
 - 办公室：删 compact 强制 list、头部两行化 `Button`、状态 chips 可点筛选（`highlighted` 场景调暗 + 列表过滤）+ 搜索框、`Board` 仅 office 渲染、F24 空态 `requiresUnmet` + `openSettings` 跳转。保留 `Board` 熔断警示行在所有模式头部可见。
 - 门禁：typecheck 0 / **489 tests** / i18n **707 键** / design-check LD-1..5（45 rpc）PASS / redaction 0；实机 reload `running` + `Plugin ready`（宿主已编译新客户端包）。
+
+## 批 M：Settings 收敛 + 新建默认值（2026-12-27）
+- 契约确认：`addSettingsScreen` 的 `Component` 类型是 `ComponentType<PluginSurfaceProps>`（**无 `params`**），只有 `addScreen` 的 `PluginScreenProps` 有 `params`。故采用「1 个 `addSettingsScreen`（无参 Tab 壳）+ 1 个 `addScreen("bots-plus-settings-screen", screenMode)` 接 `params.tab` + 5 个旧 settings id 转 `addScreen` 薄壳」结构；旧 id 不再出现在宿主 Settings 菜单，内部调用一律改 `openScreen({ screenId: "bots-plus-settings-screen", params: { tab } })`。
+- 滚动差异：子设置屏均不自包 ScrollView（宿主设置页自带滚动）→ `Hub` 在非 `screenMode` 下根为普通 `View` 交宿主滚动，`screenMode` 时外层包一层 `<ScrollView>`，避免嵌套 ScrollView 高度塌陷。
+- 新建默认值：只预填表单实际消费的 `defaultProvider` 与 `defaultPresetId`（preset 已被删则不预填），`seedNewBotDraft` 纯函数播种；`NewBotSheet` 以 `baseDraft` 冻结脏检查基准（预填未改不弹「放弃修改」）。
+- 踩坑：在根 tsconfig（`lib: ["ES2024"]`、无 DOM）里的测试文件若直接 import `.tsx` 客户端图，会把 DOM `URL`/`Symbol.dispose` 类型拉进全局导致 `tests/history.test.ts` 报 URL 类型不兼容 → 把纯 `HUB_TABS`/`parseHubTab` 抽进零依赖 `client/hub-tabs.ts` 供测试导入。
+- 门禁：typecheck 0 / 492 tests / i18n 715 / LD-4 45 / redaction 0；实机 reload running。

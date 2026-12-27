@@ -15,6 +15,10 @@ export const botsPlusUiSettings = defineSettings({
     pinnedBots: z.array(z.string().min(1)).max(MAX_SIDEBAR_PINS).default([]),
     /** 点击置顶 bot 打开哪里：bot 详情页（detail）或原生主聊天（chat）。 */
     pinnedOpen: z.enum(["detail", "chat"]).default("detail"),
+    /** 新建 bot 表单默认预填的 provider（空=按现状不预填）；仅表单预填，不自动建 bot。 */
+    defaultProvider: z.string().default(""),
+    /** 新建 bot 表单默认选中的预设 id（空或预设已删除=不预填）。 */
+    defaultPresetId: z.string().default(""),
   }),
 });
 

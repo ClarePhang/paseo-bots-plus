@@ -705,5 +705,13 @@
   "office.search.placeholder": "搜索角色、模型或名称",
   "office.filter.filtered": "已应用筛选",
   "office.panel.requiresUnmet": "未满足的依赖：{list}（需先开启依赖项）",
-  "office.panel.openFlags": "前往 Flags 设置开启"
+  "office.panel.openFlags": "前往 Flags 设置开启",
+  "settings.hub.title": "Bots+",
+  "settings.tab.general": "常规",
+  "settings.general.defaultsInfo": "新建 bot 表单预填默认值（只在打开新建弹窗时预填，仍可手改；不会自动创建 bot）",
+  "settings.general.defaultProvider": "默认 Provider",
+  "settings.general.defaultProviderAuto": "不预填（按表单默认）",
+  "settings.general.defaultPreset": "默认预设",
+  "settings.general.noDefaultPreset": "不选预设",
+  "settings.general.sidebarHint": "左侧栏置顶 bot 列表与顺序请在左侧栏 Bots+ 右侧齿轮里管理。"
 }

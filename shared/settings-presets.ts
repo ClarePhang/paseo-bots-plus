@@ -77,6 +77,18 @@ export function blankNewBotDraft(): NewBotDraft {
   return { presetId: null, id: "", name: "", provider: "" };
 }
 
+/** 带「新建默认值」的播种草稿：默认 provider 直接填入，默认 preset 仅在仍存在时预选中。 */
+export function seedNewBotDraft(
+  defaults: { defaultProvider: string; defaultPresetId: string },
+  presets: readonly { id: string }[],
+): NewBotDraft {
+  const base = blankNewBotDraft();
+  const presetId = defaults.defaultPresetId.trim() !== "" && presets.some((entry) => entry.id === defaults.defaultPresetId)
+    ? defaults.defaultPresetId
+    : null;
+  return { ...base, presetId, provider: defaults.defaultProvider.trim() };
+}
+
 /** id 校验（同 server createBot assertSafeId 的 SAFE_ID 形态前置）：空/不合法 → 文案。 */
 export function botIdError(id: string): string | null {
   return SAFE_ID.test(id.trim()) ? null : t("presets.new.id.invalid");

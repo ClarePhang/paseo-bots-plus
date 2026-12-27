@@ -6,6 +6,8 @@
 
 ### Added
 
+- **设置页收敛与新建默认值（批 M，参考上游单设置入口）**：宿主 Settings → Plugins 下原先的 5 个 Bots+ 条目（同图标难分）收敛为**唯一的「Bots+」设置入口**，内部以顶部分段 Tab 承载「常规 / Flags / 库 / 预设 / 兼容 / 用量」，按当前 Tab 条件挂载子面板。旧 5 个 id 兼容为 `addScreen` 路由壳（不占 Settings 菜单，旧跳转直达对应 Tab），`openSettings` 内部跳转改为带 `tab` 参数的 `bots-plus-settings-screen`。「常规」页可配侧栏快捷入口/点击方式与**新建 bot 默认 Provider / 默认预设**（存 `bots-plus-ui` 的向后兼容默认字段；`NewBotSheet` 在两份本地设置就绪后播种一次，脏检查基准同步改为播种值，不自动创建 bot）。命令中心补「审批」「Doctor」入口；办公室 F24 跳转改走 `openScreen` 直达 Flags Tab。
+
 - **左侧栏入口增强与入口设置（批 S，参考上游 `PaseoBotsSidebar`）**：左侧栏 `Bots+` 主行尾部新增齿轮按钮打开「左侧栏入口设置」弹窗；下方可显示**审批**（带待批数 warning 角标）与 **Doctor** 快捷子行（可关），以及**置顶 bot 行**（最多 8 个，行尾实时状态点按 `needs-input > failed > working > ready > idle` 优先级汇总）。点击置顶 bot 可配置打开「Bot 详情页」或「原生主聊天」（`paseo://` deep link）。设置存 `defineSettings({ id: "bots-plus-ui", scope: "device" })` + `useSettings`（宿主设备本地存储 CAS 写，**不新增插件 RPC，LD-4 仍 45 法**）；Bot 详情基本信息区同步新增「在左侧栏固定此 bot」开关。同时修掉：审批/Doctor 页打开时侧栏对应行不高亮、bot 详情宿主顶栏显示 `Bot <id>` 而非 bot 名（`bot-detail` 支持 `params.title`）。
 - **右侧栏办公室快修（批 S，参考 `lobby`）**：
   - **窄面板不再锁死列表**：移除 `layout.compact` 强制 `mode="list"` 与隐藏切换按钮的逻辑，右侧栏可直接看像素办公室；「办公室 / 列表」分段按钮、Auto/−/＋ 缩放控件改为带按压反馈的 `Button` 组件，模式持久化记忆。

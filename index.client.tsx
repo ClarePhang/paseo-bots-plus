@@ -6,13 +6,10 @@ import "./client/register-locales.ts";
 import { BotsScreen, BotDetailScreen } from "./client/bots-screen.tsx";
 import { ApprovalsScreen } from "./client/approvals-screen.tsx";
 import { DoctorScreen } from "./client/doctor-screen.tsx";
-import { FlagsSettingsScreen } from "./client/flags-settings.tsx";
-import { CompatSettingsScreen } from "./client/compat-settings.tsx";
-import { PresetsSettingsScreen } from "./client/presets-settings.tsx";
-import { UsageReviewScreen } from "./client/usage-review.tsx";
 import { OfficePanel } from "./client/office-panel.tsx";
 import { fmt } from "./client/editors/index.ts";
-import { LibrarySettingsScreen } from "./client/library-settings.tsx";
+import { BotsPlusSettingsHub } from "./client/settings-hub.tsx";
+import { parseHubTab, type HubTab } from "./client/hub-tabs.ts";
 import { LogoIcon } from "./client/logo-icon.tsx";
 import { BotsPlusSidebarItem } from "./client/sidebar-item.tsx";
 
@@ -55,6 +52,14 @@ function registerOffice(client: PluginClientContext): () => void {
   });
 }
 
+const LEGACY_SETTINGS_TABS: readonly [string, HubTab][] = [
+  ["bots-plus-flags", "flags"],
+  ["bots-plus-compat", "compat"],
+  ["bots-plus-presets", "presets"],
+  ["bots-plus-usage", "usage"],
+  ["bots-plus-library", "library"],
+];
+
 /** E 批（UI1–UI4）+ U4 集成：办公室面板注册（F24 门控）、头部按钮、i18n 字典注册。 */
 export default function contribute(client: PluginClientContext) {
   const removers = [
@@ -67,11 +72,21 @@ export default function contribute(client: PluginClientContext) {
     client.addScreen({ id: "approvals", title: t("screen.approvals.title"), Component: (p) => <ApprovalsScreen {...p} client={client} /> }),
     client.addScreen({ id: "doctor", title: t("screen.doctor.title"), Component: (p) => <DoctorScreen {...p} client={client} /> }),
     client.addSidebarHeaderItem({ id: "bots", title: "Bots+", Component: (p) => <BotsPlusSidebarItem {...p} client={client} /> }),
-    client.addSettingsScreen({ id: "bots-plus-flags", title: t("screen.flags.title"), icon: LogoIcon, Component: (p) => <FlagsSettingsScreen {...p} client={client} /> }),
-    client.addSettingsScreen({ id: "bots-plus-compat", title: t("compat.screen.title"), icon: LogoIcon, Component: (p) => <CompatSettingsScreen {...p} client={client} /> }),
-    client.addSettingsScreen({ id: "bots-plus-presets", title: t("presets.screen.title"), icon: LogoIcon, Component: (p) => <PresetsSettingsScreen {...p} /> }),
-    client.addSettingsScreen({ id: "bots-plus-usage", title: t("usage.screen.title"), icon: LogoIcon, Component: (p) => <UsageReviewScreen {...p} client={client} /> }),
-    client.addSettingsScreen({ id: "bots-plus-library", title: t("library.screen.title"), icon: LogoIcon, Component: (p) => <LibrarySettingsScreen {...p} client={client} /> }),
+    // 批 M：宿主 Settings 只挂 1 个 Bots+ 入口；带 Tab 参数跳转走 screen 路由（addSettingsScreen 无 params）。
+    client.addSettingsScreen({ id: "bots-plus-settings", title: t("settings.hub.title"), icon: LogoIcon, Component: (p) => <BotsPlusSettingsHub {...p} client={client} /> }),
+    client.addScreen({
+      id: "bots-plus-settings-screen",
+      title: t("settings.hub.title"),
+      Component: (p) => <BotsPlusSettingsHub {...p} client={client} screenMode initialTab={parseHubTab(p.params.tab)} />,
+    }),
+    // 旧 5 个设置 id 兼容为 screen 重定向壳（不再出现在宿主 Settings 列表；旧 openScreen 跳转直达对应 Tab）。
+    ...LEGACY_SETTINGS_TABS.map(([legacyId, tab]) =>
+      client.addScreen({
+        id: legacyId,
+        title: t("settings.hub.title"),
+        Component: (p) => <BotsPlusSettingsHub {...p} client={client} screenMode initialTab={tab} />,
+      }),
+    ),
     client.addCommandCenterItem({
       id: "bots-plus",
       title: t("command.bots.title"),
@@ -86,7 +101,23 @@ export default function contribute(client: PluginClientContext) {
       icon: LogoIcon,
       context: "global",
       keywords: ["usage", "用量", "review", "评审", "flags"],
-      onSelect: (context) => context.openSettings("bots-plus-usage"),
+      onSelect: (context) => context.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "usage" } }),
+    }),
+    client.addCommandCenterItem({
+      id: "bots-plus-approvals",
+      title: t("screen.approvals.title"),
+      icon: "ShieldCheck",
+      context: "global",
+      keywords: ["approvals", "approval", "审批", "确认", "pending"],
+      onSelect: (context) => context.openScreen({ screenId: "approvals" }),
+    }),
+    client.addCommandCenterItem({
+      id: "bots-plus-doctor",
+      title: t("screen.doctor.title"),
+      icon: "Stethoscope",
+      context: "global",
+      keywords: ["doctor", "诊断", "自检", "health"],
+      onSelect: (context) => context.openScreen({ screenId: "doctor" }),
     }),
     registerOffice(client),
   ];

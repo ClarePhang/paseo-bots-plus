@@ -501,7 +501,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
           </Text>
         ) : null}
         <View style={{ flexDirection: "row", marginTop: 4 }}>
-          <Button colors={colors} variant="default" label={t("office.panel.openFlags")} onPress={() => client.openSettings("bots-plus-flags")} />
+          <Button colors={colors} variant="default" label={t("office.panel.openFlags")} onPress={() => client.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "flags" } })} />
         </View>
       </View>
     );

@@ -705,5 +705,13 @@
   "office.search.placeholder": "Search agents, models or names",
   "office.filter.filtered": "Filters applied",
   "office.panel.requiresUnmet": "Unmet dependencies: {list} (enable them first)",
-  "office.panel.openFlags": "Open Flags settings"
+  "office.panel.openFlags": "Open Flags settings",
+  "settings.hub.title": "Bots+",
+  "settings.tab.general": "General",
+  "settings.general.defaultsInfo": "Prefill defaults in the New Bot form (still editable; never auto-creates a bot)",
+  "settings.general.defaultProvider": "Default provider",
+  "settings.general.defaultProviderAuto": "None (form default)",
+  "settings.general.defaultPreset": "Default preset",
+  "settings.general.noDefaultPreset": "No preset",
+  "settings.general.sidebarHint": "Manage pinned sidebar bots and order via the gear next to Bots+ in the sidebar."
 }
