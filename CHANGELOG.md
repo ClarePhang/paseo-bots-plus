@@ -29,6 +29,9 @@
 
 ### Fixed
 
+- **例行等待权限审批超时判转人工（吸收 failUnattended，权限超时对账）**：此前非 question 型权限请求卡在等审批时，例行会挂到 30min 租约超时才转 `lease-expired` 并占住单飞位。现在 `permission.before`（非 question 的 tool 请求）登记 `openPermissionWaits`（`permission.after` 核销），tick 对**持本 run 有效内存占位且权限等待持续超阈值**（`permissionWaitTimeoutMs` 默认 5min，<=0 禁用）的 run 提前转 `interrupted`（`stopReason=permission-wait-timeout:<sec>s`）、释放单飞占位、写审计 `scheduler.permission-wait-timeout` 并触发 F04 终态日志。不计熔断失败、不自动重试；晚到的 `turn.after` 自动忽略；无权限请求的长思考 turn 与插件 reload 后无内存占位的 run 均不误杀。
+
+
 - **收尾门控提示**：审批页在 F08 关闭时显示 FlagOffNote 并禁用批准/拒绝按钮（不再点击后才报错）；`FlagOffNote` 标题改用 `flags.title.*` 双语键；Flags 设置页关闭被依赖 flag（如 F33）时，确认弹窗提前列出将因传递依赖失效的已开启项（`cascadeIfTurnedOff`，设置值本身保留）。
 
 ：bot 详情 17 个分区支持折叠（标题行 trailing 切换按钮 + 全部展开/收起），**收起时不挂载子组件**——未展开的记忆/日志等区不再后台空读文件与轮询；默认仅展开「基本信息」与「模型」两区，选中分组 chip 或输入搜索词时自动展开过滤结果。`flags.title.F01..F34` 双语键落地，Flags 设置页（含搜索、确认弹窗）与 Doctor 页的 flag 标题改用 i18n（此前英文界面直接显示中文 `def.title`）。

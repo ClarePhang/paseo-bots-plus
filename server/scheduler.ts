@@ -102,6 +102,8 @@ export interface SchedulerDeps {
   notifyRoutineFailure?: (input: { botId: string; routineId: string; failures: number }) => Promise<boolean | void>;
   /** F04 日志面（可选）：run 终态写 `logs/chats/<day>.md`；缺省=不写。 */
   appendLog?: (botId: string, line: string) => Promise<void>;
+  /** 例行等待权限审批的超时（ms）：默认 5min，<=0 禁用。超时转 interrupted 转人工（不自动重试）。 */
+  permissionWaitTimeoutMs?: number;
   /** R18 采集器（可选）：F06/F07/F17/F18 事件出口；index.server 接 recordUsage。 */
   usageCollector?: (entry: { flag: string; botId: string; event: string; outcome?: "ok" | "fail"; value?: unknown }) => void;
   now(): Date;
@@ -283,9 +285,23 @@ export class Scheduler {
   private readonly turnStarts = new Map<string, string>();
   /** requestId → 归因（permission.before 记录；permission.after 按其核销/置位，铁律 3 第②层）。 */
   private readonly permissionByRequest = new Map<string, { agentId: string; botId: string; cls: string; expiresAtMs: number }>();
+  /** requestId → 未完结权限请求最早观测时刻（含 read 类严格审批；permission.after 核销）。用于例行等审批超时，与 writeOccurred 归因表解耦。 */
+  private readonly openPermissionWaits = new Map<string, { agentId: string; sinceMs: number }>();
 
   constructor(deps: SchedulerDeps) {
     this.deps = deps;
+  }
+
+  /** 登记一次未完结权限请求（任何 cls；幂等保留最早 sinceMs，上限 500 条防泄漏）。 */
+  notePermissionSeen(agentId: string, requestId: string, nowMs: number): void {
+    if (!requestId || requestId.length > 200) return;
+    if (!this.openPermissionWaits.has(requestId)) {
+      this.openPermissionWaits.set(requestId, { agentId, sinceMs: nowMs });
+      if (this.openPermissionWaits.size > 500) {
+        const oldest = [...this.openPermissionWaits.entries()].sort((a, b) => a[1].sinceMs - b[1].sinceMs)[0];
+        if (oldest) this.openPermissionWaits.delete(oldest[0]);
+      }
+    }
   }
 
   /** permission.before 归因登记：write/sensitive 类请求记录 requestId（过期 30min 自动清理，与租约同量级）。 */
@@ -310,6 +326,7 @@ export class Scheduler {
   /** 铁律 3 第②层（permission.after 核销/置位）：allow 且 write/sensitive 且该 agent 有例行 pending → 置位；
    * deny → 清登记不置位。用户聊天里的写（无 pending）不落到 routine（advisor 1.7 归因修正）。 */
   async resolvePermissionOutcome(agentId: string, requestId: string, behavior: string): Promise<void> {
+    this.openPermissionWaits.delete(requestId);
     const entry = this.permissionByRequest.get(requestId);
     this.permissionByRequest.delete(requestId);
     if (!entry || entry.agentId !== agentId) return;
@@ -441,6 +458,7 @@ export class Scheduler {
     const report: TickReport = { ...IDLE_REPORT };
     const refs = await this.deps.enabledRoutines();
     await this.reconcileOrphans(now, report);
+    await this.reconcilePermissionWaits(now, report);
     const present = new Set(refs.map((r) => `${r.botId}/${r.routine.id}`));
     await this.clearAbsentLatches(now, present);
     for (const ref of refs) {
@@ -825,6 +843,66 @@ export class Scheduler {
       if (st?.state === "running" && st.writeOccurred !== true) {
         await writeJsonAtomic(this.statePath(botId, routineId), { ...st, writeOccurred: true });
       }
+    }
+  }
+
+  /** 例行权限等待超时对账：只处理「内存中本 run 占位有效（非投递中）且当前 run 开始后有未完结权限请求持续超阈值」的 run。
+   * 转 interrupted（不自动重试、不计熔断失败，与 interruptPendingByQuestion 的等人语义一致），清 pendingByAgent 释放单飞锁；
+   * 之后若用户才点允许，晚到的 turn.after 会因 state != running 被 reportTurnOutcome 忽略（已验证语义）。
+   * 插件 reload 后内存占位已丢 → 不动磁盘 running 状态，交给原 30min lease 兜底，绝不误伤正常长思考 turn。 */
+  private async reconcilePermissionWaits(now: Date, report: TickReport): Promise<void> {
+    const timeoutMs = this.deps.permissionWaitTimeoutMs ?? 5 * 60_000;
+    // 清扫 30min 未核销的残留登记（防宿主异常漏发 permission.after 撑爆内存）
+    for (const [rid, w] of this.openPermissionWaits) {
+      if (now.getTime() - w.sinceMs > 30 * 60_000) this.openPermissionWaits.delete(rid);
+    }
+    if (timeoutMs <= 0) return;
+
+    for (const st of await this.scanStates()) {
+      if (st.state !== "running" || !st.startedAt || st.endedAt) continue;
+      const startedMs = Date.parse(st.startedAt);
+      if (!Number.isFinite(startedMs)) continue;
+
+      let targetAgentKey: string | null = null;
+      for (const [agentKey, pending] of this.pendingByAgent) {
+        if (pending.botId === st.botId && pending.routineId === st.routineId && pending.runId === st.runId && pending.sent && !pending.dispatching) {
+          targetAgentKey = agentKey;
+          break;
+        }
+      }
+      if (!targetAgentKey) continue; // 无有效内存占位（如刚 reload）→ 不干预
+
+      let oldest: { requestId: string; sinceMs: number } | null = null;
+      for (const [requestId, w] of this.openPermissionWaits) {
+        if (w.agentId !== targetAgentKey || w.sinceMs < startedMs) continue; // 只认本 run 开始后的权限请求
+        if (!oldest || w.sinceMs < oldest.sinceMs) oldest = { requestId, sinceMs: w.sinceMs };
+      }
+      if (!oldest) continue;
+      const waitedMs = now.getTime() - Math.max(oldest.sinceMs, startedMs);
+      if (waitedMs < timeoutMs) continue;
+
+      // CAS 防御：占位引用未变才回收，状态盘上仍为本 run running 才落终态
+      const pendingRef = this.pendingByAgent.get(targetAgentKey);
+      if (!pendingRef || this.pendingByAgent.get(targetAgentKey) !== pendingRef) continue;
+      this.pendingByAgent.delete(targetAgentKey);
+      const live = await readJson<PersistedState>(this.statePath(st.botId, st.routineId));
+      if (!live || live.state !== "running" || live.runId !== st.runId) continue;
+      const next: PersistedState = {
+        ...live,
+        state: "interrupted",
+        endedAt: now.toISOString(),
+        stopReason: `permission-wait-timeout:${Math.round(timeoutMs / 1000)}s`,
+      };
+      await writeJsonAtomic(this.statePath(st.botId, st.routineId), next);
+      await appendLine(this.dayPath(st.botId, st.routineId, now), JSON.stringify(toRecord(next)));
+      await appendAudit(this.deps.auditDir, {
+        ts: now.toISOString(),
+        actor: "scheduler",
+        action: "scheduler.permission-wait-timeout",
+        payload: { botId: st.botId, routineId: st.routineId, runId: st.runId, timeoutMs },
+      });
+      await this.logRun(next, now);
+      report.toHuman++;
     }
   }
 

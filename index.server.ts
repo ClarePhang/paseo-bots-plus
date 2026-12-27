@@ -721,6 +721,9 @@ export default function contribute(server: PluginServerContext) {
     } else if (d.isToolCall && (d.cls === "write" || d.cls === "sensitive")) {
       scheduler.notePermission(agent.id, d.requestId, d.cls, Date.now(), bot.id);
     }
+    if (d.isToolCall && request.kind !== "question") {
+      scheduler.notePermissionSeen(agent.id, d.requestId, Date.now());
+    }
     if (d.autoAllow) {
       const conn = await sharedConnection();
       // OMP question-kind（MCP 工具审批经 title 反解）：裸 {behavior:"allow"} 被判 cancelled——必须带 answers 载荷；
