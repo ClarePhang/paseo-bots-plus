@@ -67,3 +67,19 @@ test("UI 批 C 门禁：34 个 flag 标题双语键齐全且英文无中文；Fl
   assert.ok(bs.includes("{isOpen ? s.content : null}"), "详情分区未做收起不挂载（懒挂载）");
   assert.ok(bs.includes("trailing="), "详情分区未提供折叠 trailing 按钮");
 });
+
+test("收尾小项门禁：cascadeIfTurnedOff 传递闭包正确、审批页 F08 off 门控、FlagOffNote 用双语标题", async () => {
+  const { FLAGS, effectiveFlags } = await import("../shared/flags.ts");
+  const { cascadeIfTurnedOff } = await import("../shared/flags.ts");
+  const allOn = Object.fromEntries(FLAGS.map((f) => [f.id, true]));
+  const rows = FLAGS.map((f) => ({ id: f.id, effective: effectiveFlags(allOn, FLAGS).effective[f.id] }));
+  const afterF33 = cascadeIfTurnedOff(rows, "F33");
+  assert.ok(afterF33.includes("F24") && afterF33.includes("F25"), "关 F33 传递影响 F24 与 F25");
+  assert.ok(!afterF33.includes("F33"), "不含目标自身");
+  assert.deepEqual(cascadeIfTurnedOff(rows, "F16"), [], "无依赖叶节点关闭无级联");
+
+  const ap = read("client/approvals-screen.tsx");
+  assert.ok(ap.includes('f.id === "F08"') && ap.includes('<FlagOffNote theme={theme} flagId="F08" />'), "审批页缺 F08 off 提示");
+  const bs = read("client/bots-screen.tsx");
+  assert.ok(bs.includes("export function FlagOffNote") && bs.includes("const title = t(`flags.title.${flagId}`);"), "FlagOffNote 未用双语标题");
+});

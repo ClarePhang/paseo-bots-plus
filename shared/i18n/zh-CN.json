@@ -179,6 +179,7 @@
   "flags.confirm.note.F21": "服务器提示：开启 F21 会创建 webhook 监听端口（含限流）。",
   "flags.confirm.note.F33": "服务器提示：开启 F33 会向 bot 注入 Paseo 编排工具（注入名 bots-plus），授予 host 编排权。",
   "flags.confirm.note.generic": "服务器提示：此开关影响安全边界，请确认影响范围后再执行。",
+  "flags.confirm.cascadeNote": "关闭后以下已开启项将因依赖未满足而停止生效（设置值保留，不自动关闭）：{list}",
   "flags.confirm.scope.bot": "bot {botId} 作用域",
   "flags.confirm.scope.host": "全局（host）作用域",
   "flags.confirm.title": "确认修改开关",

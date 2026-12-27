@@ -179,6 +179,7 @@
   "flags.confirm.note.F21": "Server note: turning F21 on creates a webhook listener port (rate-limited).",
   "flags.confirm.note.F33": "Server note: turning F33 on injects Paseo orchestration tools (name bots-plus), granting host orchestration rights.",
   "flags.confirm.note.generic": "Server note: this switch affects safety boundaries; confirm the impact scope before proceeding.",
+  "flags.confirm.cascadeNote": "Turning this off also deactivates dependent enabled flags (their saved settings are kept): {list}",
   "flags.confirm.scope.bot": "bot {botId} scope",
   "flags.confirm.scope.host": "the global (host) scope",
   "flags.confirm.title": "Confirm flag change",

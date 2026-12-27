@@ -1308,3 +1308,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - flag 标题双语：新增 `flags.title.F01..F34`（zh 取 `shared/flags.ts` 原值、en 全英文翻译）+ 折叠 4 键（i18n 653→691）；`flags-settings` 行 label、搜索匹配与确认弹窗 title，以及 `doctor-screen` flag 行标题都改用 `t("flags.title.*")`。
 - 门禁测试 `ui-polish-gates.test.ts` 增 1 例（34 键齐全、英文无 CJK、源码懒挂载/折叠锚）；全量 **483 tests** / i18n **691 键**。
 - 截图说明：本轮未跑新浏览器截图（折叠样式全用现有 `Button`/`SettingsSection` 原生组件拼装）；已 reload 宿主确认客户端包构建加载通过，视觉验收留给用户在面板里看一眼。
+
+## UI 收尾两小项（2026-12-27）
+- 审批页 F08 off：读 host `flagsListRpc` F08 effective → off 显示 `FlagOffNote` 且卡片按钮禁用；`FlagOffNote` 导出并改用 `t("flags.title.<id>")`（不再显示中文 title）。
+- 关依赖项确认提示：`shared/flags.ts` 加 `cascadeIfTurnedOff`（以当前 effective 重算 `effectiveFlags` 模拟关目标后对比差集，含传递闭包）；确认弹窗在「关闭」时若有受影响项显示警示文案（新键 `flags.confirm.cascadeNote`）。
+- 全量 **484 tests** / i18n **692 键**。

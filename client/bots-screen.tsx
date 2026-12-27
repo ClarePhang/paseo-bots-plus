@@ -999,13 +999,13 @@ function ProblemRow({ theme, text }: { theme: PluginScreenProps["theme"]; text: 
 }
 
 /** flag-first 门控提示行（02 §3.9 治理映射：flag 关闭时对应编辑区禁用并提示）。 */
-function FlagOffNote({ theme, flagId }: { theme: PluginScreenProps["theme"]; flagId: string }) {
-  const title = FLAGS.find((f) => f.id === flagId)?.title ?? flagId;
+export function FlagOffNote({ theme, flagId }: { theme: PluginScreenProps["theme"]; flagId: string }) {
+  const title = t(`flags.title.${flagId}`);
   return <Text style={{ color: theme.colors.statusWarning, fontSize: 12, paddingHorizontal: 16, paddingTop: 12 }}>{fmt(t("bots.flag.off"), { flag: flagId, title })}</Text>;
 }
 
 /**
- * UI1：Bot 详情——分区面板（12 区块 · 五组导航）+ 8 编辑器接入。
+ * UI1：Bot 详情——分区面板（17 区块可折叠 · 五组导航）+ 8 编辑器接入。
  * 写路径统一 useWriteQueue（per-bot 串行 + 乐观锁重试）；编辑器 onError 旁路 toast。
  * 既有能力全保留：per-bot flags 开关区（FlagSwitches）、聊天入口（navigation.openAgent）。
  */

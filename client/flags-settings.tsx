@@ -3,7 +3,7 @@ import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/c
 import { Loading, Modal, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { botsListRpc, flagsListRpc, flagsSetRpc } from "../shared/contracts.ts";
-import { FLAG_BY_ID, FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
+import { FLAG_BY_ID, FLAGS, UNIMPLEMENTED_FLAGS, cascadeIfTurnedOff } from "../shared/flags.ts";
 import type { FlagDef } from "../shared/flags.ts";
 import { t } from "../shared/locales.ts";
 import { Button, SearchField } from "./controls/index.ts";
@@ -202,6 +202,12 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
               : ""}
           </Text>
           {noteKey ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, marginTop: 4 }}>{t(noteKey)}</Text> : null}
+          {pendingConfirm && !pendingConfirm.next ? (() => {
+            const cascade = cascadeIfTurnedOff(flags.data?.flags ?? [], pendingConfirm.id);
+            return cascade.length > 0 ? (
+              <Text style={{ color: theme.colors.statusWarning, fontSize: 12, marginTop: 4 }}>{fmt(t("flags.confirm.cascadeNote"), { list: cascade.join(", ") })}</Text>
+            ) : null;
+          })() : null}
           {pendingConfirm && UNIMPLEMENTED_FLAGS.includes(pendingConfirm.id) ? (
             <Text style={{ color: theme.colors.statusWarning, fontSize: 12, marginTop: 4 }}>{t("doctor.unimplemented.note")}</Text>
           ) : null}

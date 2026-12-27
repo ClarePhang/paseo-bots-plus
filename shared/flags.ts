@@ -90,3 +90,10 @@ export function effectiveFlags(
   for (const d of defs) visit(d.id, new Set());
   return { effective, unmet };
 }
+
+/** 关闭 targetId 后将「从生效变为不生效」的其它 flag（传递闭包，供确认弹窗提前告知用户）。 */
+export function cascadeIfTurnedOff(rows: Array<{ id: string; effective: boolean }>, targetId: string): string[] {
+  const curEff = Object.fromEntries(rows.map((r) => [r.id, r.effective]));
+  const sim = effectiveFlags({ ...curEff, [targetId]: false }, FLAGS).effective;
+  return rows.filter((r) => r.effective && r.id !== targetId && !sim[r.id]).map((r) => r.id);
+}
