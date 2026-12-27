@@ -1358,3 +1358,6 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - `routine-disabled`：scheduler `openCircuit` 中先 `rec.state="disabled"` + 审计 `scheduler.disabled` 落盘，再发标题「routine 已自动停用」的卡——属事后通知，无待执行动作；批 A 改的「仅记录决定」文案正确。
 - `fix-script`：F18 同因失败建议卡（正文建议人工沉淀脚本），不带机器可执行 payload。
 - `flag-promotion`：只在 `contracts.ts`/`ports.ts` 枚举与 i18n 键中出现，无任何 server 发出点——不为它写死执行器。保持枚举向后兼容不删（契约不破坏）。
+
+## 侧栏快捷行前缀统一（2026-12-27）
+- 用户截图反馈：侧栏下「审批」与「Bots+ Doctor」前缀不一致，裸「审批」易与宿主审批混淆 → 审批行 label 直接复用 `t("screen.approvals.title")`（zh「Bots+ 审批」/en「Bots+ Approvals」），删 `sidebar.approvals` 冗余键（i18n 733→732），测试加防回归断言（总数不变 504）。

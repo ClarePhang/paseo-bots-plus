@@ -103,7 +103,7 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
           <SidebarRow
             id="approvals"
             icon="ShieldCheck"
-            label={t("sidebar.approvals")}
+            label={t("screen.approvals.title")}
             active={screenId === "approvals"}
             onPress={() => openScreen({ screenId: "approvals" })}
             trailing={

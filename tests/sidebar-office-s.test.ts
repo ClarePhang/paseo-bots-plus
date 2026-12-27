@@ -80,3 +80,10 @@ test("办公室摘要卡：点角色先选 selectedAgentId 不直跳 openAgent�
   assert.ok(op.includes("onOpen={setSelectedAgentId}"), "列表 onOpen 仍直接跳走未开摘要卡");
   assert.ok(op.includes('t("office.card.openChat")') && op.includes('client.openScreen({ screenId: "bot-detail", params: { botId: bid'), "摘要卡缺打开聊天/查看 bot 按钮");
 });
+
+test("侧栏子行统一 Bots+ 前缀：审批行复用 screen.approvals.title（Bots+ 审批），无裸「审批」文案键", () => {
+  const si = read("client/sidebar-item.tsx");
+  assert.ok(si.includes('label={t("screen.approvals.title")}'), "审批快捷行未用带 Bots+ 前缀的标题键");
+  assert.ok(si.includes('label={t("screen.doctor.title")}'), "Doctor 快捷行未用带 Bots+ 前缀的标题键");
+  assert.ok(!si.includes('label={t("sidebar.approvals")}'), "仍残留无前缀的审批 label");
+});

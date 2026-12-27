@@ -706,7 +706,6 @@
   "bots.logs.deleted": "已删除",
   "bots.logs.deleteTitle": "删除当日日志？",
   "bots.logs.deleteBody": "日志可重建，删除不可撤销。",
-  "sidebar.approvals": "审批",
   "sidebar.settings.title": "左侧栏入口设置",
   "sidebar.settings.showShortcuts": "显示审批与 Doctor 快捷入口",
   "sidebar.settings.showShortcutsHint": "在左侧栏 Bots+ 下方显示审批（含待批角标）和 Doctor 两行",

@@ -706,7 +706,6 @@
   "bots.logs.deleted": "Deleted",
   "bots.logs.deleteTitle": "Delete this day's log?",
   "bots.logs.deleteBody": "Logs are rebuildable; deletion cannot be undone.",
-  "sidebar.approvals": "Approvals",
   "sidebar.settings.title": "Sidebar entry settings",
   "sidebar.settings.showShortcuts": "Show Approvals & Doctor shortcuts",
   "sidebar.settings.showShortcutsHint": "Show Approvals (with pending badge) and Doctor rows below Bots+ in the sidebar",
