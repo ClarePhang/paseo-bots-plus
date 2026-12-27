@@ -25,6 +25,7 @@ import {
   libraryMcpAddRpc,
   libraryMcpEnableRpc,
   libraryMcpListRpc,
+  libraryMcpProbeRpc,
   libraryMcpReviewRpc,
   librarySkillsAddRpc,
   librarySkillsEnableRpc,
@@ -81,8 +82,9 @@ import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, listSkil
 import { parseTeamPack } from "./server/team-pack.ts";
 import { runNightmare } from "./server/nightmare.ts";
 import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./server/memory.ts";
-import { appendChatLog, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
-import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled } from "./server/library-mcp.ts";
+import { appendChatLog, buildTurnLogSummary, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
+import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled, setMcpToolsSnapshot } from "./server/library-mcp.ts";
+import { probeMcpTools } from "./server/mcp-probe.ts";
 import { buildLibraryMcpServers, syncBotLibraryMcp, type ChatMcpServerSpec } from "./server/mcp-inject.ts";
 import type { PaseoApi } from "./server/paseo-types.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
@@ -278,8 +280,59 @@ export default function contribute(server: PluginServerContext) {
   server.addHook("agent.turn.before", async ({ agent, turnId }) => {
     scheduler.noteTurnStart(agent.id, turnId ?? null);
   });
-  server.addHook("agent.turn.after", async ({ agent, turnId, outcome }) => {
+  // F04 日志面：turn.after 异步落摘要（普通对话 + 例行；bot 生效 F04 门控；fire-and-forget 不阻塞 hook 返回）
+  const recordTurnChatLogSafe = async (
+    agentId: string,
+    cwd: string | undefined,
+    turnId: string | null,
+    outcome: { kind: string; error?: { message?: string } },
+    api: PaseoApi,
+  ): Promise<void> => {
+    const host = await hostFlags();
+    const rows = await listBots(registryDir, host);
+    const matched = rows.find((r) => r.bot.primaryChatId === agentId || r.bot.routineChatId === agentId)
+      ?? (cwd ? rows.find((r) => workspaceDir(r.bot.id) === cwd) : undefined); // delegated chat 同处 bot workspace
+    if (!matched) return; // 非本插件管理的聊天不记
+    const f04 = computeFlags(matched.bot.flags, host).find((f) => f.id === "F04")?.effective ?? false;
+    if (!f04) return;
+    let reply: string | null = null;
+    const tools: string[] = [];
+    try {
+      // SDK 官方指引：turn.after payload 不带 timeline，refetch tail wholeTurns=1 再按 turnId 过滤
+      const page = await api.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+      const entries = page?.entries ?? [];
+      const mine = turnId ? entries.filter((e) => (e as { turnId?: string | null }).turnId === turnId) : entries;
+      const use = mine.length > 0 ? mine : entries;
+      const items = use.map((e) => e.item as { type?: string; text?: unknown; name?: unknown });
+      let start = items.length;
+      while (start > 0 && items[start - 1]?.type !== "user_message") start--;
+      const segment = items.slice(start);
+      const lastReply = [...segment].reverse().find((it) => it.type === "assistant_message" && typeof it.text === "string" && it.text.trim().length > 0);
+      if (lastReply) reply = String(lastReply.text);
+      const seenTool = new Set<string>();
+      for (const it of segment) {
+        if (it.type === "tool_call" && typeof it.name === "string" && !seenTool.has(it.name) && tools.length < 6) {
+          seenTool.add(it.name);
+          tools.push(it.name);
+        }
+      }
+    } catch {
+      // 拉不到 timeline 时降级写状态行，不丢 turn 痕迹
+    }
+    const summary = buildTurnLogSummary({
+      scope: matched.bot.routineChatId === agentId ? "routine" : "chat",
+      outcomeKind: outcome.kind,
+      reply,
+      tools,
+      failure: outcome.kind === "failed" ? (outcome.error?.message ?? "failed") : null,
+    });
+    await appendChatLog(memoryPaths(matched.bot.id, dataRoot), summary);
+  };
+  server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, context) => {
     await scheduler.reportTurnOutcome(agent.id, turnId ?? null, outcome);
+    void recordTurnChatLogSafe(agent.id, agent.cwd, turnId ?? null, outcome, context.paseo).catch((e) =>
+      console.warn("[logs] turn 日志写入失败：", String(e).slice(0, 120)),
+    );
   });
 
   server.handle(botsCreateRpc, async ({ bot: input }, context) => {
@@ -782,6 +835,18 @@ export default function contribute(server: PluginServerContext) {
     const out = await auditMutation("library.mcp.review", { id }, async () => reviewMcp(libraryDir, id));
     await resyncBotsUsingMcp(context.paseo, id, "library.mcp.review");
     return out;
+  });
+  server.handle(libraryMcpProbeRpc, async ({ id }) => {
+    requireFlag(await f13On(), "F13");
+    const entry = (await listMcp(libraryDir)).find((srv) => srv.id === id);
+    if (!entry) throw new Error(`MCP 不存在：${id}`);
+    if (entry.envKeys.length > 0) throw new Error(`含 envKeys 的条目需 secrets 接线后才能探测（一期不支持）：${id}`);
+    // 审计先于动作：intent 先落盘再 spawn/联网探测；探测失败不写回旧快照
+    return auditMutation("library.mcp.probe", { id, transport: entry.transport }, async () => {
+      const tools = await probeMcpTools({ transport: entry.transport, command: entry.command, url: entry.url });
+      const server = await setMcpToolsSnapshot(libraryDir, id, tools);
+      return { server, toolCount: tools.length };
+    });
   });
   server.handle(libraryMcpEnableRpc, async ({ id, enabled }, context) => {
     requireFlag(await f13On(), "F13");

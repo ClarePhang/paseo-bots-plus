@@ -40,6 +40,22 @@ function entryFile(libraryDir: string, id: string) {
   return path.join(libraryDir, "mcp", `${id}.json`);
 }
 
+/** http MCP url 安全校验（add 与 probe 共用；probe 防手改库文件后 SSRF 非回环 http）：仅 https 或回环 http。 */
+export function assertHttpMcpUrl(url: string): void {
+  if (!url.trim()) throw new Error("http MCP 需要 url");
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    throw new Error("http MCP url 非法");
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
+    throw new Error("http MCP 仅允许 https 或 http://localhost（fail-closed）");
+  }
+  if (parsed.hostname === "") throw new Error("http MCP url 缺少主机名");
+}
+
 export function mcpFingerprint(entry: Omit<McpEntry, "reviewedFingerprint" | "enabled">): string {
   const canonical = JSON.stringify({
     transport: entry.transport,
@@ -86,20 +102,7 @@ export async function addMcp(
   assertMcpId(input.id);
   if ((await readJson<McpEntry>(entryFile(libraryDir, input.id))) !== null) throw new Error(`MCP 已存在：${input.id}`);
   if (input.transport === "stdio" && !input.command?.trim()) throw new Error("stdio MCP 需要 command");
-  if (input.transport === "http") {
-    if (!input.url?.trim()) throw new Error("http MCP 需要 url");
-    let parsed: URL;
-    try {
-      parsed = new URL(input.url.trim());
-    } catch {
-      throw new Error("http MCP url 非法");
-    }
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
-    if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
-      throw new Error("http MCP 仅允许 https 或 http://localhost（fail-closed）");
-    }
-    if (parsed.hostname === "") throw new Error("http MCP url 缺少主机名");
-  }
+  if (input.transport === "http") assertHttpMcpUrl(input.url ?? "");
   for (const host of input.egress ?? []) {
     if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i.test(host)) {
       throw new Error(`egress 白名单项非法（仅 host[:port]）：${host}`);
@@ -149,6 +152,20 @@ export async function setMcpEnabled(libraryDir: string, id: string, enabled: boo
     }
   }
   const next = { ...entry, enabled };
+  await writeJsonAtomic(entryFile(libraryDir, id), next);
+  return next;
+}
+
+/** 探测后写回工具快照（不动 reviewedFingerprint——指纹变化使 reviewCurrent=false，须重新评审后才恢复注入）。
+ * 空 tools 也允许写入（服务器确实 0 工具是合法探测结果）；失败由调用方在写前抛错，本函数只负责原子写。 */
+export async function setMcpToolsSnapshot(libraryDir: string, id: string, tools: McpToolSnapshot[]): Promise<McpEntry> {
+  assertMcpId(id);
+  const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
+  if (!entry) throw new Error(`MCP 不存在：${id}`);
+  const next: McpEntry = {
+    ...entry,
+    tools: tools.map((t) => ({ name: t.name, descriptionSha: t.descriptionSha })),
+  };
   await writeJsonAtomic(entryFile(libraryDir, id), next);
   return next;
 }

@@ -1278,3 +1278,14 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 安全门未放宽：保留 `reviewSkill` 对「登记后被外部改盘」的拒绝（`tests/library.test.ts:70` 锁死）——skill 磁盘被改时 UI 弹明确原因与「以新 id 重新添加」指引；MCP 改配置后可直接重审恢复（无需先停用）。
 - UI `library-settings.tsx` 重写：MCP 新增表单（transport 切换 stdio/http、带 label InputField、pin 必填、失败留草稿/成功 epoch key 重挂载清空）、技能「查看正文/收起正文」、四态 statusKey + staleActive 警示、`reviewDisabled` 只在「enabled 且 reviewCurrent」时禁点评审、`mcpServerIds` 绑定指引。
 - 测试：`tests/library-review-view.test.ts` 3 例（含 wire `.output.parse` 校验与越界路径防护）。门禁：467 tests / i18n 646 / typecheck 0。
+
+## ① 吸收批 1 实施（P0 三项，2026-12-27）
+- **A2 分词**：`mcp-inject.ts` `parseCommandLine` 改对齐 `words()` 严格转义——拒控制字符与 `\n`、反斜杠仅转义空白/引号/反斜杠（Windows 路径 `C:\tools\...` 不再丢 `\`）、尾反斜杠字面保留；更新测试 + Windows 路径用例。
+- **A1 `mcpProbe`（新 RPC `library.mcp.probe`，44→45 法）**：
+  - `server/mcp-probe.ts`（零第三方 MCP 依赖）：stdio spawn 不走 shell、进程组杀（SIGTERM→1s SIGKILL）、换行 JSON-RPC；http Streamable HTTP（JSON 或 SSE、`Mcp-Session-Id` 回传与退出 DELETE 清理）；`descriptionSha` 取**完整 description** sha256（不截首行，防漏检正文）；15s/2MB/200 工具/5 页上限；错误经 `redactSecrets`。
+  - `library-mcp.ts` 抽 `assertHttpMcpUrl`（add 与 probe 共用，probe 前复验防手改文件后 SSRF）+ `setMcpToolsSnapshot`（写回不动 reviewedFingerprint → 自动回「已变更待重审」）。
+  - handler：F13 门控、`envKeys` 非空拒探测、包在 `auditMutation` 内（intent 先于 spawn/联网）；UI 加独立 `probeId` 忙态按钮（探测期间不锁死整页）+ `tools` 为 0 的「未拉工具列表」提醒 + 探测后提示去「评审」。
+  - 测试 `tests/mcp-probe.test.ts`：真实 spawn 子进程、超时 300ms 后 `/proc` 验无残留、本地 HTTP JSON/SSE 双格式 + session header、非回环 SSRF 拒绝。
+- **A3 日志面**：`logs.ts` 加 `redactSecrets`（5 类 token 正则）、`toolLabel`、`buildTurnLogSummary`（reply ≤200 / failure ≤120 / tools ≤6）；`appendChatLog` 改**本地日期与 HH:MM:SS**（原为 UTC，UTC+8 早 8 点前落昨天文件）+ 文件 `0600`；`index.server.ts` 在 `agent.turn.after` 异步 `recordTurnChatLogSafe`（bot 归属按 primary/routineChatId 或 `agent.cwd` == `workspaceDir(botId)`，bot 生效 F04 门控，用 hook `context.paseo` 的 `timeline.refetch({direction:"tail",limit:1,wholeTurns:true})` 按 `turnId` 过滤取回复/工具，失败降级写状态行，fire-and-forget 不阻塞 hook）。
+  - 注：hook `PluginHookAgent` 类型无 `labels`（初稿写 `agent.labels` 被 typecheck 抓出），改用 `cwd` 归属覆盖 delegated。
+- 门禁：typecheck 0 / **474 tests** / i18n 650 键 / LD-4 **45 rpc in sync** / redaction 0。

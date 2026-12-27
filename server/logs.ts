@@ -17,12 +17,55 @@ export function chatLogFile(mp: MemoryPaths, day: string): string {
   return path.join(chatLogsDir(mp), `${day}.md`);
 }
 
-/** 追加一行（O_APPEND 单写，无 RMW 竞态）；换行压平，前缀 HH:MM:SS。 */
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+export const localDay = (at: Date): string => `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())}`;
+const localTime = (at: Date): string => `${pad2(at.getHours())}:${pad2(at.getMinutes())}:${pad2(at.getSeconds())}`;
+
+/** 常见密钥/token 形态脱敏（沿上游 paseo-bots shared/activity.ts 口径）——写日志前必过，防 token 落盘。 */
+export function redactSecrets(text: string): string {
+  return text
+    .replace(/\b(sk|ak|pk|rk)[-_][A-Za-z0-9_-]{16,}/g, "[redacted]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, "[redacted]")
+    .replace(/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, "[redacted]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{20,}/g, "$1 [redacted]");
+}
+
+function foldLine(text: string, maxChars: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > maxChars ? `${flat.slice(0, maxChars)}…` : flat;
+}
+
+/** `mcp__server__tool` / `server.tool` 归一成 `server/tool`，内置工具保留原名。 */
+export function toolLabel(name: string): string {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  return mcp ? `${mcp[1]}/${mcp[2]}` : name;
+}
+
+/** turn 日志内容段（纯函数，供 agent.turn.after 调用；appendChatLog 会再加 `- HH:MM:SS ` 前缀并压平换行）。 */
+export function buildTurnLogSummary(input: {
+  scope: "chat" | "routine";
+  outcomeKind: string;
+  reply?: string | null;
+  tools?: readonly string[];
+  failure?: string | null;
+}): string {
+  const reply = input.reply ? foldLine(redactSecrets(input.reply), 200) : "";
+  const failure = input.failure ? `(failed: ${foldLine(redactSecrets(input.failure), 120)})` : "";
+  const tools = input.tools && input.tools.length > 0 ? `[tools: ${input.tools.slice(0, 6).map(toolLabel).join(", ")}]` : "";
+  const tag = input.scope === "routine" ? "routine" : "chat";
+  const body = [reply, tools, failure].filter(Boolean).join(" ") || `(${input.outcomeKind})`;
+  return `${tag} · ${body}`;
+}
+
+/** 追加一行（O_APPEND 单写，无 RMW 竞态）；本地时区按日分文件，前缀本地 HH:MM:SS，文件 0600。 */
 export async function appendChatLog(mp: MemoryPaths, line: string, at: Date = new Date()): Promise<void> {
-  const day = at.toISOString().slice(0, 10);
+  const day = localDay(at);
   await ensureDir(chatLogsDir(mp));
-  const ts = at.toISOString().slice(11, 19);
-  await fs.appendFile(chatLogFile(mp, day), `- ${ts} ${line.replace(/\r?\n/g, " ")}\n`, "utf8");
+  const ts = localTime(at);
+  const file = chatLogFile(mp, day);
+  await fs.appendFile(file, `- ${ts} ${line.replace(/\r?\n/g, " ")}\n`, { encoding: "utf8", mode: 0o600 });
+  await fs.chmod(file, 0o600).catch(() => {}); // 存量宽权限文件一并收紧到 0600
 }
 
 /** 已有日志日期（倒序）。 */

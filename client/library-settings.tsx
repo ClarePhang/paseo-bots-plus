@@ -10,6 +10,7 @@ import {
   libraryMcpAddRpc,
   libraryMcpEnableRpc,
   libraryMcpListRpc,
+  libraryMcpProbeRpc,
   libraryMcpReviewRpc,
   librarySkillsEnableRpc,
   librarySkillsAddRpc,
@@ -48,6 +49,7 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
   const skills = useRpcPoll(client, librarySkillsListRpc, {}, f12 ? 30_000 : null);
   const mcp = useRpcPoll(client, libraryMcpListRpc, {}, f13 ? 30_000 : null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [probeId, setProbeId] = useState<string | null>(null);
   const [skillDraft, setSkillDraft] = useState({ id: "", title: "", description: "", body: "" });
   const [mcpDraft, setMcpDraft] = useState({ id: "", title: "", transport: "stdio" as "stdio" | "http", command: "", url: "", pin: "" });
   const [epoch, setEpoch] = useState(0); // InputField 非受控：成功后递增 key 重挂载清空输入
@@ -93,6 +95,20 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
     && mcpDraft.title.trim() !== ""
     && mcpDraft.pin.trim() !== ""
     && (mcpDraft.transport === "stdio" ? mcpDraft.command.trim() !== "" : mcpDraft.url.trim() !== "");
+
+  async function probeMcp(id: string) {
+    if (probeId !== null) return;
+    setProbeId(id);
+    try {
+      const r = await client.rpc(libraryMcpProbeRpc, { id });
+      toast.show(fmt(t("library.toast.probed"), { count: r.toolCount }), { variant: "success" });
+      mcp.refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setProbeId(null);
+    }
+  }
 
   async function addMcp() {
     if (busy || !mcpCanSubmit) return;
@@ -234,7 +250,16 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
                 </Text>
                 {row.enabled && !row.reviewCurrent ? <Text style={warn}>{t("library.status.staleActive")}</Text> : null}
                 <Text style={small}>{row.transport === "stdio" ? row.command : row.url}</Text>
+                {row.tools.length === 0 && row.envKeys.length === 0 ? <Text style={warn}>{t("library.mcp.noToolsHint")}</Text> : null}
                 <SheetActions>
+                  <Button
+                    colors={theme.colors}
+                    variant="outline"
+                    label={probeId === row.id ? t("library.mcp.probing") : t("library.mcp.probe")}
+                    loading={probeId === row.id}
+                    disabled={probeId !== null || busy !== null || row.envKeys.length > 0}
+                    onPress={() => void probeMcp(row.id)}
+                  />
                   <Button
                     colors={theme.colors}
                     label={t("library.action.review")}

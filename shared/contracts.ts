@@ -494,3 +494,9 @@ export const libraryMcpEnableRpc = defineRpc({
   input: z.object({ id: z.string().regex(SAFE_ID), enabled: z.boolean() }).strict(),
   output: z.object({ server: mcpEntrySchema }),
 });
+
+export const libraryMcpProbeRpc = defineRpc({
+  name: "library.mcp.probe",
+  input: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ server: mcpEntrySchema, toolCount: z.number().int().nonnegative() }),
+});

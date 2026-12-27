@@ -310,7 +310,8 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `routines.runNow/status/webhookUrl` | P1 | 手动运行/状态/webhook 注册 |
 | `memory.list/read/write/undo` | P1 ✅（2026-12-09 F04 批） | 记忆查看/编辑（journal 先于写）/撤销 |
 | `memory.logs.list/read/delete` | P1 ✅（2026-12-11 F04 日志面） | 聊天日志 `logs/chats/YYYY-MM-DD.md` 只读浏览 + 按日删除（删除走审计）；写入=调度终态 `appendLog`（RPC 不提供写，避免日志成为第二套记忆写路径） |
-| `library.skills.list/add/review/enable/learn`、`library.mcp.list/add/review/enable` | P1 ✅（2026-12-09 接线批） | 共享库 + 双哈希评审门（F12/F13/F14）；mcp.test 推迟（v1 不联网探测）；`list` 输出附 `reviewCurrent`（当前磁盘/配置是否对得上评审基线，skills 另附 `body` 供评审前阅读正文） |
+| `library.skills.list/add/review/enable/learn`、`library.mcp.list/add/review/enable` | P1 ✅（2026-12-09 接线批） | 共享库 + 双哈希评审门（F12/F13/F14）；`list` 输出附 `reviewCurrent`（当前磁盘/配置是否对得上评审基线，skills 另附 `body` 供评审前阅读正文）；`library.mcp.test` 不设独立 RPC，手动探测见下行 |
+| `library.mcp.probe` | P1 ✅（2026-12-27） | 显式手动探测 MCP `tools/list` 工具快照写回库（F13 门控 + 审计；stdio 无 shell、http 限 https/回环，超时/2MB/200 工具上限；写回后指纹变化须重新评审才恢复注入；含 envKeys 的条目暂不探测） |
 | `approvals.decide` | P1 | 提案卡/审批卡处置 |
 | `learn.capture` | P1 | F14（`/learn` 入口在聊天侧） |
 | `dream.run` | P2 手动 → P3 自动 | F26（D-1 选项 1 路线） |
@@ -320,7 +321,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `runs.tail` | **P3b 前置（第 17 RPC）** | run 历史尾部只读（§3.9.2 方案 C 数据源；实现后进下方全集锚） |
 | `usage.weekly` | **P4（第 25 RPC）** | F15 宿主级周聚合 + 评审建议（§3.16） |
 
-**RPC 全集（LD-4 校验锚，2026-12-09 实测 44 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly` `library.skills.list` `library.skills.add` `library.skills.review` `library.skills.enable` `library.skills.learn` `library.mcp.list` `library.mcp.add` `library.mcp.review` `library.mcp.enable` `routines.retry` `teams.import` `nightmare.run` `memory.list` `memory.read` `memory.write` `memory.undo` `memory.logs.list` `memory.logs.read` `memory.logs.delete`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）、接线批 +library.skills.*×5 + library.mcp.*×4（F12/F13/F14）、F19 批 +routines.retry、F31 批 +teams.import、F34 批 +nightmare.run、F04 批 +memory.*×4 +memory.logs.*×3；`nightmare.run` 已接线（F34 批，2026-12-09））。
+**RPC 全集（LD-4 校验锚，2026-12-27 实测 45 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly` `library.skills.list` `library.skills.add` `library.skills.review` `library.skills.enable` `library.skills.learn` `library.mcp.list` `library.mcp.add` `library.mcp.review` `library.mcp.enable` `routines.retry` `teams.import` `nightmare.run` `memory.list` `memory.read` `memory.write` `memory.undo` `memory.logs.list` `memory.logs.read` `memory.logs.delete` `library.mcp.probe`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）、接线批 +library.skills.*×5 + library.mcp.*×4（F12/F13/F14）、F19 批 +routines.retry、F31 批 +teams.import、F34 批 +nightmare.run、F04 批 +memory.*×4 +memory.logs.*×3、F13 探测批 +library.mcp.probe；`nightmare.run` 已接线（F34 批，2026-12-09））。
 
 ### 3.7 工程结构与规范（D9）
 

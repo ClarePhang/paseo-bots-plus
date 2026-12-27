@@ -24,48 +24,45 @@ export interface LibraryMcpSelection {
   skipped: Array<{ id: string; reason: McpSkipReason }>;
 }
 
-/** 简单命令行分词（无 shell 展开）：支持单/双引号与反斜杠转义；未闭合引号返回 null。 */
+/** 命令行分词（沿 personal-assistants `words()` 的严格转义口径）：
+ * - 拒绝控制字符（含换行 `\n`，防多行命令伪装）；
+ * - 反斜杠仅在后面跟空白/引号/反斜杠时转义（双引号内只对 `"`/`\`），其余情况保留字面 `\`（不破坏 Windows 路径）；
+ * - 支持单/双引号（单引号内全字面）；未闭合引号返回 null。 */
 export function parseCommandLine(input: string): string[] | null {
+  if (/[\u0000-\u0008\u000a-\u001f\u007f]/u.test(input)) return null;
   const tokens: string[] = [];
-  let current = "";
-  let hasToken = false;
-  let quote: "'" | '"' | null = null;
+  let quote: "'" | '"' | undefined;
+  let word = "";
+  let started = false;
   for (let i = 0; i < input.length; i++) {
-    const ch = input[i];
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      else current += ch;
-      continue;
-    }
-    if (ch === "\\") {
-      const next = input[i + 1];
-      if (next === undefined) return null;
-      current += next;
-      hasToken = true;
+    const char = input[i]!;
+    const next = input[i + 1];
+    if (char === "\\" && next && ((quote === '"' && /["\\]/u.test(next)) || (!quote && /[\s"'\\]/u.test(next)))) {
+      word += next;
+      started = true;
       i++;
       continue;
     }
-    if (quote === '"') {
-      if (ch === '"') quote = null;
-      else current += ch;
+    if (char === quote) {
+      quote = undefined;
       continue;
     }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      hasToken = true;
+    if (!quote && (char === "'" || char === '"')) {
+      quote = char;
+      started = true;
       continue;
     }
-    if (/\s/.test(ch)) {
-      if (hasToken || current.length > 0) tokens.push(current);
-      current = "";
-      hasToken = false;
+    if (!quote && /\s/u.test(char)) {
+      if (started) tokens.push(word);
+      word = "";
+      started = false;
       continue;
     }
-    current += ch;
-    hasToken = true;
+    word += char;
+    started = true;
   }
-  if (quote !== null) return null;
-  if (hasToken || current.length > 0) tokens.push(current);
+  if (quote) return null;
+  if (started) tokens.push(word);
   return tokens;
 }
 

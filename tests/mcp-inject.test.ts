@@ -49,13 +49,13 @@ function botWith(mcpServerIds: string[], over: Record<string, unknown> = {}): Bo
   }) as Bot;
 }
 
-test("parseCommandLine：引号与转义、空 token 保留、未闭合/尾反斜杠拒绝", () => {
+test("parseCommandLine：引号与转义、空 token 保留、未闭合拒绝、尾反斜杠保留", () => {
   assert.deepEqual(parseCommandLine("  npx   -y  pkg  "), ["npx", "-y", "pkg"]);
   assert.deepEqual(parseCommandLine('node "a b.js" \'c d\''), ["node", "a b.js", "c d"]);
   assert.deepEqual(parseCommandLine('echo ""'), ["echo", ""]);
   assert.deepEqual(parseCommandLine('echo a\\ b'), ["echo", "a b"]);
   assert.equal(parseCommandLine('echo "unclosed'), null);
-  assert.equal(parseCommandLine("echo abc\\"), null);
+  assert.deepEqual(parseCommandLine("echo abc\\"), ["echo", "abc\\"], "尾反斜杠按字面保留（不吞字符）");
   assert.deepEqual(parseCommandLine("   "), []);
 });
 
@@ -151,4 +151,11 @@ test("syncBotLibraryMcp：setOptions 拒绝向上抛（调用方记审计失败�
     ),
     /cannot apply live/,
   );
+});
+
+test("parseCommandLine 吸收 B：Windows 路径反斜杠不丢、控制字符/换行拒绝", () => {
+  assert.deepEqual(parseCommandLine("C:\\tools\\mcp.exe --port 8080"), ["C:\\tools\\mcp.exe", "--port", "8080"]);
+  assert.deepEqual(parseCommandLine('"C:\\Program Files\\mcp.exe" run'), ["C:\\Program Files\\mcp.exe", "run"]);
+  assert.equal(parseCommandLine("echo ok\nwhoami"), null, "换行命令注入拒绝");
+  assert.equal(parseCommandLine("echo \u0007bell"), null, "控制字符拒绝");
 });

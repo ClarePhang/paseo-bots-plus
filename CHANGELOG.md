@@ -6,7 +6,14 @@
 
 ### Added
 
-- **F13 v2 一期：MCP 库条目注入 bot chat**：`bot.mcpServerIds` 授权生效——库条目须已启用且评审指纹一致；一期限无秘密子集（stdio 无 `envKeys` / http 无 headers，含 `envKeys` 的条目跳过并记 skip reason）。主聊天/例行 provision 与 delegated chat 创建时注入，`bots.update`（改 `mcpServerIds`）及 `library.mcp.review/enable` 后对存量主聊天尝试 `setOptions` 热同步（审计 `library.mcp.sync`；**ACP 限制**：运行中会话拒改 `mcpServers`，此类 provider 需新聊天/重开会话生效）。relay 名保留不可占用。
+- **F13 工具快照手动探测（`library.mcp.probe`，45 法）**：在库设置页对 MCP 条目显式点击「探测工具快照」，按 MCP 协议执行 `initialize` → `tools/list`（stdio 无 shell、http 限 https/回环且复验 SSRF、支持 JSON 与 SSE 响应与 `Mcp-Session-Id`），将每个工具**完整 description 的 sha256** 写回库快照——让评审门真正核对工具描述变更（此前 `tools` 靠手填默认空，描述哈希门形同虚设）。超时 15s、2MB/200 工具上限、进程组清理、错误信息经 `redactSecrets`。写回后指纹变化自动回到「已变更待重审」，须点「评审」后才恢复注入；审计走 `auditMutation`（intent 先于 spawn/联网）。
+
+### Fixed
+
+- **F04 聊天日志补普通对话并加固（吸收 A3）**：此前 `logs/chats/` 只在 routine 终态写一行；现在 `agent.turn.after` 对归属本插件的聊天（主/例行/delegated，按 chat id 或 workspace cwd 归属）在 bot 生效 F04 时异步写一行摘要（回复截 200 字 + 工具名前 6 个 + 失败原因），写入前统一 `redactSecrets` 脱敏、文件权限 0600，并修正按 UTC 分日/计时为**本地时区**（避免 UTC+8 早 8 点前日志落进昨天文件）。
+- **命令分词反斜杠修复（吸收 A2）**：`parseCommandLine` 对齐严格转义规则——反斜杠仅在空白/引号/反斜杠前转义，`C:\tools\mcp.exe` 不再被吞反斜杠；拒绝控制字符与换行；尾反斜杠按字面保留。
+
+：`bot.mcpServerIds` 授权生效——库条目须已启用且评审指纹一致；一期限无秘密子集（stdio 无 `envKeys` / http 无 headers，含 `envKeys` 的条目跳过并记 skip reason）。主聊天/例行 provision 与 delegated chat 创建时注入，`bots.update`（改 `mcpServerIds`）及 `library.mcp.review/enable` 后对存量主聊天尝试 `setOptions` 热同步（审计 `library.mcp.sync`；**ACP 限制**：运行中会话拒改 `mcpServers`，此类 provider 需新聊天/重开会话生效）。relay 名保留不可占用。
 - **F26 dream 触发入口**：bot 详情新增「记忆固化（F26）」节——「运行 dream」按钮调用 `dream.run`，展示 reason / diff 预览 / 归档建议，并提示写回需在审批面确认（此前只有 `dream.apply` 的审批面，无触发入口）。
 
 ### Fixed
