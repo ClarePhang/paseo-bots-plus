@@ -47,3 +47,23 @@ test("UI 门禁：非 memory-write 审批卡明确「仅记录决定不执行」
   const sa = ctl.slice(ctl.indexOf("export function SheetActions"), ctl.indexOf("// ---------------------------------------------------------------- text areas"));
   assert.ok(sa.includes('flexWrap: "wrap"'), "SheetActions 未允许换行");
 });
+
+test("UI 批 C 门禁：34 个 flag 标题双语键齐全且英文无中文；Flags/doctor 不再直接渲染中文 def.title；详情折叠懒挂载", async () => {
+  const { FLAGS } = await import("../shared/flags.ts");
+  const zh = JSON.parse(read("shared/i18n/zh-CN.json")) as Record<string, string>;
+  const en = JSON.parse(read("shared/i18n/en.json")) as Record<string, string>;
+  for (const f of FLAGS) {
+    assert.ok(zh[`flags.title.${f.id}`], `缺 zh flags.title.${f.id}`);
+    const enTitle = en[`flags.title.${f.id}`];
+    assert.ok(enTitle, `缺 en flags.title.${f.id}`);
+    assert.ok(!/[一-鿿]/.test(enTitle), `en flags.title.${f.id} 仍含中文：${enTitle}`);
+  }
+  const fsSrc = read("client/flags-settings.tsx");
+  assert.ok(fsSrc.includes("t(`flags.title.${f.id}`)"), "Flags 设置页未使用双语 flag 标题键");
+  const docSrc = read("client/doctor-screen.tsx");
+  assert.ok(docSrc.includes("t(`flags.title.${f.id}`)"), "doctor 页未使用双语 flag 标题键");
+
+  const bs = read("client/bots-screen.tsx");
+  assert.ok(bs.includes("{isOpen ? s.content : null}"), "详情分区未做收起不挂载（懒挂载）");
+  assert.ok(bs.includes("trailing="), "详情分区未提供折叠 trailing 按钮");
+});

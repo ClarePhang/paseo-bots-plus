@@ -118,7 +118,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
   function flagMatches(def: FlagDef): boolean {
     const q = query.trim().toLowerCase();
     if (q === "") return true;
-    return def.id.toLowerCase().includes(q) || def.title.toLowerCase().includes(q) || t(`flags.description.${def.id}`).toLowerCase().includes(q);
+    return def.id.toLowerCase().includes(q) || t(`flags.title.${def.id}`).toLowerCase().includes(q) || def.title.toLowerCase().includes(q) || t(`flags.description.${def.id}`).toLowerCase().includes(q);
   }
 
   /** M7：依赖 id 标注所在环（「F24（智能环）」）；环信息取自 FLAGS（未知 id 原样返回）。 */
@@ -163,7 +163,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
               return (
                 <SettingsSwitch
                   key={f.id}
-                  label={`${f.id} ${def?.title ?? f.id}${UNIMPLEMENTED_FLAGS.includes(f.id) ? t("doctor.flags.unimplementedSuffix") : ""}`}
+                  label={`${f.id} ${t(`flags.title.${f.id}`)}${UNIMPLEMENTED_FLAGS.includes(f.id) ? t("doctor.flags.unimplementedSuffix") : ""}`}
                   hint={
                     unmet.length > 0
                       ? description
@@ -194,7 +194,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
           <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>
             {pendingConfirm
               ? fmt(t("flags.confirm.body"), {
-                  title: FLAG_BY_ID.get(pendingConfirm.id)?.title ?? pendingConfirm.id,
+                  title: t(`flags.title.${pendingConfirm.id}`),
                   id: pendingConfirm.id,
                   scope: pendingConfirm.scopeKey === "@host" ? t("flags.confirm.scope.host") : fmt(t("flags.confirm.scope.bot"), { botId: pendingConfirm.scopeKey.slice(4) }),
                   action: pendingConfirm.next ? t("flags.confirm.action.on") : t("flags.confirm.action.off"),

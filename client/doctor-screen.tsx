@@ -49,7 +49,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
                 <View key={f.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5 }}>
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: f.effective ? theme.colors.statusSuccess : theme.colors.statusDanger }} />
                   <Text style={{ color: theme.colors.foreground, fontSize: 13, flex: 1 }}>
-                    {f.id} {FLAGS.find((d) => d.id === f.id)?.title ?? f.id}
+                    {f.id} {t(`flags.title.${f.id}`)}
                     {unimplemented ? t("doctor.flags.unimplementedSuffix") : ""}
                   </Text>
                   <Text style={{ color: unmet.length > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>

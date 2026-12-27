@@ -1302,3 +1302,9 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **按条目 undo 设计**：每条带 `id`/`name`/`source`/`afterSha256`。撤销时按 `name` 过 `resolveMemoryFile` 白名单重解析路径（**不信任 journal 里的绝对路径**，即使 journal 行 file 被伪造也不越界写），并要求当前内容 sha == `afterSha256`（此后无改动才允许，返回 conflict 保护后续内容）且不同于 `before`（防重放）；回滚写反向 `source:"undo"` 条目（回滚自身也可撤销）+ 更新快照。
 - UI `MemorySection`：保存传 `expectedSha256`（冲突保留草稿并弹原因），保存/撤销后重读 revision，底部新增最近 8 条变更与「撤销此条」按钮。
 - 测试：`tests/memory-journal-b1.test.ts` 4 例（快照不重复记账、连撤与乱序 conflict、伪造 file 路径防护、乐观锁零落盘 + wire schema parse）；全量 **482 tests**。
+
+## UI 批 C 实施（2026-12-27）
+- 详情折叠懒挂载：`SettingsSection` 的 `trailing` 放展开/收起 `Button`（`ChevronUp/Down`），内容 `{isOpen ? s.content : null}` 条件挂载；默认展开 `basic`/`model` 两区，`group !== null || query 非空` 时默认展开过滤结果；顶部加「全部展开/全部收起」。修正过时注释「12 区块骨架」→ 17 区块。
+- flag 标题双语：新增 `flags.title.F01..F34`（zh 取 `shared/flags.ts` 原值、en 全英文翻译）+ 折叠 4 键（i18n 653→691）；`flags-settings` 行 label、搜索匹配与确认弹窗 title，以及 `doctor-screen` flag 行标题都改用 `t("flags.title.*")`。
+- 门禁测试 `ui-polish-gates.test.ts` 增 1 例（34 键齐全、英文无 CJK、源码懒挂载/折叠锚）；全量 **483 tests** / i18n **691 键**。
+- 截图说明：本轮未跑新浏览器截图（折叠样式全用现有 `Button`/`SettingsSection` 原生组件拼装）；已 reload 宿主确认客户端包构建加载通过，视觉验收留给用户在面板里看一眼。

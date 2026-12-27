@@ -12,7 +12,9 @@
 
 ### Fixed
 
-- **daemon 直连支持 `PASEO_PASSWORD` 与自动重连**：`createHostClient` 透传环境变量 `PASEO_PASSWORD`（非空去空白）并开启 `reconnect`，密码保护的 daemon（close 4401）下 F26/调度直连可认证；`resolveLocalListen` 在 `paseo.pid` 不可用时回落 `paseo daemon status --json --home`（含 socket），仍受 `assertLocalListen` 回环/本地 socket 门控。
+- **UI 信息架构与标题英文化（批 C）**：bot 详情 17 个分区支持折叠（标题行 trailing 切换按钮 + 全部展开/收起），**收起时不挂载子组件**——未展开的记忆/日志等区不再后台空读文件与轮询；默认仅展开「基本信息」与「模型」两区，选中分组 chip 或输入搜索词时自动展开过滤结果。`flags.title.F01..F34` 双语键落地，Flags 设置页（含搜索、确认弹窗）与 Doctor 页的 flag 标题改用 i18n（此前英文界面直接显示中文 `def.title`）。
+
+：`createHostClient` 透传环境变量 `PASEO_PASSWORD`（非空去空白）并开启 `reconnect`，密码保护的 daemon（close 4401）下 F26/调度直连可认证；`resolveLocalListen` 在 `paseo.pid` 不可用时回落 `paseo daemon status --json --home`（含 socket），仍受 `assertLocalListen` 回环/本地 socket 门控。
 - **文件读写防符号链接与超限（吸收批 2）**：新增 `server/file-guard.ts`（`O_NOFOLLOW` 读取、有界循环读防 stat 后增长、`O_APPEND|O_NOFOLLOW` 追加并收紧 0600）。日志追加/读取与 `listSkillsDetailed` 技能正文读取接入——日志文件若是符号链接则拒绝写入、读取返回空，不触碰链接目标。
 - **F12 关闭清理已注入技能副本**：`materializeSkills` 增加 `onlyCleanup` 模式（无历史清单不建目录；仅删 sha 与清单一致、未经 bot 改动的副本）；`flags.set`（host/bot F12）与 `bots.update` 及 provision 在 F12 双生效不成立时执行清理，审计 `library.skills.cleanup`。
 
