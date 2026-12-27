@@ -1242,3 +1242,9 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **修复**：`readDaemonLock(home, {maxWaitMs=5000, intervalMs=200, sleep?})`——文件缺失 / JSON 半写 / 缺 `pid`/`listen` 时轮询到超时再抛（错误消息保留「等待本地 Paseo daemon 监听信息」前缀以便检索）。`connectLocalDaemon` 改用它；`sharedConnection` 失败置空重连机制不变。
 - **环境**：daemon 已升级 **0.22.4**（supervisor+worker 结构，`paseo daemon run`），requirements `>=0.18.0` 与宿主加载模式继续适用（0.20.3 实测后又一次实机兼容证据）。
 - **测试**：install-shape 增 `readDaemonLock` 4 场景（晚写/半写补齐、恒缺超时、就绪零 sleep）。
+
+## ① 同类插件调研（2026-12-27）
+- 产出 `docs/research/absorb-2026-12.md`（挂 README 导航），外部路径全部用 `<PASEO_HOME>`/`$PASEO_HOME` 占位，脱敏 0 命中；全程未启用上游 paseo-bots。
+- 版本事实：本机已装上游 0.14.0（disabled），npm 最新 0.15.0（当天发布，拉包 `/tmp/pbots-npm` 只读分析，临时包不入仓）；宿主已升 0.22.4。
+- 主要结论：不抄自绘 ChatPane；优先吸收 P0 三项（`mcpProbe` 手动填充工具快照让 F13 评审门名副其实、修我们 F13 一期 `parseCommandLine` 吞 Windows 路径反斜杠、`turn.after` 接普通聊天日志 + `redactSecrets`）；P1 五项（磁盘写 journal diff + 按条目 undo/CAS、O_NOFOLLOW 有界读、CLI listen 解析 + PASEO_PASSWORD、例行审批超时判失败、F28 冻结理由窄化）。
+- 顺带核实不误报：0.22.4 `providers.snapshot().entries` 仍含 37 模型（compactSnapshot 并存，模型选择器不坏）；`materializeSkills` 有 manifest 清理（仅 F12 off 时不触发清理，列小修）。
