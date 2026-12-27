@@ -27,6 +27,8 @@ import {
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
+import { visibleBotsForList } from "./bot-list-model.ts";
+import { togglePinnedBot } from "./sidebar-settings.ts";
 import { detailSectionIcon, filterDetailSections } from "./detail-nav.ts";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
 import { blankNewBotDraft, botIdError, newBotFormError, newBotInput, presetFromBot, seedNewBotDraft, type NewBotDraft } from "../shared/settings-presets.ts";
@@ -144,7 +146,6 @@ function Chip({ theme, label, selected, onPress }: { theme: PluginScreenProps["t
   );
 }
 
-/** 头部入口行（审批/Doctor）：V 批 minHeight 44 触控 + hover/pressed surface1（WIG）。 */
 function EntryRow({ theme, icon, tint, label, onPress, active }: {
   theme: PluginScreenProps["theme"];
   icon: string;
@@ -236,83 +237,203 @@ export function useModelCatalog(): ModelCatalog {
   return catalog;
 }
 
-/** UI1：Bots 面板——bot 列表 + 审批/Doctor 入口（02-design UI1）。 */
+/** UI1：Bots 主页面——参考上游 BotSidebar 的信息密度：紧凑工具栏（搜索+新建+审批/Doctor/归档 chip）、
+ * 置顶优先 bot 行（兄弟节点 pin 与 kebab 菜单，主点击区不嵌套 Pressable）、归档默认折叠、Teams 区可折叠。 */
 export function BotsScreen({ theme, layout, client }: PluginScreenProps & { client: PluginClientContext }) {
   const bots = useRpcPoll(client, botsListRpc, {}, pollMs);
   const approvals = useRpcPoll(client, approvalsPendingRpc, {}, pollMs);
-  // 预设（L3）：新建 bot 面板的起步选项（只读；写入面在 bot 详情存预设/设置页删除，各自 commit 队列）。
   const presets = usePresetsSettings();
+  const { settings: uiSettings, commit: uiCommit } = useBotsPlusUi();
+  const pinnedBots = uiSettings.status === "ready" ? uiSettings.values.pinnedBots : [];
   const [creating, setCreating] = useState(false);
-  // Teams 区门控（F24，register-then-verify 口径沿 office-panel）：host 级 effective 30s 轮询，
-  // off=整体不渲染；teams.* RPC 只在 TeamsSection 挂载（即 F24 on）时发生。
   const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
   const f24On = flags.data?.flags.find((f) => f.id === "F24")?.effective ?? false;
   const f31On = flags.data?.flags.find((f) => f.id === "F31")?.effective ?? false;
   const list = bots.data?.bots ?? [];
-  const sorted = [...list].sort((a, b) => Number(a.archived) - Number(b.archived) || a.id.localeCompare(b.id));
-  // P1-3（UI 评审 11-18）：bot 卡流搜索（id/name/title 前端过滤，复用 settings 页 SearchField 形态）——
-  // bot 数增长后的导航效率；与 settings 页 M3 同口径。
   const [botQuery, setBotQuery] = useState("");
-  const q = botQuery.trim().toLowerCase();
-  const filtered = q ? sorted.filter((b) => b.id.toLowerCase().includes(q) || b.name.toLowerCase().includes(q) || (b.title ?? "").toLowerCase().includes(q)) : sorted;
+  const [showArchived, setShowArchived] = useState(false);
+  const [teamsOpen, setTeamsOpen] = useState(false);
   const pendingCount = approvals.data?.cards.length ?? 0;
-  // T1（advisor-2）：MenuProvider 根挂载——TeamRow 的 kebab（useMenu）此前落默认空实现，编辑/归档全死路（同型 U 批 P0-1）。
+  const { rows, totalArchived, hiddenArchived } = visibleBotsForList(list, { query: botQuery, showArchived, pinnedBots });
+  const toast = useToast();
+  const menu = useMenu();
+
+  async function togglePin(botId: string) {
+    if (uiSettings.status !== "ready") return;
+    const next = togglePinnedBot(uiSettings.values.pinnedBots, botId);
+    if (!uiSettings.values.pinnedBots.includes(botId) && next.length === uiSettings.values.pinnedBots.length) {
+      toast.show(t("sidebar.settings.pinFull"), { variant: "warning" });
+      return;
+    }
+    await uiCommit((v) => ({ ...v, pinnedBots: togglePinnedBot(v.pinnedBots, botId) }));
+  }
+
+  async function saveRowPreset(botId: string) {
+    try {
+      const r = await client.rpc(botsGetRpc, { id: botId });
+      const fullBot = (r as { bot: Bot }).bot;
+      const saved = await presets.commit((v) => ({ presets: [...v.presets, presetFromBot(fullBot)] }));
+      if (saved) toast.show(fmt(t("presets.save.toast"), { name: fullBot.name }), { variant: "success" });
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  }
+
   return (
     <MenuProvider colors={theme.colors} compact={layout.compact}>
       <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
-      <EntryRow
-        theme={theme}
-        icon="ShieldCheck"
-        tint={pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted}
-        label={pendingCount > 0 ? fmt(t("bots.pending.count"), { count: pendingCount }) : t("bots.pending.none")}
-        active={pendingCount > 0}
-        onPress={() => client.openScreen({ screenId: "approvals" })}
-      />
-      <EntryRow
-        theme={theme}
-        icon="Stethoscope"
-        tint={theme.colors.foregroundMuted}
-        label={t("bots.doctorEntry")}
-        onPress={() => client.openScreen({ screenId: "doctor" })}
-      />
-      <EntryRow
-        theme={theme}
-        icon="Plus"
-        tint={theme.colors.foregroundMuted}
-        label={t("presets.new.title")}
-        onPress={() => setCreating(true)}
-      />
-      {f24On ? <TeamsSection theme={theme} client={client} bots={filtered} canImportPack={f31On} /> : null}
-      {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
-      {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
-      {bots.loading ? <Loading /> : null}
-      {list.length > 0 ? <SearchField colors={theme.colors} value={botQuery} onChangeText={setBotQuery} placeholder={t("bots.search.placeholder")} clearLabel={t("flags.search.clear")} /> : null}
-      {bots.data && list.length === 0 ? (
-        <View style={{ alignItems: "center", paddingVertical: 32, gap: 6 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>{t("bots.empty.title")}</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>{t("bots.empty.body")}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <SearchField colors={theme.colors} value={botQuery} onChangeText={setBotQuery} placeholder={t("bots.search.placeholder")} clearLabel={t("flags.search.clear")} />
+          </View>
+          <Button colors={theme.colors} variant="default" icon="Plus" label={t("presets.new.title")} onPress={() => setCreating(true)} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("settings.hub.title")}
+            onPress={() => client.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "general" } })}
+            style={({ pressed }) => ({ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
+          >
+            <Icon name="Settings2" size={18} color={theme.colors.foregroundMuted} />
+          </Pressable>
         </View>
-      ) : null}
-      {q && filtered.length === 0 && list.length > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("flags.search.empty")}</Text> : null}
-      {filtered.map((bot) => {
-        const flagsOn = Object.values(bot.effectiveFlags).filter(Boolean).length;
-        const unmet = Object.keys(bot.unmetRequires);
-        return (
-          <BotCard
-            key={bot.id}
-            theme={theme}
-            bot={bot}
-            flagsOn={flagsOn}
-            flagsLine={fmt(t("bots.flagsOn"), { on: flagsOn, total: FLAGS.length })}
-            unmetLine={unmet.length > 0 ? fmt(t("bots.missingRequires"), { count: unmet.length }) : null}
-            onPress={() => client.openScreen({ screenId: "bot-detail", params: { botId: bot.id, title: bot.title || bot.name || bot.id } })}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+          <Button
+            colors={theme.colors}
+            size="sm"
+            variant={pendingCount > 0 ? "default" : "outline"}
+            icon="ShieldCheck"
+            label={pendingCount > 0 ? `${t("screen.approvals.title")} (${pendingCount})` : t("screen.approvals.title")}
+            onPress={() => client.openScreen({ screenId: "approvals" })}
           />
-        );
-      })}
-      {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} /> : null}
-      {!bots.loading && sorted.length === 0 && !bots.error ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.empty")}</Text>
-      ) : null}
+          <Button
+            colors={theme.colors}
+            size="sm"
+            variant="outline"
+            icon="Stethoscope"
+            label={t("bots.doctorEntry")}
+            onPress={() => client.openScreen({ screenId: "doctor" })}
+          />
+          {totalArchived > 0 ? (
+            <Button
+              colors={theme.colors}
+              size="sm"
+              variant={showArchived ? "secondary" : "ghost"}
+              icon="Archive"
+              label={showArchived ? fmt(t("bots.archived.hideCount"), { count: hiddenArchived }) : fmt(t("bots.archived.showCount"), { count: totalArchived })}
+              onPress={() => setShowArchived((v) => !v)}
+            />
+          ) : null}
+        </View>
+        {f24On ? (
+          <View style={{ gap: 6 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: teamsOpen }}
+              onPress={() => setTeamsOpen((v) => !v)}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingHorizontal: 10,
+                borderRadius: 10,
+                backgroundColor: pressed ? theme.colors.surface1 : "transparent",
+              })}
+            >
+              <Icon name="Users" size={16} color={theme.colors.foregroundMuted} />
+              <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("bots.teams.toggleLabel")}</Text>
+              <Icon name={teamsOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
+            </Pressable>
+            {teamsOpen ? <TeamsSection theme={theme} client={client} bots={list} canImportPack={f31On} /> : null}
+          </View>
+        ) : null}
+        {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
+        {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
+        {bots.loading ? <Loading /> : null}
+        {bots.data && list.length === 0 ? (
+          <View style={{ alignItems: "center", paddingVertical: 32, gap: 6 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>{t("bots.empty.title")}</Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>{t("bots.empty.body")}</Text>
+          </View>
+        ) : null}
+        {list.length > 0 && rows.length === 0 ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", paddingVertical: 20 }}>
+            {botQuery.trim() !== "" ? t("flags.search.empty") : t("bots.allArchivedEmpty")}
+          </Text>
+        ) : null}
+        {rows.map((bot) => {
+          const pinned = pinnedBots.includes(bot.id);
+          const unmetCount = Object.keys(bot.unmetRequires ?? {}).length;
+          const displayName = bot.title || bot.name || bot.id;
+          return (
+            <View
+              key={bot.id}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                borderRadius: 12,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                minHeight: 60,
+                opacity: bot.archived ? 0.65 : 1,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={displayName}
+                onPress={() => client.openScreen({ screenId: "bot-detail", params: { botId: bot.id, title: displayName } })}
+                style={({ pressed }) => ({ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, padding: 10, opacity: pressed ? 0.75 : 1 })}
+              >
+                <Avatar avatar={bot.avatar} size={34} dark={nativeTokens(theme.colors).dark} />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600", flexShrink: 1 }}>{displayName}</Text>
+                    {bot.archived ? (
+                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }}>{t("bots.archivedBadge")}</Text>
+                    ) : null}
+                  </View>
+                  <Text numberOfLines={1} style={{ color: unmetCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
+                    {[displayName !== bot.id ? bot.id : null, unmetCount > 0 ? fmt(t("bots.missingRequires"), { count: unmetCount }) : null].filter(Boolean).join(" · ") || (bot.team ? `team: ${bot.team}` : "")}
+                  </Text>
+                </View>
+                <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
+              </Pressable>
+              <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 6 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis")}
+                  accessibilityState={{ selected: pinned }}
+                  hitSlop={6}
+                  disabled={uiSettings.status !== "ready"}
+                  onPress={() => void togglePin(bot.id)}
+                  style={({ pressed }) => ({ minWidth: 40, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
+                >
+                  <Icon name="Pin" size={16} color={pinned ? theme.colors.accent : theme.colors.foregroundMuted} />
+                </Pressable>
+                <KebabButton
+                  colors={theme.colors}
+                  label={fmt(t("bots.row.actionsA11y"), { name: displayName })}
+                  onOpen={(anchor) =>
+                    menu.open({
+                      anchor,
+                      title: displayName,
+                      closeLabel: t("editors.menuClose"),
+                      entries: [
+                        { label: pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis"), icon: "Pin", onSelect: () => void togglePin(bot.id) },
+                        { label: t("presets.menu.save"), icon: "BookmarkPlus", onSelect: () => void saveRowPreset(bot.id) },
+                      ],
+                    })
+                  }
+                />
+              </View>
+            </View>
+          );
+        })}
+        {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} /> : null}
+        {!bots.loading && list.length === 0 ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.empty")}</Text>
+        ) : null}
       </ScrollView>
     </MenuProvider>
   );
@@ -448,47 +569,6 @@ function NewBotSheet({ theme, client, settings, onClose }: {
         </View>
       </Modal.Content>
     </Modal>
-  );
-}
-
-/** bot 卡片（列表行）：V 批 hover/pressed surface2 + 无障碍名=显示名（WIG）；
- *  触控面由内容高度（avatar 40 + padding 12）自然 ≥44pt。 */
-function BotCard({ theme, bot, flagsOn, flagsLine, unmetLine, onPress }: {
-  theme: PluginScreenProps["theme"];
-  bot: BotListRow;
-  flagsOn: number;
-  flagsLine: string;
-  unmetLine: string | null;
-  onPress(): void;
-}) {
-  const { hovered, hoverProps } = useHover();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={bot.title || bot.name}
-      onPress={onPress}
-      {...hoverProps}
-      style={({ pressed }) => ({ backgroundColor: hovered || pressed ? theme.colors.surface2 : theme.colors.surface1, borderRadius: 10, padding: 12, gap: 4 })}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        {/* U 批 ⑦：bot 卡片头像渲染器（确定性 seed→sprite；imageUrl 优先）。
-            R 批 ④a：dark 由主题明暗判定（nativeTokens 的 surface0 亮度，缓存）。 */}
-        <Avatar avatar={bot.avatar} size={40} dark={nativeTokens(theme.colors).dark} />
-        <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600", flexShrink: 1 }}>{bot.title || bot.name}</Text>
-        {bot.archived ? (
-          <Text style={{ color: theme.colors.statusDanger, fontSize: 11, borderWidth: 1, borderColor: theme.colors.statusDanger, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>{t("bots.archivedBadge")}</Text>
-        ) : null}
-      </View>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{bot.id} · {bot.name}</Text>
-      <View style={{ flexDirection: "row", gap: 14, marginTop: 2 }}>
-        <Text style={{ color: flagsOn > 0 ? theme.colors.statusSuccess : theme.colors.foregroundMuted, fontSize: 12 }}>
-          {flagsLine}
-        </Text>
-        {unmetLine !== null ? (
-          <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{unmetLine}</Text>
-        ) : null}
-      </View>
-    </Pressable>
   );
 }
 

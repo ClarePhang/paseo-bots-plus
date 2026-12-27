@@ -1361,3 +1361,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 
 ## 侧栏快捷行前缀统一（2026-12-27）
 - 用户截图反馈：侧栏下「审批」与「Bots+ Doctor」前缀不一致，裸「审批」易与宿主审批混淆 → 审批行 label 直接复用 `t("screen.approvals.title")`（zh「Bots+ 审批」/en「Bots+ Approvals」），删 `sidebar.approvals` 冗余键（i18n 733→732），测试加防回归断言（总数不变 504）。
+
+## Bots+ 主页面参考上游 BotSidebar 优化（2026-12-27）
+- 纯模块 `client/bot-list-model.ts`（`sortBotsForList` 未归档在前+pin 顺序优先、`visibleBotsForList` 默认隐归档且主动搜索可命中归档、hiddenArchived 计数）。
+- `BotsScreen` 重写工具栏与行结构（`bot-list-model` 零依赖可测）；删旧 `EntryRow` 与旧 `BotCard`，pin 用 `useBotsPlusUi().commit(togglePinnedBot)`（与侧栏共享同一 device settings，主列表 pin 后侧栏立即同步出现），kebab 菜单「保存为预设」走 `botsGetRpc` 拉全量 bot 后 `presetFromBot` + 既有 `presets.commit`。Teams 区默认收起不挂载（收起时不发 teams RPC 轮询）。i18n 736 键（删 2 个无引用旧键加 6 键），测试 **508 tests**。
+- 桌面 Electron 窗口未显示侧栏新子行的解释：无头 Chromium 全新加载可见 `Bots+` 下审批/Doctor 两行；用户截图主行右侧滑杆为宿主/项设置图标、组件仍为窗口内缓存旧前端 bundle → 需在桌面窗口 Ctrl+R / 重开窗口加载最新插件前端包。
