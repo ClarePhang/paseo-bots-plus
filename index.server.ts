@@ -53,7 +53,7 @@ import {
 } from "./shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
 import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir, relayStateFile } from "./server/paths.ts";
-import { memoryPaths } from "./server/memory.ts";
+import { memoryPaths , syncDiskMemoryJournal, listJournalSummaries, undoMemoryEntry, memorySha256} from "./server/memory.ts";
 import { runDream, applyDream, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "./server/dream.ts";
 import { ObservatoryBridge } from "./server/bridges/observatory.ts";
 import { PaseoImBridge } from "./server/bridges/paseo-im.ts";
@@ -277,8 +277,24 @@ export default function contribute(server: PluginServerContext) {
 
   // ── L2：turn 生命周期——tick 只投递+登记 pending（scheduler 内）；turn.after 转发 scheduler 异步 finalize（advisor 1.4）──
   // turn.before/after 登记（L2 归属：dispatch 记 preTurnId，turn.after 按 turnId 判归属）
+  // F04 记忆磁盘写捕获（B1）：归属本插件 bot 且 F04 生效时，turn 前后比对快照落 journal。
+  // turn.before 必须 await（确保基线快照先于 bot 写盘落盘）；内部 per-bot 串行链保证顺序。
+  const syncBotJournalSafe = async (agentId: string, cwd: string | undefined, source: "chat" | "disk"): Promise<void> => {
+    const host = await hostFlags();
+    const rows = await listBots(registryDir, host);
+    const matched = rows.find((r) => r.bot.primaryChatId === agentId || r.bot.routineChatId === agentId)
+      ?? (cwd ? rows.find((r) => workspaceDir(r.bot.id) === cwd) : undefined);
+    if (!matched) return;
+    const f04 = computeFlags(matched.bot.flags, host).find((f) => f.id === "F04")?.effective ?? false;
+    if (!f04) return;
+    await syncDiskMemoryJournal(memoryPaths(matched.bot.id, dataRoot), source);
+  };
+
   server.addHook("agent.turn.before", async ({ agent, turnId }) => {
     scheduler.noteTurnStart(agent.id, turnId ?? null);
+    await syncBotJournalSafe(agent.id, agent.cwd, "disk").catch((e) =>
+      console.warn("[memory] turn 前快照失败：", String(e).slice(0, 120)),
+    );
   });
   // F04 日志面：turn.after 异步落摘要（普通对话 + 例行；bot 生效 F04 门控；fire-and-forget 不阻塞 hook 返回）
   const recordTurnChatLogSafe = async (
@@ -330,6 +346,9 @@ export default function contribute(server: PluginServerContext) {
   };
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, context) => {
     await scheduler.reportTurnOutcome(agent.id, turnId ?? null, outcome);
+    await syncBotJournalSafe(agent.id, agent.cwd, "chat").catch((e) =>
+      console.warn("[memory] turn 后快照失败：", String(e).slice(0, 120)),
+    );
     void recordTurnChatLogSafe(agent.id, agent.cwd, turnId ?? null, outcome, context.paseo).catch((e) =>
       console.warn("[logs] turn 日志写入失败：", String(e).slice(0, 120)),
     );
@@ -895,12 +914,18 @@ export default function contribute(server: PluginServerContext) {
     if (!f04) throw new Error("F04 未启用：记忆面 fail-closed（开启后重试）");
     return memoryPaths(botId, dataRoot);
   };
-  server.handle(memoryListRpc, async ({ botId }) => ({ files: await listMemoryFiles(await memoryGate(botId)) }));
-  server.handle(memoryReadRpc, async ({ botId, name }) => ({ text: await readMemoryFile(await memoryGate(botId), name) }));
-  server.handle(memoryWriteRpc, async ({ botId, name, text }) => {
+  server.handle(memoryListRpc, async ({ botId }) => {
     const mp = await memoryGate(botId);
-    return auditMutation("memory.write", { botId, name }, async () => {
-      await writeMemoryFile(mp, name, text);
+    return { files: await listMemoryFiles(mp), journal: await listJournalSummaries(mp, 12) };
+  });
+  server.handle(memoryReadRpc, async ({ botId, name }) => {
+    const text = await readMemoryFile(await memoryGate(botId), name);
+    return { text, revision: memorySha256(text) };
+  });
+  server.handle(memoryWriteRpc, async ({ botId, name, text, expectedSha256 }) => {
+    const mp = await memoryGate(botId);
+    return auditMutation("memory.write", { botId, name, cas: expectedSha256 !== undefined }, async () => {
+      await writeMemoryFile(mp, name, text, expectedSha256 !== undefined ? { expectedSha256 } : undefined);
       return { ok: true };
     });
   });
@@ -911,8 +936,11 @@ export default function contribute(server: PluginServerContext) {
     return auditMutation("memory.logs.delete", { botId, day }, async () => ({ ok: await deleteChatLog(mp, day) }));
   });
 
-  server.handle(memoryUndoRpc, async ({ botId, n }) => {
+  server.handle(memoryUndoRpc, async ({ botId, n, entryId }) => {
     const mp = await memoryGate(botId);
+    if (entryId) {
+      return auditMutation("memory.undo", { botId, entryId }, () => undoMemoryEntry(mp, entryId));
+    }
     return auditMutation("memory.undo", { botId, n }, async () => ({ ok: await undoLast(mp, n) }));
   });
 

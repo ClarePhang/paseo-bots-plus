@@ -6,7 +6,9 @@
 
 ### Added
 
-- **F13 工具快照手动探测（`library.mcp.probe`，45 法）**：在库设置页对 MCP 条目显式点击「探测工具快照」，按 MCP 协议执行 `initialize` → `tools/list`（stdio 无 shell、http 限 https/回环且复验 SSRF、支持 JSON 与 SSE 响应与 `Mcp-Session-Id`），将每个工具**完整 description 的 sha256** 写回库快照——让评审门真正核对工具描述变更（此前 `tools` 靠手填默认空，描述哈希门形同虚设）。超时 15s、2MB/200 工具上限、进程组清理、错误信息经 `redactSecrets`。写回后指纹变化自动回到「已变更待重审」，须点「评审」后才恢复注入；审计走 `auditMutation`（intent 先于 spawn/联网）。
+- **F04 记忆 journal 捕获 bot 直接改盘 + 按条目撤销 + 写乐观锁（B1）**：turn.before/after 对 F04 生效 bot 比对控制面快照（持久化在 `journal/<botId>.snapshot.json`，重启不丢），把 bot 用文件工具直接修改/新建 topic 或改 MEMORY.md 的变化写入 undo journal（区分 `source: chat / disk / manual / undo`），并同步 UI/dream 写入到快照避免重复记账。`memory.list` 增最近变更摘要列表、`memory.read` 增 `revision`、`memory.write` 支持 `expectedSha256` 乐观锁（冲突零落盘零 journal）、`memory.undo` 支持 `entryId` 按条目撤销——回滚前校验当前内容仍是该条 `afterSha256`（此后有新改动则拒绝覆盖，提示从新到旧撤），且回滚本身写反向 journal 可再撤。记忆详情页新增最近 8 条变更与「撤销此条」按钮（不新增 RPC，仍 45 法）。
+
+：在库设置页对 MCP 条目显式点击「探测工具快照」，按 MCP 协议执行 `initialize` → `tools/list`（stdio 无 shell、http 限 https/回环且复验 SSRF、支持 JSON 与 SSE 响应与 `Mcp-Session-Id`），将每个工具**完整 description 的 sha256** 写回库快照——让评审门真正核对工具描述变更（此前 `tools` 靠手填默认空，描述哈希门形同虚设）。超时 15s、2MB/200 工具上限、进程组清理、错误信息经 `redactSecrets`。写回后指纹变化自动回到「已变更待重审」，须点「评审」后才恢复注入；审计走 `auditMutation`（intent 先于 spawn/联网）。
 
 ### Fixed
 

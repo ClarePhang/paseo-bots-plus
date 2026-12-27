@@ -1,5 +1,5 @@
 /** F04/F26：记忆（MEMORY.md ≤200 行 + topics + 90 天归档）+ undo journal（控制面 KEEP=200）+ lastReferencedAt（终审：前移控制面 refs/）。 */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ensureDir, readJson, writeJsonAtomic } from "./storage.ts";
@@ -34,6 +34,12 @@ export interface MemoryPaths {
   journalFile: string;
   /** 控制面 lastReferencedAt 文件（refs/<botId>.json，终审注：P3 前移）。 */
   refsFile: string;
+  /** 可选：控制面记忆快照文件（B1 磁盘改动 diff 基线）；缺省从 journalFile 同目录推导。 */
+  snapshotFile?: string;
+}
+
+function snapshotFileOf(mp: MemoryPaths): string {
+  return mp.snapshotFile ?? path.join(path.dirname(mp.journalFile), `${path.basename(mp.journalFile, ".ndjson")}.snapshot.json`);
 }
 
 export interface JournalEntry {
@@ -45,7 +51,15 @@ export interface JournalEntry {
   before: string;
   /** 变更目标文件绝对路径；缺省/为空时该条不可回滚（undo 跳过）。 */
   file?: string;
+  /** B1 扩展（向后兼容）：条目唯一 id、记忆相对名、来源、写后内容 sha（用于按条目 CAS 回滚）。 */
+  id?: string;
+  name?: string;
+  source?: "manual" | "chat" | "disk" | "dream" | "undo";
+  afterSha256?: string;
 }
+
+/** B1：计算记忆文件名对应的 sha256（供 memory.read 返回 revision）。 */
+export const memorySha256 = sha256Hex;
 
 /** 控制面 refs 的键约定：memory/ 目录下的相对路径（如 `topics/<file>.md`）。 */
 export function memoryIndexFile(mp: MemoryPaths): string {
@@ -135,12 +149,16 @@ async function appendJournalUnlocked(mp: MemoryPaths, entry: JournalEntry): Prom
   const lines = await readJournalLines(mp);
   lines.push(
     JSON.stringify({
+      id: entry.id ?? `j-${randomBytes(5).toString("hex")}`,
       ts: entry.ts,
       kind: entry.kind,
       summary: entry.summary,
       beforeSha256: entry.beforeSha256,
       before: entry.before,
       file: entry.file ?? null,
+      ...(entry.name !== undefined ? { name: entry.name } : {}),
+      ...(entry.source !== undefined ? { source: entry.source } : {}),
+      ...(entry.afterSha256 !== undefined ? { afterSha256: entry.afterSha256 } : {}),
     }),
   );
   await writeTextAtomic(mp.journalFile, lines.slice(-JOURNAL_KEEP).join("\n") + "\n");
@@ -234,22 +252,151 @@ export async function readMemoryFile(mp: MemoryPaths, name: string): Promise<str
   return fs.readFile(file, "utf8").catch(() => "");
 }
 
-/** 手动写记忆（F04）：journal 先于写（可 undo）；MEMORY.md 仍受 200 行预算约束。 */
-export async function writeMemoryFile(mp: MemoryPaths, name: string, text: string): Promise<void> {
+/** 串行链内更新快照中单个文件条目（服务端写路径调用，避免下次磁盘 diff 把 UI 写入重复记账）。 */
+async function updateSnapshotUnlocked(mp: MemoryPaths, name: string, content: string): Promise<void> {
+  const snap = (await readJson<Record<string, string>>(snapshotFileOf(mp))) ?? {};
+  snap[name] = content;
+  await writeJsonAtomic(snapshotFileOf(mp), snap);
+}
+
+/** 当前 MEMORY.md + topics/*.md（白名单）快照。 */
+async function snapshotMemoryFilesUnlocked(mp: MemoryPaths): Promise<Record<string, string>> {
+  const out: Record<string, string> = { "MEMORY.md": await readMemoryIndex(mp) };
+  const topicsDir = path.join(mp.workspaceDir, MEMORY_DIR, "topics");
+  const names = (await fs.readdir(topicsDir).catch(() => [] as string[]))
+    .filter((n) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/.test(n))
+    .sort();
+  for (const n of names) {
+    out[`topics/${n}`] = await fs.readFile(path.join(topicsDir, n), "utf8").catch(() => "");
+  }
+  return out;
+}
+
+/** B1：捕获服务端不经手的磁盘写入（bot 在 turn 内用文件工具改记忆 / 外部进程改盘）。
+ * 在 per-bot 串行链内：比对上次快照 → 差异逐文件落 journal（带 id/source/afterSha256）→ 原子更新快照基线。 */
+export async function syncDiskMemoryJournal(mp: MemoryPaths, source: "chat" | "disk"): Promise<number> {
+  return serialized(mp, async () => {
+    const prev = await readJson<Record<string, string>>(snapshotFileOf(mp));
+    const cur = await snapshotMemoryFilesUnlocked(mp);
+    let count = 0;
+    if (prev !== null) {
+      const keys = new Set([...Object.keys(prev), ...Object.keys(cur)]);
+      for (const name of [...keys].sort()) {
+        const before = prev[name] ?? "";
+        const after = cur[name] ?? "";
+        if (before === after) continue;
+        await appendJournalUnlocked(mp, {
+          ts: nowIso(),
+          kind: name === "MEMORY.md" ? "memory-index" : "topics",
+          summary: `${source === "chat" ? "bot 会话内改盘" : "磁盘外部变更"}: ${name}`,
+          beforeSha256: sha256Hex(before),
+          before,
+          afterSha256: sha256Hex(after),
+          name,
+          source,
+          file: resolveMemoryFile(mp, name), // 白名单解析后才允许写 journal
+        });
+        count++;
+      }
+    }
+    await writeJsonAtomic(snapshotFileOf(mp), cur);
+    return count;
+  });
+}
+
+/** B1 UI 历史列表：最近 limit 条带 id 的 journal 摘要（不返回 before 全文，控体积）。 */
+export interface JournalSummary {
+  id: string;
+  ts: string;
+  name: string;
+  summary: string;
+  source: string;
+}
+
+export async function listJournalSummaries(mp: MemoryPaths, limit = 12): Promise<JournalSummary[]> {
+  const lines = await readJournalLines(mp);
+  const out: JournalSummary[] = [];
+  const memRoot = path.join(mp.workspaceDir, MEMORY_DIR) + path.sep;
+  for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
+    try {
+      const p = JSON.parse(lines[i]) as Record<string, unknown>;
+      if (typeof p.id !== "string" || !p.id || typeof p.summary !== "string" || typeof p.ts !== "string") continue;
+      let name = typeof p.name === "string" ? p.name : "";
+      if (!name && typeof p.file === "string" && p.file.startsWith(memRoot)) {
+        const rel = p.file.slice(memRoot.length).replace(/\\/g, "/");
+        if (rel === "MEMORY.md" || rel.startsWith("topics/")) name = rel;
+      }
+      if (!name) continue;
+      resolveMemoryFile(mp, name); // 白名单校验，非法名跳过
+      out.push({ id: p.id, ts: p.ts, name, summary: p.summary, source: typeof p.source === "string" ? p.source : "manual" });
+    } catch {
+      // 坏行跳过
+    }
+  }
+  return out;
+}
+
+/** B1 按条目安全回滚：CAS 校验当前内容仍是该条的 afterSha256（后续无改动）才回滚，防乱序覆盖新内容。
+ * 回滚动作本身写一条 source:"undo" 的反向 journal（可再次撤销），并同步磁盘快照基线。 */
+export async function undoMemoryEntry(mp: MemoryPaths, entryId: string): Promise<{ ok: boolean; reason: "ok" | "not-found" | "conflict" }> {
+  return serialized(mp, async () => {
+    const lines = await readJournalLines(mp);
+    let found: Record<string, unknown> | null = null;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const p = JSON.parse(lines[i]) as Record<string, unknown>;
+        if (p.id === entryId) { found = p; break; }
+      } catch { /* skip */ }
+    }
+    if (!found) return { ok: false, reason: "not-found" };
+    const before = typeof found.before === "string" ? found.before : null;
+    if (before === null || found.beforeSha256 !== sha256Hex(before)) return { ok: false, reason: "conflict" };
+    const name = typeof found.name === "string" ? found.name : "";
+    if (!name) return { ok: false, reason: "not-found" };
+    const file = resolveMemoryFile(mp, name); // 不信任 journal 里的绝对路径，白名单重解析
+    const cur = await fs.readFile(file, "utf8").catch(() => "");
+    if (typeof found.afterSha256 === "string" && sha256Hex(cur) !== found.afterSha256) return { ok: false, reason: "conflict" };
+    if (sha256Hex(cur) === sha256Hex(before)) return { ok: false, reason: "conflict" }; // 已在目标态（重复撤销）
+    await writeTextAtomic(file, before);
+    await appendJournalUnlocked(mp, {
+      ts: nowIso(),
+      kind: name === "MEMORY.md" ? "memory-index" : "topics",
+      summary: `撤销条目 ${name}`,
+      beforeSha256: sha256Hex(cur),
+      before: cur,
+      afterSha256: sha256Hex(before),
+      name,
+      source: "undo",
+      file,
+    });
+    await updateSnapshotUnlocked(mp, name, before);
+    return { ok: true, reason: "ok" };
+  });
+}
+
+/** 手动写记忆（F04）：可选 expectedSha256 乐观锁（journal 前先查，冲突零落盘）；journal 先于写；同步磁盘快照。 */
+export async function writeMemoryFile(mp: MemoryPaths, name: string, text: string, opts?: { expectedSha256?: string }): Promise<void> {
   const file = resolveMemoryFile(mp, name);
   const capped = name === "MEMORY.md" ? text.split("\n").slice(0, MAX_INDEX_LINES).join("\n") : text;
   return serialized(mp, async () => {
     const before = await fs.readFile(file, "utf8").catch(() => "");
+    if (opts?.expectedSha256 !== undefined && sha256Hex(before) !== opts.expectedSha256) {
+      throw new Error("记忆文件已被其他操作修改（revision 不符）——未写入，请刷新查看后重试");
+    }
     await appendJournalUnlocked(mp, {
       ts: nowIso(),
       kind: "manual",
       summary: `memory.write: ${name}`,
       beforeSha256: sha256Hex(before),
       before,
+      afterSha256: sha256Hex(capped),
+      name,
+      source: "manual",
       file,
     });
     await ensureDir(path.dirname(file));
     await writeTextAtomic(file, capped);
+    await updateSnapshotUnlocked(mp, name, capped);
   });
 }
 
@@ -386,6 +533,7 @@ export async function writeMemoryIndex(
       file: memoryIndexFile(mp),
     });
     await writeTextAtomic(memoryIndexFile(mp), nextContent);
+    await updateSnapshotUnlocked(mp, "MEMORY.md", nextContent);
     return { diffPreview, applied: true };
   });
 }
@@ -410,6 +558,7 @@ export async function applyIndexIfUnchanged(
       file: memoryIndexFile(mp),
     });
     await writeTextAtomic(memoryIndexFile(mp), nextContent);
+    await updateSnapshotUnlocked(mp, "MEMORY.md", nextContent);
     return { applied: true, conflict: false };
   });
 }

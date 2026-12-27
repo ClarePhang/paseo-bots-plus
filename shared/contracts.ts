@@ -319,16 +319,19 @@ const memoryNameSchema = z.string().regex(/^(MEMORY\.md|topics\/[A-Za-z0-9][A-Za
 export const memoryListRpc = defineRpc({
   name: "memory.list",
   input: z.object({ botId: z.string().regex(SAFE_ID) }).strict(),
-  output: z.object({ files: z.array(z.object({ name: z.string(), bytes: z.number().int(), lines: z.number().int() })) }),
+  output: z.object({
+    files: z.array(z.object({ name: z.string(), bytes: z.number().int(), lines: z.number().int() })),
+    journal: z.array(z.object({ id: z.string(), ts: z.string(), name: z.string(), summary: z.string(), source: z.string().optional() })).optional(),
+  }),
 });
 export const memoryReadRpc = defineRpc({
   name: "memory.read",
   input: z.object({ botId: z.string().regex(SAFE_ID), name: memoryNameSchema }).strict(),
-  output: z.object({ text: z.string() }),
+  output: z.object({ text: z.string(), revision: z.string().optional() }),
 });
 export const memoryWriteRpc = defineRpc({
   name: "memory.write",
-  input: z.object({ botId: z.string().regex(SAFE_ID), name: memoryNameSchema, text: z.string().max(64 * 1024) }).strict(),
+  input: z.object({ botId: z.string().regex(SAFE_ID), name: memoryNameSchema, text: z.string().max(64 * 1024), expectedSha256: z.string().optional() }).strict(),
   output: z.object({ ok: z.boolean() }),
 });
 const memoryLogDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -350,8 +353,8 @@ export const memoryLogsDeleteRpc = defineRpc({
 
 export const memoryUndoRpc = defineRpc({
   name: "memory.undo",
-  input: z.object({ botId: z.string().regex(SAFE_ID), n: z.number().int().min(1).max(20).default(1) }).strict(),
-  output: z.object({ ok: z.boolean() }),
+  input: z.object({ botId: z.string().regex(SAFE_ID), n: z.number().int().min(1).max(20).default(1), entryId: z.string().optional() }).strict(),
+  output: z.object({ ok: z.boolean(), reason: z.string().optional() }),
 });
 
 /** ── nightmare.run（F34 失败复盘；手动触发，requires F04+F17）── */

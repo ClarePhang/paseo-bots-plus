@@ -768,12 +768,13 @@ function LogsSection({ theme, bot, client, enabled }: { theme: PluginScreenProps
   );
 }
 
-/** F04 记忆面：MEMORY.md/topics 查看、编辑（journal 先于写）、撤销。 */
+/** F04 记忆面：MEMORY.md/topics 查看、编辑（journal 先于写 + expectedSha 乐观锁）、按条目撤销与最近 undo。 */
 function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
   const toast = useToast();
   const files = useRpcPoll(client, memoryListRpc, { botId: bot.id }, enabled ? 30_000 : null);
   const [name, setName] = useState("MEMORY.md");
   const [text, setText] = useState("");
+  const [revision, setRevision] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!enabled) return;
@@ -782,7 +783,7 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
     client
       .rpc(memoryReadRpc, { botId: bot.id, name })
       .then((r) => {
-        if (alive) setText(r.text);
+        if (alive) { setText(r.text); setRevision(r.revision); }
       })
       .catch((e: unknown) => {
         if (alive) toast.error(errorText(e));
@@ -794,17 +795,23 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
       alive = false;
     };
   }, [client, bot.id, name, enabled, toast]);
+  async function reloadFresh() {
+    const fresh = await client.rpc(memoryReadRpc, { botId: bot.id, name });
+    setText(fresh.text);
+    setRevision(fresh.revision);
+    files.refresh();
+  }
   async function save() {
     if (busy || !enabled) return;
     const ok = await confirmDialog({ title: t("bots.memory.confirmTitle"), message: t("bots.memory.confirmBody") });
     if (!ok) return;
     setBusy(true);
     try {
-      await client.rpc(memoryWriteRpc, { botId: bot.id, name, text });
+      await client.rpc(memoryWriteRpc, { botId: bot.id, name, text, ...(revision !== undefined ? { expectedSha256: revision } : {}) });
       toast.show(t("bots.memory.saved"), { variant: "success" });
-      files.refresh();
+      await reloadFresh(); // 刷新 revision 与截断后真实内容
     } catch (e) {
-      toast.error(errorText(e));
+      toast.error(errorText(e)); // CAS 冲突时保留用户草稿 text 不覆盖
     } finally {
       setBusy(false);
     }
@@ -815,10 +822,23 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
     try {
       const r = await client.rpc(memoryUndoRpc, { botId: bot.id, n: 1 });
       toast.show(r.ok ? t("bots.memory.undone") : t("bots.memory.undoNone"), { variant: r.ok ? "success" : "default" });
+      if (r.ok) await reloadFresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function undoEntry(entryId: string) {
+    if (busy || !enabled) return;
+    setBusy(true);
+    try {
+      const r = await client.rpc(memoryUndoRpc, { botId: bot.id, n: 1, entryId });
       if (r.ok) {
-        const fresh = await client.rpc(memoryReadRpc, { botId: bot.id, name });
-        setText(fresh.text);
-        files.refresh();
+        toast.show(t("bots.memory.undone"), { variant: "success" });
+        await reloadFresh();
+      } else {
+        toast.show(r.reason === "conflict" ? t("bots.memory.undoConflict") : t("bots.memory.undoNone"), { variant: "warning" });
       }
     } catch (e) {
       toast.error(errorText(e));
@@ -826,6 +846,7 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
       setBusy(false);
     }
   }
+  const journal = (files.data?.journal ?? []).slice(0, 8);
   return (
     <View style={{ padding: 12, gap: 8 }}>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.memory.info")}</Text>
@@ -854,6 +875,26 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
         <Button colors={theme.colors} variant="default" label={busy ? t("bots.memory.busy") : t("bots.memory.save")} loading={busy} disabled={!enabled || busy} onPress={() => void save()} />
         <Button colors={theme.colors} variant="secondary" label={t("bots.memory.undo")} disabled={!enabled || busy} onPress={() => void undo()} />
       </SheetActions>
+      {journal.length > 0 ? (
+        <View style={{ gap: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.memory.journalTitle")}</Text>
+          {journal.map((item) => (
+            <View key={item.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <Text numberOfLines={2} style={{ flex: 1, minWidth: 200, fontSize: 12, color: theme.colors.foregroundMuted }}>
+                {item.ts.slice(5, 16).replace("T", " ")} · {item.summary}
+              </Text>
+              <Button
+                colors={theme.colors}
+                size="sm"
+                variant="outline"
+                label={t("bots.memory.undoEntry")}
+                disabled={busy || !enabled}
+                onPress={() => void undoEntry(item.id)}
+              />
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }

@@ -1295,3 +1295,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **F12 关闭清副本**：`materializeSkills` 加 `{onlyCleanup:true}`（保留 bot 改过 sha 不一致的副本；无 manifest 时不建目录）。provision（create/send）、`flags.set F12`（host/bot）与 `bots.update flags.F12` 三入口在 `hostF12 && botF12` 不成立时清理并审计 `library.skills.cleanup`。
 - **B3 连接**：`localAuthExtras` 透传 `PASEO_PASSWORD`（去空白非空才传）+ `reconnect:{enabled:true}`；`resolveLocalListen` 先走 `readDaemonLock` 再回落 `paseo daemon status --json --home`（须 `connectedDaemon==="reachable"`），仍过 `assertLocalListen`。
 - 测试 `tests/absorb-b2-b3.test.ts` 4 例（symlink ELOOP 拒绝与追加不污染目标、onlyCleanup 保留手改/不建目录、密码 env 解析与 CLI 回退三态）；全量 **478 tests**。
+
+## B1 记忆 journal 捕获磁盘写 + 按条目撤销（2026-12-27）
+- **不加新 RPC**（45 法不变）：`memory.list` output 加 `journal`（最近 12 条 `{id,ts,name,summary,source}`，不含 before 全文控体积）、`memory.read` 加 `revision`（sha256）、`memory.write` input 加可选 `expectedSha256`、`memory.undo` input 加可选 `entryId` 与 output `reason`。
+- **快照基线**：存控制面 `journal/<botId>.snapshot.json`（bot 改不到；`MemoryPaths.snapshotFile` 设为可选并从 `journalFile` 推导，老测试手构造 `MemoryPaths` 无需改）。`turn.before` **await** 写基线（确保先于 bot 文件工具写盘，源码注释注明原因）；`turn.after` await 记 bot 改动；F04 生效 + 归属判定同日志面。所有服务端写路径（`writeMemoryFile`/`writeMemoryIndex`/`applyIndexIfUnchanged`）在串行链内同步快照，避免把 UI 写入重复记为 disk 变更。
+- **按条目 undo 设计**：每条带 `id`/`name`/`source`/`afterSha256`。撤销时按 `name` 过 `resolveMemoryFile` 白名单重解析路径（**不信任 journal 里的绝对路径**，即使 journal 行 file 被伪造也不越界写），并要求当前内容 sha == `afterSha256`（此后无改动才允许，返回 conflict 保护后续内容）且不同于 `before`（防重放）；回滚写反向 `source:"undo"` 条目（回滚自身也可撤销）+ 更新快照。
+- UI `MemorySection`：保存传 `expectedSha256`（冲突保留草稿并弹原因），保存/撤销后重读 revision，底部新增最近 8 条变更与「撤销此条」按钮。
+- 测试：`tests/memory-journal-b1.test.ts` 4 例（快照不重复记账、连撤与乱序 conflict、伪造 file 路径防护、乐观锁零落盘 + wire schema parse）；全量 **482 tests**。

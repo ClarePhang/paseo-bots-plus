@@ -308,7 +308,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | ★ `compat.importUpstream/exportUpstream` | P0 | 与 0.2.0 冻结快照互通（D10） |
 | ★ `audit.tail` | P0 | 审计尾部读取（doctor 用） |
 | `routines.runNow/status/webhookUrl` | P1 | 手动运行/状态/webhook 注册 |
-| `memory.list/read/write/undo` | P1 ✅（2026-12-09 F04 批） | 记忆查看/编辑（journal 先于写）/撤销 |
+| `memory.list/read/write/undo` | P1 ✅（2026-12-09 F04 批；B1 2026-12-27 增强） | 记忆查看/编辑（journal 先于写）/撤销；不加新 RPC：`memory.list` 增 `journal` 摘要列表、`memory.read` 增 `revision`（sha256）、`memory.write` 支持可选 `expectedSha256` 乐观锁、`memory.undo` 支持可选 `entryId` 按条目 CAS 撤销；turn.before/after 对 F04 生效 bot 做磁盘快照 diff 捕获 bot 直接改盘 |
 | `memory.logs.list/read/delete` | P1 ✅（2026-12-11 F04 日志面） | 聊天日志 `logs/chats/YYYY-MM-DD.md` 只读浏览 + 按日删除（删除走审计）；写入=调度终态 `appendLog`（RPC 不提供写，避免日志成为第二套记忆写路径） |
 | `library.skills.list/add/review/enable/learn`、`library.mcp.list/add/review/enable` | P1 ✅（2026-12-09 接线批） | 共享库 + 双哈希评审门（F12/F13/F14）；`list` 输出附 `reviewCurrent`（当前磁盘/配置是否对得上评审基线，skills 另附 `body` 供评审前阅读正文）；`library.mcp.test` 不设独立 RPC，手动探测见下行 |
 | `library.mcp.probe` | P1 ✅（2026-12-27） | 显式手动探测 MCP `tools/list` 工具快照写回库（F13 门控 + 审计；stdio 无 shell、http 限 https/回环，超时/2MB/200 工具上限；写回后指纹变化须重新评审才恢复注入；含 envKeys 的条目暂不探测） |
