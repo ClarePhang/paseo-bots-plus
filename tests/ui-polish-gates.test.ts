@@ -64,8 +64,7 @@ test("UI 批 C 门禁：34 个 flag 标题双语键齐全且英文无中文；Fl
   assert.ok(docSrc.includes("t(`flags.title.${f.id}`)"), "doctor 页未使用双语 flag 标题键");
 
   const bs = read("client/bots-screen.tsx");
-  assert.ok(bs.includes("{isOpen ? s.content : null}"), "详情分区未做收起不挂载（懒挂载）");
-  assert.ok(bs.includes("trailing="), "详情分区未提供折叠 trailing 按钮");
+  assert.ok(bs.includes("{openSection.content}") && !bs.includes("openMap"), "详情分区未改为单分区挂载的两级导航");
 });
 
 test("收尾小项门禁：cascadeIfTurnedOff 传递闭包正确、审批页 F08 off 门控、FlagOffNote 用双语标题", async () => {

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Bot 详情改上游式两级设置导航（批 D，参考 `BotPanel`）**：不再把 17 个分区以折叠卡平铺——默认展示「分组行卡片列表」（Lucide 图标 + 标题 + 右侧 chevron + 基础信息副标题），顶部保留头像/名称/保存为预设/problems 提示与搜索框；搜索按分区标题、关键词（含英文）与 id 过滤并展示所属组。点击行进入**二级详情页**（顶部「← 返回设置列表」+ 图标 + 分区名），**一次只挂载当前单个分区的内容**（未打开的分区不挂载、不发起轮询与文件读取）；支持 `params.section` 直接指定打开分区。移除已无引用的 4 个折叠按钮文案键，新增 `bots.section.backToList`。经真实无头 Chromium 截图走查（1440×900）：确认列表卡片、二级详情、侧栏弹窗、设置 Hub 渲染正常，并修正截图发现的详情页「标题重复」瑕疵；同时实测侧栏弹窗勾选置顶 bot 后左侧栏即时出现带状态点的置顶行（`useSettings` device 存储读写生效）。
+
 ### Added
 
 - **设置页收敛与新建默认值（批 M，参考上游单设置入口）**：宿主 Settings → Plugins 下原先的 5 个 Bots+ 条目（同图标难分）收敛为**唯一的「Bots+」设置入口**，内部以顶部分段 Tab 承载「常规 / Flags / 库 / 预设 / 兼容 / 用量」，按当前 Tab 条件挂载子面板。旧 5 个 id 兼容为 `addScreen` 路由壳（不占 Settings 菜单，旧跳转直达对应 Tab），`openSettings` 内部跳转改为带 `tab` 参数的 `bots-plus-settings-screen`。「常规」页可配侧栏快捷入口/点击方式与**新建 bot 默认 Provider / 默认预设**（存 `bots-plus-ui` 的向后兼容默认字段；`NewBotSheet` 在两份本地设置就绪后播种一次，脏检查基准同步改为播种值，不自动创建 bot）。命令中心补「审批」「Doctor」入口；办公室 F24 跳转改走 `openScreen` 直达 Flags Tab。

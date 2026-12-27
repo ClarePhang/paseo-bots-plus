@@ -1329,3 +1329,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 新建默认值：只预填表单实际消费的 `defaultProvider` 与 `defaultPresetId`（preset 已被删则不预填），`seedNewBotDraft` 纯函数播种；`NewBotSheet` 以 `baseDraft` 冻结脏检查基准（预填未改不弹「放弃修改」）。
 - 踩坑：在根 tsconfig（`lib: ["ES2024"]`、无 DOM）里的测试文件若直接 import `.tsx` 客户端图，会把 DOM `URL`/`Symbol.dispose` 类型拉进全局导致 `tests/history.test.ts` 报 URL 类型不兼容 → 把纯 `HUB_TABS`/`parseHubTab` 抽进零依赖 `client/hub-tabs.ts` 供测试导入。
 - 门禁：typecheck 0 / 492 tests / i18n 715 / LD-4 45 / redaction 0；实机 reload running。
+
+## 批 D：Bot 详情两级导航 + 真实浏览器截图验收（2026-12-27）
+- 纯模块 `client/detail-nav.ts`（17 分区 Lucide 图标映射 + `filterDetailSections`），`BotDetailScreen` 改为 `openSectionId`（初值支持 `params.section`）控制 list→detail；列表 `SettingsCard` + `DetailSectionRow`（图标/标题/副标题/ChevronRight/52pt 行高/按压态），详情返回栏 + 单卡 `{openSection.content}`（去掉外层重复 `SettingsSection` 标题——截图发现的真瑕疵）。清掉 4 个孤儿折叠键，i18n 715→712。
+- **无头 Chromium 实测方法**（本机 `playwright-core`（zcode-app-cli 下）+ `~/.cache/ms-playwright/chromium_headless_shell-1200` 连 `http://127.0.0.1:6767`）：
+  - 新 profile 首开会弹 22 次 `Allow plugin in this app?`——必须对 `bots-plus` 点 `Allow`（点 Don't allow 会导致本插件在侧栏不挂载，`Bots+` 文本为 0）；点文本对 RN-web 内部节点易 actionability 超时，改用 `boundingBox`/坐标点击最稳；命令中心 `Ctrl+K` 默认开工作区搜索，需先点 `Actions` 标签页再搜命令名。
+  - 实测结果：`Bots+` 主行 + 齿轮图标 + 审批/Doctor 快捷行在宿主 Settings 未动情况下正常显示；列表→基本信息二级页→返回正常；齿轮弹窗勾选 pin 后左侧栏立即出现 `bot 测试 1` 行与状态点（证明 device scope `useSettings` 在宿主 0.22.4 生效）；命令中心 `用量评审` 打开 `bots-plus-settings-screen?tab=usage` 显示 6 Tab Hub 与用量面板。
+- 门禁：typecheck 0 / **495 tests** / i18n **712** / LD-4 45 / design-check / redaction 全过；插件 reload `running`。

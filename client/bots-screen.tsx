@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { usePaseo } from "@getpaseo/plugin/client";
-import { Icon, Loading, Modal, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Modal, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { PaseoProviderSnapshotResult } from "./host-types.ts";
@@ -27,6 +27,7 @@ import {
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
+import { detailSectionIcon, filterDetailSections } from "./detail-nav.ts";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
 import { blankNewBotDraft, botIdError, newBotFormError, newBotInput, presetFromBot, seedNewBotDraft, type NewBotDraft } from "../shared/settings-presets.ts";
 import { useBotsPlusUi } from "./use-ui-settings.ts";
@@ -1022,6 +1023,48 @@ export function FlagOffNote({ theme, flagId }: { theme: PluginScreenProps["theme
  * 写路径统一 useWriteQueue（per-bot 串行 + 乐观锁重试）；编辑器 onError 旁路 toast。
  * 既有能力全保留：per-bot flags 开关区（FlagSwitches）、聊天入口（navigation.openAgent）。
  */
+function DetailSectionRow({
+  theme,
+  icon,
+  title,
+  hint,
+  onPress,
+  last,
+}: {
+  theme: PluginScreenProps["theme"];
+  icon: string;
+  title: string;
+  hint?: string;
+  onPress(): void;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={hint ? `${title} · ${hint}` : title}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 52,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderBottomWidth: last ? 0 : 1,
+        borderBottomColor: theme.colors.border,
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <Icon name={icon} size={17} color={theme.colors.foregroundMuted} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>{title}</Text>
+        {hint ? <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{hint}</Text> : null}
+      </View>
+      <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
 export function BotDetailScreen({ theme, layout, params, navigation, client }: PluginScreenProps & { client: PluginClientContext }) {
   const botId = params.botId ?? "";
   const detail = useRpcPoll(client, botsGetRpc, { id: botId }, pollMs);
@@ -1036,9 +1079,12 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
   // 存为预设（L3 §3.15）：详情头部 kebab → presetFromBot 投影 → 预设文档 commit 追加。
   const presets = usePresetsSettings();
   const [query, setQuery] = useState("");
-  const [group, setGroup] = useState<SectionGroup | null>(null);
-  const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
-  const DEFAULT_OPEN = new Set(["basic", "model"]);
+  const [openSectionId, setOpenSectionId] = useState<string | null>(() =>
+    typeof params.section === "string" && params.section ? params.section : null,
+  );
+  useEffect(() => {
+    if (typeof params.section === "string" && params.section) setOpenSectionId(params.section);
+  }, [params.section]);
   // doctor.run 映射：一次性拉取（沿 DoctorScreen 手动触发语义），只取本 bot 的熔断态。
   const [doctor, setDoctor] = useState<RpcOutput<typeof doctorRunRpc> | null>(null);
   useEffect(() => {
@@ -1113,7 +1159,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
     );
   }
 
-  // 17 区块：Bot(4) / Knowledge(6) / Automation(2) / Agent(3) / Activity(2)。默认收起未展开区（懒挂载，不空跑 RPC）。
+  // 17 分区元数据（Bot 4 / Knowledge 6 / Automation 2 / Agent 3 / Activity 2）：列表页只渲染行，进入分区后才挂载其 content。
   const sections: SectionSpec[] = bot
     ? [
         {
@@ -1337,29 +1383,42 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
       ]
     : [];
 
-  const visible = sections.filter((s) => {
-    if (group !== null && s.group !== group) return false;
-    const q = query.trim().toLowerCase();
-    if (q.length === 0) return true;
-    return `${s.title} ${s.keywords} ${s.id}`.toLowerCase().includes(q);
-  });
+  const filtering = query.trim().length > 0;
+  const visible = filterDetailSections(sections, query);
+  const openSection = openSectionId !== null ? sections.find((s) => s.id === openSectionId) ?? null : null;
+  const groupLabelKey = (groupId: SectionGroup): string => GROUPS.find((g) => g.id === groupId)?.labelKey ?? "bots.group.bot";
 
-  // MenuProvider 挂载（U 批 P0-1）：PlaybookRow/RoutineRow 的 KebabButton 走 useMenu()，此前
-  // Provider 从未挂载——open/close 是默认空实现，例行启停/删除、剧本删除全为死路。包在
-  // ScrollView 外；Provider 自带 collapsable=false 的 flex:1 根 View（有尺寸），popover 的
-  // 绝对定位以它为基准、compact 走 SDK Modal。
+  // MenuProvider 挂载（U 批 P0-1）：PlaybookRow/RoutineRow 的 KebabButton 走 useMenu()。
+  // 批 D 两级导航（上游 BotPanel 形态）：默认分组行卡片列表；点行只挂载该单个分区，顶部带返回按钮。
   return (
     <MenuProvider colors={theme.colors} compact={layout.compact}>
       <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
         {detail.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{detail.error}</Text> : null}
         {detail.loading ? <Loading /> : null}
-        {bot ? (
+        {bot && openSection ? (
+          <>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Button
+                colors={theme.colors}
+                size="sm"
+                variant="ghost"
+                icon="ArrowLeft"
+                label={t("bots.section.backToList")}
+                onPress={() => setOpenSectionId(null)}
+              />
+              <Icon name={detailSectionIcon(openSection.id)} size={16} color={theme.colors.foregroundMuted} />
+              <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600", flex: 1 }}>{openSection.title}</Text>
+            </View>
+            <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 12, overflow: "hidden" }}>
+              {openSection.content}
+            </View>
+          </>
+        ) : null}
+        {bot && !openSection ? (
           <>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              {/* U 批 ⑦：详情头部同渲染器（bot 全量在 bots.get，imageUrl 优先）。 */}
               <Avatar avatar={bot.avatar} size={44} dark={nativeTokens(theme.colors).dark} />
               <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700", flexShrink: 1 }}>{bot.title || bot.name}</Text>
-              {/* L3 §3.15：存为预设入口（上游 bot 卡菜单 Save as preset 同构，菜单暂只此一项）。 */}
               <KebabButton
                 colors={theme.colors}
                 label={t("presets.menu.a11y")}
@@ -1373,73 +1432,68 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
                 }
               />
             </View>
-          {/* 顶部 problems 行：doctor.run 检查项在本 bot 的映射（无轮询，进入详情页取一次）。 */}
-          <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 6 }}>
-            {problems.length === 0 ? (
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.problem.none")}</Text>
-            ) : (
-              problems.map((text) => <ProblemRow key={text} theme={theme} text={text} />)
-            )}
-          </View>
-          {/* 分组导航：chips 选组（再点取消回到全部）+ SearchField 区块过滤。 */}
-          <View style={{ gap: 8 }}>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              <Chip theme={theme} label={t("bots.group.all")} selected={group === null} onPress={() => setGroup(null)} />
-              {GROUPS.map((g) => (
-                <Chip key={g.id} theme={theme} label={t(g.labelKey)} selected={group === g.id} onPress={() => setGroup(group === g.id ? null : g.id)} />
-              ))}
+            <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 6 }}>
+              {problems.length === 0 ? (
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.problem.none")}</Text>
+              ) : (
+                problems.map((text) => <ProblemRow key={text} theme={theme} text={text} />)
+              )}
             </View>
-            <SearchField colors={theme.colors} value={query} onChangeText={setQuery} placeholder={t("bots.detail.searchPlaceholder")} clearLabel={t("bots.detail.searchClear")} />
-          </View>
-          {/* P3-7：区块搜索无命中时显式空态（query 非空且过滤后全空），不再静默空白。 */}
-          {query.trim().length > 0 && visible.length === 0 ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("bots.detail.searchEmpty")}</Text>
-          ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            <Button colors={theme.colors} size="sm" variant="ghost" label={t("bots.section.expandAll")} onPress={() => {
-              const next = { ...openMap };
-              for (const sec of visible) next[sec.id] = true;
-              setOpenMap(next);
-            }} />
-            <Button colors={theme.colors} size="sm" variant="ghost" label={t("bots.section.collapseAll")} onPress={() => {
-              const next = { ...openMap };
-              for (const sec of visible) next[sec.id] = false;
-              setOpenMap(next);
-            }} />
-          </View>
-          {GROUPS.map(({ id: groupId, labelKey }) => {
-            const groupSections = visible.filter((s) => s.group === groupId);
-            if (groupSections.length === 0) return null;
-            return (
-              <View key={groupId} style={{ gap: 10 }}>
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t(labelKey)}</Text>
-                {groupSections.map((s) => {
-                  const filtering = group !== null || query.trim() !== "";
-                  const isOpen = openMap[s.id] ?? (filtering || DEFAULT_OPEN.has(s.id));
-                  return (
-                    <SettingsSection
-                      key={s.id}
-                      title={s.title}
-                      trailing={
-                        <Button
-                          colors={theme.colors}
-                          size="sm"
-                          variant="ghost"
-                          icon={isOpen ? "ChevronUp" : "ChevronDown"}
-                          label={isOpen ? t("bots.section.collapse") : t("bots.section.expand")}
-                          onPress={() => setOpenMap((prev) => ({ ...prev, [s.id]: !isOpen }))}
+            <SearchField
+              colors={theme.colors}
+              value={query}
+              onChangeText={setQuery}
+              placeholder={t("bots.detail.searchPlaceholder")}
+              clearLabel={t("bots.detail.searchClear")}
+            />
+            {filtering ? (
+              visible.length === 0 ? (
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", paddingVertical: 24 }}>
+                  {t("bots.detail.searchEmpty")}
+                </Text>
+              ) : (
+                <SettingsCard>
+                  {visible.map((sec, idx) => (
+                    <DetailSectionRow
+                      key={sec.id}
+                      theme={theme}
+                      icon={detailSectionIcon(sec.id)}
+                      title={sec.title}
+                      hint={t(groupLabelKey(sec.group))}
+                      onPress={() => setOpenSectionId(sec.id)}
+                      last={idx === visible.length - 1}
+                    />
+                  ))}
+                </SettingsCard>
+              )
+            ) : (
+              GROUPS.map(({ id: groupId, labelKey }) => {
+                const groupSections = sections.filter((s) => s.group === groupId);
+                if (groupSections.length === 0) return null;
+                return (
+                  <View key={groupId} style={{ gap: 6 }}>
+                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5, paddingHorizontal: 4 }}>
+                      {t(labelKey)}
+                    </Text>
+                    <SettingsCard>
+                      {groupSections.map((sec, idx) => (
+                        <DetailSectionRow
+                          key={sec.id}
+                          theme={theme}
+                          icon={detailSectionIcon(sec.id)}
+                          title={sec.title}
+                          hint={sec.id === "basic" ? `${bot.provider} · ${bot.model ?? t("common.value.default")}` : undefined}
+                          onPress={() => setOpenSectionId(sec.id)}
+                          last={idx === groupSections.length - 1}
                         />
-                      }
-                    >
-                      {isOpen ? s.content : null}
-                    </SettingsSection>
-                  );
-                })}
-              </View>
-            );
-          })}
-        </>
-      ) : null}
+                      ))}
+                    </SettingsCard>
+                  </View>
+                );
+              })
+            )}
+          </>
+        ) : null}
       </ScrollView>
     </MenuProvider>
   );
