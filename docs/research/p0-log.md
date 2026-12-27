@@ -1226,3 +1226,12 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **分词**：库只有 `command` 字符串 → 自写 `parseCommandLine`（单双引号/反斜杠，未闭合或尾反斜杠拒绝），拆成 `command` + `args`（无 shell 展开）。
 - **三个注入面**：provision（主/例行）经 `opts.libraryMcp` → `buildBotChatConfig`；delegated 经 askbot `deps.libraryServers`（target 生效 F13 门控）；存量主聊天 `syncBotLibraryMcp`（`bots.update` 改 `mcpServerIds`、`library.mcp.review/enable` 后按引用触发），审计 `library.mcp.sync` intent/result 双行，失败 console.warn 不阻断编辑。F13 关 → 传空库表（保留 relay），实现 kill-switch 移除已注入项。
 - **测试**：`tests/mcp-inject.test.ts`（分词、6 类拒绝+重复去重、relay 优先、热同步三态与异常上抛）+ `tests/askbot.test.ts` 增 delegated 注入与 F13 off 不取库用例。
+
+## F13 v2 实机验证（2026-12-27，宿主 0.20.3）
+- **方法**：建真实 stdio 库条目 `verify-fetch`（`uvx mcp-server-fetch`），走 review→enable RPC；临时 bot 验证后归档，条目文件与临时脚本已清理。
+- **创建路径 ✅ 通过**：带 `mcpServerIds=["verify-fetch"]` 创建的 bot，主聊天在 daemon 存储（`~/.paseo/agents/<ws>/<chatId>.json`）的 `config.mcpServers` 与 `persistence.metadata.mcpServers` 均含 `{"type":"stdio","command":"uvx","args":["mcp-server-fetch"]}`。
+- **热同步路径 ⚠️ ACP 限制**：`bots.update` 改 `mcpServerIds` → 触发 `syncLibraryMcpSafe`（审计 intent/result 双行正常），但 `setOptions({mcpServers})` 被拒：`Invalid providerOptions for 'acp': providerOptions.mcpServers: cannot change on a running session; it applies when the agent is opened`。查 `applyAgentConfig` schema 也不含 `mcpServers`（只 modelId/modeId/thinkingOptionId/featureValues/options）→ **宿主无运行中改 mcpServers 的通道，只能重开会话**。
+  - `ref.reload()` 可重开会话但**interrupts running turn**，且实测 `agent.open.before` 钩子（非本插件注册，宿主其它插件）超时导致失败 → 不采用自动 reload。
+  - 结论：保留 best-effort `setOptions`（对支持热改的 provider 有效）+ 审计留痕 + 文档明示限制；ACP 下靠「新建聊天（含 delegated）」生效。
+- **环境观察（非本次代码引起）**：daemon 在验证前被重启（pid 1459→215759），`listen` 变为 `0.0.0.0:6767`，且无 `local-credential` 文件（TCP 无凭据可连，但插件自身 `connectLocalDaemon` 仍读 `local-credential` → 插件日志出现 `[askbot] delegated 归属重建失败：等待本地 Paseo daemon 监听信息`）。另一次 provision 卡住系 08:07Z 插件被重载打断，非代码缺陷。
+- **门禁**：修改仅文档，已复跑 typecheck 0 / 445 tests / redaction 0。
