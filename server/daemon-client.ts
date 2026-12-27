@@ -113,13 +113,44 @@ export interface DaemonConnection {
 }
 
 /** F05 启动模型（铁律 5）：scheduler 不依赖 App——插件加载后即以此直连 daemon。 */
-export async function connectLocalDaemon(home: string): Promise<DaemonConnection> {
-  const lock: { pid?: number; listen?: string; serverId?: string } = JSON.parse(
-    await readFile(join(home, "paseo.pid"), "utf8"),
-  );
-  if (!Number.isSafeInteger(lock.pid) || typeof lock.listen !== "string") {
-    throw new Error("等待本地 Paseo daemon 监听信息");
+export interface DaemonLock {
+  pid?: number;
+  listen?: string;
+  serverId?: string;
+}
+
+const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** 读 paseo.pid（启动竞态有界重试）：plugin.load 可能早于 daemon 写好含 listen 的 lock，
+ * 此时文件缺失/JSON 未写完/字段未齐都会发生——在 maxWaitMs 内轮询，超时再抛同一错误。 */
+export async function readDaemonLock(
+  home: string,
+  opts: { maxWaitMs?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<DaemonLock & { pid: number; listen: string }> {
+  const maxWaitMs = opts.maxWaitMs ?? 5_000;
+  const intervalMs = opts.intervalMs ?? 200;
+  const sleep = opts.sleep ?? defaultSleep;
+  const deadline = Date.now() + maxWaitMs;
+  let lastError: unknown;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const lock = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8")) as DaemonLock;
+      if (typeof lock.pid === "number" && Number.isSafeInteger(lock.pid) && typeof lock.listen === "string" && lock.listen.length > 0) {
+        return { ...lock, pid: lock.pid, listen: lock.listen };
+      }
+      lastError = new Error("paseo.pid 缺少 pid/listen");
+    } catch (error) {
+      lastError = error;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(intervalMs, remaining));
   }
+  throw new Error(`等待本地 Paseo daemon 监听信息（已等待 ${maxWaitMs}ms）：${String(lastError).slice(0, 120)}`);
+}
+
+export async function connectLocalDaemon(home: string): Promise<DaemonConnection> {
+  const lock = await readDaemonLock(home);
   assertLocalListen(lock.listen);
   const { nodeEntry, rootEntry, version } = await resolveHostClient(await installAnchors());
   // 动态 import：打包器不处理，Node 以宿主自带副本及其依赖加载。

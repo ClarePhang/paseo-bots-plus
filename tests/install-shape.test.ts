@@ -142,3 +142,45 @@ test("server/shared/client 链无任何 @getpaseo/client 导入（type-only 也�
     );
   }
 });
+
+test("readDaemonLock：启动竞态有界重试——文件晚写/半写 JSON/缺 listen 均等到就绪", async () => {
+  const { readDaemonLock } = await import("../server/daemon-client.ts");
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "daemon-lock-"));
+  const file = path.join(home, "paseo.pid");
+
+  // 1) 文件不存在 → 第 2 次轮询写入完整 lock
+  let writes = 0;
+  const l1 = await readDaemonLock(home, {
+    maxWaitMs: 1000,
+    intervalMs: 10,
+    sleep: async () => {
+      writes += 1;
+      if (writes === 1) await fs.writeFile(file, JSON.stringify({ pid: 4321, listen: "0.0.0.0:6767" }));
+    },
+  });
+  assert.equal(l1.pid, 4321);
+
+  // 2) 半写 JSON → 后续补齐
+  await fs.writeFile(file, "{");
+  let n = 0;
+  const l2 = await readDaemonLock(home, {
+    maxWaitMs: 1000,
+    intervalMs: 10,
+    sleep: async () => {
+      n += 1;
+      if (n === 2) await fs.writeFile(file, JSON.stringify({ pid: 99, listen: "127.0.0.1:1234" }));
+    },
+  });
+  assert.equal(l2.listen, "127.0.0.1:1234");
+
+  // 3) 恒缺 listen → 超时抛错（保留可识别前缀）
+  await fs.writeFile(file, JSON.stringify({ pid: 99 }));
+  await assert.rejects(readDaemonLock(home, { maxWaitMs: 30, intervalMs: 10 }), /等待本地 Paseo daemon 监听信息/);
+
+  // 4) 已就绪 → 零 sleep
+  await fs.writeFile(file, JSON.stringify({ pid: 7, listen: "127.0.0.1:1234" }));
+  let slept = 0;
+  await readDaemonLock(home, { sleep: async () => { slept += 1; } });
+  assert.equal(slept, 0, "已就绪时立即返回、不 sleep");
+  await fs.rm(home, { recursive: true, force: true });
+});

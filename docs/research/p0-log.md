@@ -1235,3 +1235,10 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
   - 结论：保留 best-effort `setOptions`（对支持热改的 provider 有效）+ 审计留痕 + 文档明示限制；ACP 下靠「新建聊天（含 delegated）」生效。
 - **环境观察（非本次代码引起）**：daemon 在验证前被重启（pid 1459→215759），`listen` 变为 `0.0.0.0:6767`，且无 `local-credential` 文件（TCP 无凭据可连，但插件自身 `connectLocalDaemon` 仍读 `local-credential` → 插件日志出现 `[askbot] delegated 归属重建失败：等待本地 Paseo daemon 监听信息`）。另一次 provision 卡住系 08:07Z 插件被重载打断，非代码缺陷。
 - **门禁**：修改仅文档，已复跑 typecheck 0 / 445 tests / redaction 0。
+
+## 插件直连 daemon 连接核查（2026-12-27；daemon 升级 0.22.4）
+- **现象复核**：`connectLocalDaemon` 的 `localCredential` 本就 try/catch 读 `local-credential`、缺失返回 undefined（无凭据 TCP 已实测可连），`assertLocalListen` 也已放行 `0.0.0.0` 通配绑定（注释明确「连接方等价回环」）。paseo.pid 当前内容合法（pid 1423 / listen 0.0.0.0:6767），`PASEO_HOME` 在 daemon 与插件子进程中均为 `~/.paseo`。
+- **结论**：不是凭据或白名单问题，而是**启动竞态**——plugin.load 在 08:07:35 跑 askbot 归属重建时 daemon 刚启动（08:07:09），`paseo.pid` 尚未写入完整 `listen` → 抛「等待本地 Paseo daemon 监听信息」。运行期重载插件后无此报错，`sharedConnection()` 外部实测 CONNECT OK（agents.list 正常）。
+- **修复**：`readDaemonLock(home, {maxWaitMs=5000, intervalMs=200, sleep?})`——文件缺失 / JSON 半写 / 缺 `pid`/`listen` 时轮询到超时再抛（错误消息保留「等待本地 Paseo daemon 监听信息」前缀以便检索）。`connectLocalDaemon` 改用它；`sharedConnection` 失败置空重连机制不变。
+- **环境**：daemon 已升级 **0.22.4**（supervisor+worker 结构，`paseo daemon run`），requirements `>=0.18.0` 与宿主加载模式继续适用（0.20.3 实测后又一次实机兼容证据）。
+- **测试**：install-shape 增 `readDaemonLock` 4 场景（晚写/半写补齐、恒缺超时、就绪零 sleep）。
