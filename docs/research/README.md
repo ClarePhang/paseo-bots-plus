@@ -23,6 +23,7 @@
 | `landscape-2026-12.md` | **调研补章（2026-12）**：技能标准化（SKILL.md/AAIF）、持久执行引擎、A2A/MCP 安全基线、宿主 0.20 原生技能——F12–F14/F13/F25/F32 的取舍更新；与 landscape 冲突处以补章为准 | — |
 | `absorb-2026-12.md` | **同类插件吸收调研（2026-12-27）**：上游 0.2.0→0.15.0 演进与 personal-assistants/swarm/playbooks/lobby/better-paseo 机制对比、P0/P1/P2 吸收建议与不吸收清单、F13 工具快照/probe 与 ACP 记忆/连接修正 | — |
 | `flags-default-review-2026-12.md` | **③ Flag 默认审查与全开评估（2026-12-27）**：L1/L2/L3 结果（含 F31 requires 文档漂移与 F33 relay kill-switch 修复实证）、34 项逐条默认裁决表、全开结论与 F34 候选晋级 | — |
+| `ui-ux-review-2026-12.md` | **② UI/UX 审查（2026-12-27）**：静态代码级 findings（U1-1 refresh 被吞、设置页缺未实现标识、非记忆卡确认无执行、库盲审/MCP 无表单/假状态、错误包装尾巴）+ 分批修复方案与 Paseo 表单规范基线 | — |
 | `design.md` | 分层架构（mermaid）+ 设计细节：数据模型/存储布局、flag 框架、调度状态机、安全治理时序、三桥集成、RPC 契约、工程结构、**§3.9 UI 吸收评估（上游设置页+agent-lobby，v1.5.1）** | §2–§3 |
 | `flags.md` | 34 项特性覆盖清单与默认开/关矩阵（含 30 天核心指标列）、requires 边、四档量化固化管线 | §5（框架契约在 design §3.2） |
 | `execution.md` | 依赖关系（平台/flag/DAG/许可证）、工作量估算、**26 项风险表**（R1-R26；R24-R26 v1.6）、P0=5 spike+walking skeleton、**U 批（UI 吸收，v1.5.1）**、附录 A 自审查记录、**附录 B v1.1 / B-2 v1.2 / B-3 v1.3 / B-4 v1.4 变更记录** | §4、§6、§7、附录 A/B |

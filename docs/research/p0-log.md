@@ -1256,3 +1256,13 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
   2. **L3 隔离全开实证 F33 kill-switch 缺口**：开 F33 时 relay 惰性监听端口，关 F33 后 `relayVisibleTools` 虽置空（工具 fail-closed），但监听端口不收（`flags.set` 只接了 F21 的启停）→ 已在 `flags.set` 补 host F33 失效时 `relay.close()`，并在隔离环境实机复验端口从 LISTEN 变释放。顺带清掉 relay 日志误导性 `spike` 字样。
 - **环境坑记**：WSL 下关闭端口后裸 TCP `connect` 仍会瞬时成功（后续 HTTP `ECONNRESET`，`ss` 无监听）——探活必须做完整 HTTP 请求。L3 全程显式 `--home` + 手改隔离 config（不碰 `paseo daemon config set`），跑完真实 `config.json`/`flags.json`/`targets` sha256 不变，隔离目录已删。
 - **默认裁决**：19 默认开全部维持；渠道 4 与未实现 5 项全维持 off；唯一建议试晋级候选为 **F34**（已接线、纯手动按钮、requires 全默认开），留待拍板后连同基线测试精确化一起改。
+
+## ② UI/UX 审查（2026-12-27，静态为主，未改 UI 代码）
+- 报告 `docs/research/ui-ux-review-2026-12.md`。覆盖 Bots/审批/Flags 设置/库设置/doctor/选择器/基础控件/useRpcPoll。
+- 关键实证：
+  - `useRpcPoll` 在 in-flight 时收到 `refresh()` 会把 refresh 丢掉（旧 effect alive=false 丢旧结果、新 effect 撞 inFlightKey return），最长等满 30s interval——解释了此前记录的徽标延迟。
+  - Flags 设置页未渲染 UNIMPLEMENTED（设计文档承诺「设置页标注」未兑现，只在 doctor 页有）；弹窗正文 scope 用实时值而提交用冻结 scopeKey；flag 标题用中文 `def.title`（en 下也是中文，flags.title.* 键 0 个）。
+  - 审批页非 `memory-write` 卡批准只改卡 status（`decideNow`），全 server 只有 `dream.apply` 消费 approved 卡 → fix-script/routine-disabled/flag-promotion「确认」无执行效果，文案误导。
+  - 库设置页无 MCP 添加表单、评审不见技能正文（盲审）、`statusKey` 不比当前指纹（改后仍显「已启用」但实际注入跳过）且 enabled 时禁重审、4 个无 label 的 FormTextArea。
+  - 原始 `e.message` 直弹 20 处（带 requestType/code 尾巴），已有 `errorText()` 仅 6 处使用。
+- 修复分 A（快修，无契约）/ B（库评审闭环，list 输出加可选字段）/ C（详情折叠懒挂载 + flags.title 双语 + F08 off 提示）三批，待拍板后执行。
