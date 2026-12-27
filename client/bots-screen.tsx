@@ -26,6 +26,7 @@ import {
   nightmareRunRpc,
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
+import { SidebarPinRow } from "./sidebar-item.tsx";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
 import { blankNewBotDraft, botIdError, newBotFormError, newBotInput, presetFromBot, type NewBotDraft } from "../shared/settings-presets.ts";
 import { t } from "../shared/locales.ts";
@@ -302,7 +303,7 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
             flagsOn={flagsOn}
             flagsLine={fmt(t("bots.flagsOn"), { on: flagsOn, total: FLAGS.length })}
             unmetLine={unmet.length > 0 ? fmt(t("bots.missingRequires"), { count: unmet.length }) : null}
-            onPress={() => client.openScreen({ screenId: "bot-detail", params: { botId: bot.id } })}
+            onPress={() => client.openScreen({ screenId: "bot-detail", params: { botId: bot.id, title: bot.title || bot.name || bot.id } })}
           />
         );
       })}
@@ -1123,6 +1124,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
           content: (
             <View style={{ padding: 12 }}>
               <Row theme={theme} label={t("bots.label.id")} value={bot.id} />
+              <SidebarPinRow botId={bot.id} />
               <Row theme={theme} label={t("bots.label.provider")} value={bot.provider} />
               <Row theme={theme} label={t("bots.label.model")} value={bot.model ?? t("common.value.default")} />
               <Row theme={theme} label={t("bots.label.modeId")} value={bot.modeId ?? t("common.value.default")} />

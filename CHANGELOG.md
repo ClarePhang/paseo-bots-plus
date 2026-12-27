@@ -6,7 +6,14 @@
 
 ### Added
 
-- **F04 记忆 journal 捕获 bot 直接改盘 + 按条目撤销 + 写乐观锁（B1）**：turn.before/after 对 F04 生效 bot 比对控制面快照（持久化在 `journal/<botId>.snapshot.json`，重启不丢），把 bot 用文件工具直接修改/新建 topic 或改 MEMORY.md 的变化写入 undo journal（区分 `source: chat / disk / manual / undo`），并同步 UI/dream 写入到快照避免重复记账。`memory.list` 增最近变更摘要列表、`memory.read` 增 `revision`、`memory.write` 支持 `expectedSha256` 乐观锁（冲突零落盘零 journal）、`memory.undo` 支持 `entryId` 按条目撤销——回滚前校验当前内容仍是该条 `afterSha256`（此后有新改动则拒绝覆盖，提示从新到旧撤），且回滚本身写反向 journal 可再撤。记忆详情页新增最近 8 条变更与「撤销此条」按钮（不新增 RPC，仍 45 法）。
+- **左侧栏入口增强与入口设置（批 S，参考上游 `PaseoBotsSidebar`）**：左侧栏 `Bots+` 主行尾部新增齿轮按钮打开「左侧栏入口设置」弹窗；下方可显示**审批**（带待批数 warning 角标）与 **Doctor** 快捷子行（可关），以及**置顶 bot 行**（最多 8 个，行尾实时状态点按 `needs-input > failed > working > ready > idle` 优先级汇总）。点击置顶 bot 可配置打开「Bot 详情页」或「原生主聊天」（`paseo://` deep link）。设置存 `defineSettings({ id: "bots-plus-ui", scope: "device" })` + `useSettings`（宿主设备本地存储 CAS 写，**不新增插件 RPC，LD-4 仍 45 法**）；Bot 详情基本信息区同步新增「在左侧栏固定此 bot」开关。同时修掉：审批/Doctor 页打开时侧栏对应行不高亮、bot 详情宿主顶栏显示 `Bot <id>` 而非 bot 名（`bot-detail` 支持 `params.title`）。
+- **右侧栏办公室快修（批 S，参考 `lobby`）**：
+  - **窄面板不再锁死列表**：移除 `layout.compact` 强制 `mode="list"` 与隐藏切换按钮的逻辑，右侧栏可直接看像素办公室；「办公室 / 列表」分段按钮、Auto/−/＋ 缩放控件改为带按压反馈的 `Button` 组件，模式持久化记忆。
+  - **F24 未开空态不再死胡同**：直接显示 `requiresUnmet` 依赖原因（如 F33 未开）并提供「前往 Flags 设置开启」按钮（`client.openSettings`）。
+  - **状态 chips 可点筛选 + 搜索**：点状态计数 chip 过滤列表（并在像素场景中将其余角色调暗高亮，复用既有 `highlighted` 投影），新增角色/模型搜索框与一键清除筛选；行副标题补当前状态文案，模块级冻结中文改为动态 `t("crew.state.*")`。
+  - 例行公告板 `Board` 仅在办公室模式渲染（不再挤压列表首屏）；清理过时的「F24 关闭时不注册」注释。
+
+ + 按条目撤销 + 写乐观锁（B1）**：turn.before/after 对 F04 生效 bot 比对控制面快照（持久化在 `journal/<botId>.snapshot.json`，重启不丢），把 bot 用文件工具直接修改/新建 topic 或改 MEMORY.md 的变化写入 undo journal（区分 `source: chat / disk / manual / undo`），并同步 UI/dream 写入到快照避免重复记账。`memory.list` 增最近变更摘要列表、`memory.read` 增 `revision`、`memory.write` 支持 `expectedSha256` 乐观锁（冲突零落盘零 journal）、`memory.undo` 支持 `entryId` 按条目撤销——回滚前校验当前内容仍是该条 `afterSha256`（此后有新改动则拒绝覆盖，提示从新到旧撤），且回滚本身写反向 journal 可再撤。记忆详情页新增最近 8 条变更与「撤销此条」按钮（不新增 RPC，仍 45 法）。
 
 ：在库设置页对 MCP 条目显式点击「探测工具快照」，按 MCP 协议执行 `initialize` → `tools/list`（stdio 无 shell、http 限 https/回环且复验 SSRF、支持 JSON 与 SSE 响应与 `Mcp-Session-Id`），将每个工具**完整 description 的 sha256** 写回库快照——让评审门真正核对工具描述变更（此前 `tools` 靠手填默认空，描述哈希门形同虚设）。超时 15s、2MB/200 工具上限、进程组清理、错误信息经 `redactSecrets`。写回后指纹变化自动回到「已变更待重审」，须点「评审」后才恢复注入；审计走 `auditMutation`（intent 先于 spawn/联网）。
 

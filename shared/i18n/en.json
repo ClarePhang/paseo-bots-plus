@@ -690,5 +690,20 @@
   "bots.logs.delete": "Delete this day",
   "bots.logs.deleted": "Deleted",
   "bots.logs.deleteTitle": "Delete this day's log?",
-  "bots.logs.deleteBody": "Logs are rebuildable; deletion cannot be undone."
+  "bots.logs.deleteBody": "Logs are rebuildable; deletion cannot be undone.",
+  "sidebar.approvals": "Approvals",
+  "sidebar.settings.title": "Sidebar entry settings",
+  "sidebar.settings.showShortcuts": "Show Approvals & Doctor shortcuts",
+  "sidebar.settings.showShortcutsHint": "Show Approvals (with pending badge) and Doctor rows below Bots+ in the sidebar",
+  "sidebar.settings.pinnedOpen": "Open pinned bot in",
+  "sidebar.settings.openDetail": "Bot detail",
+  "sidebar.settings.openChat": "Native main chat",
+  "sidebar.settings.pinnedList": "Pin bots to sidebar",
+  "sidebar.settings.pinFull": "Up to 8 bots can be pinned to the sidebar",
+  "sidebar.settings.pinThis": "Pin this bot to sidebar",
+  "sidebar.settings.pinThisHint": "Pinned bots appear below Bots+ in the left sidebar for one-click access",
+  "office.search.placeholder": "Search agents, models or names",
+  "office.filter.filtered": "Filters applied",
+  "office.panel.requiresUnmet": "Unmet dependencies: {list} (enable them first)",
+  "office.panel.openFlags": "Open Flags settings"
 }

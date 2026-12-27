@@ -1313,3 +1313,12 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 审批页 F08 off：读 host `flagsListRpc` F08 effective → off 显示 `FlagOffNote` 且卡片按钮禁用；`FlagOffNote` 导出并改用 `t("flags.title.<id>")`（不再显示中文 title）。
 - 关依赖项确认提示：`shared/flags.ts` 加 `cascadeIfTurnedOff`（以当前 effective 重算 `effectiveFlags` 模拟关目标后对比差集，含传递闭包）；确认弹窗在「关闭」时若有受影响项显示警示文案（新键 `flags.confirm.cascadeNote`）。
 - 全量 **484 tests** / i18n **692 键**。
+
+## 批 S：左侧栏入口/入口设置 + 右侧栏办公室快修（2026-12-27）
+- **宿主 `useSettings` 机制实证**（读宿主 0.22.4 web-ui bundle 模块 2779 + `createDeviceSettings`）：
+  - `scope: "device"` **不走 daemon RPC**（`invokePluginRpc` 会报 does not contribute RPC），而是读写设备本地存储 `@paseo:plugin-device-settings:<ns>/<id>`，revision 为序列化串 CAS，支持 `version`+`migrate`；因此**无需 `server.registerSettings`**（宿主 `SKILL.md` 明确 `registerSettings` 是给 server 代码读的持久设置文档用的）。
+  - 本地 0.18.1 `dist/client/index.js` 虽字面只 re-export 部分 hook，但宿主打包插件客户端时由宿主运行时模块接管（bundle 实测导出 `useSettings`），typecheck 用 0.18.1 d.ts 即可。
+- 左侧栏：`client/sidebar-settings.ts`（schema + 纯函数 togglePinnedBot/summarizeBotStates/mainChatAgentId）+ `client/use-ui-settings.ts`（串行 CAS commit 队列）+ `client/sidebar-item.tsx`（齿轮 Modal 设置 + 审批角标/Doctor 快捷行 + 置顶 bot 状态点行 + `SidebarPinRow` 供 bot 详情复用）。
+  - 注：`bots.list` RPC 行不含 `primaryChatId`，置顶行用 `useCrew` 的 agents 按 `botOf(agent)`（`bots-plus.bot` label）归属算状态，点击原生聊天用 `mainChatAgentId`（排除 `paseo.parent-agent-id` 子代理取最新 `updatedAt`）经 `openExternalUrl("paseo://h/<hostId>/agent/<agentId>")` 打开——零契约改动。
+- 办公室：删 compact 强制 list、头部两行化 `Button`、状态 chips 可点筛选（`highlighted` 场景调暗 + 列表过滤）+ 搜索框、`Board` 仅 office 渲染、F24 空态 `requiresUnmet` + `openSettings` 跳转。保留 `Board` 熔断警示行在所有模式头部可见。
+- 门禁：typecheck 0 / **489 tests** / i18n **707 键** / design-check LD-1..5（45 rpc）PASS / redaction 0；实机 reload `running` + `Plugin ready`（宿主已编译新客户端包）。

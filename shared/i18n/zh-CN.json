@@ -690,5 +690,20 @@
   "bots.logs.delete": "删除当日日志",
   "bots.logs.deleted": "已删除",
   "bots.logs.deleteTitle": "删除当日日志？",
-  "bots.logs.deleteBody": "日志可重建，删除不可撤销。"
+  "bots.logs.deleteBody": "日志可重建，删除不可撤销。",
+  "sidebar.approvals": "审批",
+  "sidebar.settings.title": "左侧栏入口设置",
+  "sidebar.settings.showShortcuts": "显示审批与 Doctor 快捷入口",
+  "sidebar.settings.showShortcutsHint": "在左侧栏 Bots+ 下方显示审批（含待批角标）和 Doctor 两行",
+  "sidebar.settings.pinnedOpen": "点击置顶 bot 打开",
+  "sidebar.settings.openDetail": "Bot 详情页",
+  "sidebar.settings.openChat": "原生主聊天",
+  "sidebar.settings.pinnedList": "在左侧栏固定 bot",
+  "sidebar.settings.pinFull": "最多固定 8 个 bot 到左侧栏",
+  "sidebar.settings.pinThis": "在左侧栏固定此 bot",
+  "sidebar.settings.pinThisHint": "固定后显示在左侧栏 Bots+ 下方，可直接点击打开",
+  "office.search.placeholder": "搜索角色、模型或名称",
+  "office.filter.filtered": "已应用筛选",
+  "office.panel.requiresUnmet": "未满足的依赖：{list}（需先开启依赖项）",
+  "office.panel.openFlags": "前往 Flags 设置开启"
 }

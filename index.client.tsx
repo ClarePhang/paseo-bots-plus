@@ -1,5 +1,4 @@
-import type { PluginClientContext, PluginSidebarItemProps, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useEffect } from "react";
 import { t } from "./shared/locales.ts";
 // 首个静态 import：先注册 i18n 字典，再求值各 screen/editor（editors 模块顶层求值 t()）。
@@ -15,11 +14,8 @@ import { OfficePanel } from "./client/office-panel.tsx";
 import { fmt } from "./client/editors/index.ts";
 import { LibrarySettingsScreen } from "./client/library-settings.tsx";
 import { LogoIcon } from "./client/logo-icon.tsx";
+import { BotsPlusSidebarItem } from "./client/sidebar-item.tsx";
 
-function BotsItem(props: PluginSidebarItemProps) {
-  const active = props.currentScreen?.screenId === "bots" || props.currentScreen?.screenId === "bot-detail";
-  return <SidebarRow icon={LogoIcon} label="Bots+" active={active} onPress={() => props.openScreen({ screenId: "bots" })} />;
-}
 
 /**
  * OfficePanel + per-workspace 头部按钮：workspaceId 只在面板 props 里有（contribute 阶段
@@ -65,12 +61,12 @@ export default function contribute(client: PluginClientContext) {
     client.addScreen({ id: "bots", title: t("screen.bots.title"), Component: (p) => <BotsScreen {...p} client={client} /> }),
     client.addScreen({
       id: "bot-detail",
-      title: (params) => fmt(t("screen.botDetail.title"), { id: params.botId ?? "" }),
+      title: (params) => (typeof params.title === "string" && params.title ? params.title : fmt(t("screen.botDetail.title"), { id: params.botId ?? "" })),
       Component: (p) => <BotDetailScreen {...p} client={client} />,
     }),
     client.addScreen({ id: "approvals", title: t("screen.approvals.title"), Component: (p) => <ApprovalsScreen {...p} client={client} /> }),
     client.addScreen({ id: "doctor", title: t("screen.doctor.title"), Component: (p) => <DoctorScreen {...p} client={client} /> }),
-    client.addSidebarHeaderItem({ id: "bots", title: "Bots+", Component: BotsItem }),
+    client.addSidebarHeaderItem({ id: "bots", title: "Bots+", Component: (p) => <BotsPlusSidebarItem {...p} client={client} /> }),
     client.addSettingsScreen({ id: "bots-plus-flags", title: t("screen.flags.title"), icon: LogoIcon, Component: (p) => <FlagsSettingsScreen {...p} client={client} /> }),
     client.addSettingsScreen({ id: "bots-plus-compat", title: t("compat.screen.title"), icon: LogoIcon, Component: (p) => <CompatSettingsScreen {...p} client={client} /> }),
     client.addSettingsScreen({ id: "bots-plus-presets", title: t("presets.screen.title"), icon: LogoIcon, Component: (p) => <PresetsSettingsScreen {...p} /> }),

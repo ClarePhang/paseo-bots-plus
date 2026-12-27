@@ -5,7 +5,7 @@ import { Modal } from "@getpaseo/plugin/client/ui";
 import { FlatList, PixelRatio, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { botsListRpc, flagsListRpc, routinesRetryRpc, routinesStatusRpc, runsTailRpc, teamsListRpc } from "../shared/contracts.ts";
-import { Button } from "./controls/index.ts";
+import { Button, SearchField } from "./controls/index.ts";
 import { t } from "../shared/locales.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { fmt } from "./editors/form-logic.ts";
@@ -15,6 +15,7 @@ import {
   STATE_LABEL,
   STATE_ORDER,
   activityAt,
+  botOf,
   botVisitors,
   buildBotForest,
   countStates,
@@ -27,9 +28,11 @@ import {
   seatedBotRoots,
   summary,
   visitorSpots,
+  matches,
   type BotGroup,
   type BotSummary,
   type CrewNode,
+  type CrewState,
 } from "./model.ts";
 import { MotionPaused, useReducedMotion } from "./motion.tsx";
 import {
@@ -53,7 +56,7 @@ import {
 } from "./office-model.ts";
 import { candidatesOf, isWanted, type FeedCandidate } from "./feed-plan.ts";
 import { useFeed } from "./use-feed.ts";
-import { OfficeScene, indexNodes, officeScale, routinePropColor, stateColor, zoomStep, type SceneScale } from "./office-view.tsx";
+import { OfficeScene, highlighted as computeHighlighted, indexNodes, officeScale, routinePropColor, stateColor, zoomStep, type SceneScale } from "./office-view.tsx";
 import { nextWake, paneShown } from "./wake.ts";
 import { recall, remember } from "./web.ts";
 
@@ -117,8 +120,8 @@ import { recall, remember } from "./web.ts";
  *     return () => button.remove();
  *   }, [client, workspaceId]);
  *
- * F24 变档的实时性：注册以 host flags 快照为准，变档后下一次插件 reload 生效；
- * 若 U4 要即时收起，用 registration.update({ visible: f24 }) 轮询/事件驱动——v1 不做。
+ * F24 变档的实时性：组件内 host flags 30s 轮询门控（index.client.tsx 同步期无条件注册）；
+ * F24 关闭时不订阅 agent/不轮询业务 RPC，空态提供「前往 Flags 设置」入口与 requiresUnmet 提示。
  */
 
 type Mode = "office" | "list";
@@ -153,11 +156,14 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   const routineStatus = useRpcPoll(client, routinesStatusRpc, { botId: null }, active ? botsPollMs : null);
   const reducedMotion = useReducedMotion();
 
-  // 窄屏没有办公室：列表就是全部，也没有切换按钮可回到办公室。
-  const [mode, setMode] = useState<Mode>(layout.compact ? "list" : "office");
-  useEffect(() => {
-    if (layout.compact) setMode("list");
-  }, [layout.compact]);
+  // 右侧栏窄面板也能看办公室（不再强制列表）；模式与缩放都记忆在本地。
+  const [mode, setModeState] = useState<Mode>(() => (recall("office.mode.panel") === "list" ? "list" : "office"));
+  const setMode = useCallback((next: Mode) => {
+    setModeState(next);
+    remember("office.mode.panel", next);
+  }, []);
+  const [stateFilter, setStateFilter] = useState<CrewState | "all">("all");
+  const [query, setQuery] = useState("");
   const zoomKey = "office.zoom.panel";
   const [zoom, setZoomState] = useState<number | null>(() => {
     const text = recall(zoomKey);
@@ -224,6 +230,10 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   const scale: SceneScale = useMemo(() => fitted, [fitted.scale, fitted.widthTiles]);
   const zoomOut = zoomStep(scale.scale, -1, size.scene, pixelRatio);
   const zoomIn = zoomStep(scale.scale, 1, size.scene, pixelRatio);
+  const highlightSet = useMemo(
+    () => (mode === "office" ? computeHighlighted(roots, stateFilter, query, () => null) : null),
+    [mode, roots, stateFilter, query],
+  );
 
   // A closed chat has no desk, but it keeps the one it had until it has walked out of the door.
   const [left, setLeft] = useState<ReadonlySet<string>>(NOBODY);
@@ -369,102 +379,130 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
       ? t("office.summary.loading")
       : summary(counts) + (crew.truncated ? t("office.summary.truncated") : "");
 
+  const f24Row = flags.data?.flags.find((f) => f.id === "F24");
+  const f24Unmet = f24Row?.requiresUnmet ?? [];
   const header = (
-    <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 8 }}>
+    <View style={{ paddingHorizontal: 12, paddingTop: 10, gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", flexShrink: 1 }} numberOfLines={1}>
+        <Text style={{ color: colors.foreground, fontSize: 14, fontWeight: "600", flexShrink: 0 }} numberOfLines={1}>
           {t("office.panel.title")}
         </Text>
         <Text style={{ color: colors.foregroundMuted, fontSize: 12, flex: 1 }} numberOfLines={1}>
           {summaryText}
         </Text>
-        {layout.compact ? null : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={office ? t("office.toggle.toList") : t("office.toggle.toOffice")}
-            onPress={() => {
-              setClosedBot(null);
-              setMode(office ? "list" : "office");
-            }}
-            style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 }}
-          >
-            <Text style={{ color: colors.accent, fontSize: 13 }}>{office ? t("office.mode.list") : t("office.mode.office")}</Text>
-          </Pressable>
-        )}
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        <Button
+          colors={colors}
+          size="sm"
+          variant={office ? "default" : "ghost"}
+          icon="LayoutGrid"
+          label={t("office.mode.office")}
+          onPress={() => { setClosedBot(null); setMode("office"); }}
+        />
+        <Button
+          colors={colors}
+          size="sm"
+          variant={!office ? "default" : "ghost"}
+          icon="List"
+          label={t("office.mode.list")}
+          onPress={() => setMode("list")}
+        />
         {office ? (
           <>
             {zoom !== null ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t("office.zoom.auto.a11y")}
-                onPress={() => setZoom(null)}
-                style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-              >
-                <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("office.zoom.auto")}</Text>
-              </Pressable>
+              <Button colors={colors} size="sm" variant="ghost" label={t("office.zoom.auto")} onPress={() => setZoom(null)} />
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("office.zoom.out.a11y")}
+            <Button
+              colors={colors}
+              size="sm"
+              variant="ghost"
+              icon="Minus"
+              label="−"
               disabled={zoomOut === null}
               onPress={() => zoomOut !== null && setZoom(zoomOut)}
-              style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: zoomOut === null ? 0.4 : 1 }}
-            >
-              <Text style={{ color: colors.foreground, fontSize: 18 }}>−</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("office.zoom.in.a11y")}
+            />
+            <Button
+              colors={colors}
+              size="sm"
+              variant="ghost"
+              icon="Plus"
+              label="＋"
               disabled={zoomIn === null}
               onPress={() => zoomIn !== null && setZoom(zoomIn)}
-              style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: zoomIn === null ? 0.4 : 1 }}
-            >
-              <Text style={{ color: colors.foreground, fontSize: 18 }}>＋</Text>
-            </Pressable>
+            />
           </>
         ) : null}
       </View>
+      <SearchField colors={colors} value={query} onChangeText={setQuery} placeholder={t("office.search.placeholder")} clearLabel={t("flags.search.clear")} />
       {office && folded > 0 ? (
         <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{fmt(t("office.foldedNote"), { count: folded })}</Text>
       ) : null}
       {crew.dirError ? <Text style={{ color: colors.statusDanger, fontSize: 11 }}>{crew.dirError}</Text> : null}
       {crew.feedError ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.feedError"), { message: crew.feedError })}</Text> : null}
-      {feedStale ? (
-        <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{feed.error ?? t("office.feedStale")}</Text>
-      ) : null}
+      {feedStale ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{feed.error ?? t("office.feedStale")}</Text> : null}
       {bots.error ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.botsError"), { message: bots.error })}</Text> : null}
       {routineStatus.error ? (
         <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.board.error"), { message: routineStatus.error })}</Text>
       ) : null}
-      {/* 方案 A problems 行联动：熔断中的 bot 数，与桌上盖布、公告板红条同一份投影。 */}
       {circuit.size > 0 ? (
         <Text style={{ color: colors.statusDanger, fontSize: 11 }}>{fmt(t("office.routine.problem"), { count: circuit.size })}</Text>
       ) : null}
       {chips.length > 0 ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {chips.map((state) => (
-            <View key={state} style={{ flexDirection: "row", alignItems: "center", gap: 4, opacity: 0.9 }}>
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: stateColor(theme, state) }} />
-              <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>
-                {STATE_LABEL[state]} {counts[state]}
-              </Text>
-            </View>
-          ))}
+          {chips.map((state) => {
+            const activeFilter = stateFilter === state;
+            return (
+              <Pressable
+                key={state}
+                accessibilityRole="button"
+                accessibilityState={{ selected: activeFilter }}
+                accessibilityLabel={`${t(`crew.state.${state}`)} ${counts[state]}`}
+                onPress={() => setStateFilter(activeFilter ? "all" : state)}
+                style={({ pressed }) => ({
+                  minHeight: 32,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  paddingHorizontal: 8,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: activeFilter ? colors.accent : colors.border,
+                  backgroundColor: activeFilter ? withAlpha(colors.accent, 0.12) : colors.surface1,
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: stateColor(theme, state) }} />
+                <Text style={{ color: activeFilter ? colors.foreground : colors.foregroundMuted, fontSize: 11, fontWeight: activeFilter ? "600" : "400" }}>
+                  {t(`crew.state.${state}`)} {counts[state]}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {stateFilter !== "all" ? (
+            <Button colors={colors} size="xs" variant="ghost" label={t("office.filter.all")} onPress={() => setStateFilter("all")} />
+          ) : null}
         </View>
       ) : null}
     </View>
   );
 
-  // F24 未开启 → 未启用空态（注册常在；flags 30s 轮询，开启后自动出现——register-then-verify）。
+  // F24 未开启 → 未启用空态（给出去开启入口与 requiresUnmet 原因，不再死胡同）。
   if (!f24On) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.surface0, padding: 16, gap: 8, justifyContent: "center" }}>
-        <Text style={{ color: colors.foreground, fontSize: 15 }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.surface0, padding: 20, gap: 10, justifyContent: "center" }}>
+        <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600" }}>
           {flags.loading ? t("office.panel.loading") : fmt(t("office.panel.disabled"), { flag: "F24" })}
         </Text>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-          {t("office.panel.disabledHint")}
-        </Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("office.panel.disabledHint")}</Text>
+        {f24Unmet.length > 0 ? (
+          <Text style={{ color: colors.statusWarning, fontSize: 12 }}>
+            {fmt(t("office.panel.requiresUnmet"), { list: f24Unmet.join(", ") })}
+          </Text>
+        ) : null}
+        <View style={{ flexDirection: "row", marginTop: 4 }}>
+          <Button colors={colors} variant="default" label={t("office.panel.openFlags")} onPress={() => client.openSettings("bots-plus-flags")} />
+        </View>
       </View>
     );
   }
@@ -474,7 +512,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
     <MotionPaused.Provider value={!shown}>
       <View style={{ flex: 1, backgroundColor: colors.surface0 }} onLayout={onViewLayout}>
         {header}
-        <Board theme={theme} entries={board} bots={botsMap} now={now} onOpen={setDetailTarget} />
+        {office ? <Board theme={theme} entries={board} bots={botsMap} now={now} onOpen={setDetailTarget} /> : null}
         {office ? (
           <View style={{ flex: 1, minHeight: 0, paddingTop: 8 }} onLayout={onSceneLayout}>
             {roots.length === 0 ? (
@@ -493,7 +531,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
                 unread={feed.unread}
                 routineProps={routineProps}
                 selected={null}
-                highlighted={null}
+                highlighted={highlightSet}
                 still={reducedMotion}
                 onSelect={openAgent}
                 onLeft={onLeft}
@@ -512,10 +550,12 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
             theme={theme}
             groups={botGroups}
             filtered={closedBotGroup}
+            stateFilter={stateFilter}
+            query={query}
+            onClearFilters={() => { setClosedBot(null); setStateFilter("all"); setQuery(""); }}
             now={now}
             phase={crew.phase}
             emptyLabel={t("office.empty.create")}
-            onClearFilter={() => setClosedBot(null)}
             onOpen={openAgent}
           />
         )}
@@ -549,40 +589,52 @@ function OfficeList({
   theme,
   groups,
   filtered,
+  stateFilter,
+  query,
+  onClearFilters,
   now,
   phase,
   emptyLabel,
-  onClearFilter,
   onOpen,
 }: {
   theme: PluginTheme;
   groups: readonly BotGroup[];
-  /** The only bot shown, when the office's cabinet sent us here; null for all of them. */
   filtered: BotGroup | null;
+  stateFilter: CrewState | "all";
+  query: string;
+  onClearFilters(): void;
   now: number;
   phase: Crew["phase"];
   emptyLabel: string;
-  onClearFilter: () => void;
   onOpen: (agentId: string) => void;
 }) {
   const { colors } = theme;
+  const filtering = stateFilter !== "all" || query.trim() !== "" || filtered !== null;
   const rows = useMemo<ListRow[]>(() => {
     const out: ListRow[] = [];
     for (const group of filtered ? [filtered] : groups) {
-      out.push({
-        kind: "header",
-        key: `bot:${group.botId}`,
-        name: group.name,
-        count: STATE_ORDER.reduce((sum, state) => sum + group.counts[state], 0),
-      });
+      const visible: CrewNode[] = [];
+      const walkVisible = (node: CrewNode) => {
+        if ((stateFilter === "all" || node.state === stateFilter) && matches(node.agent, query, group.name)) {
+          visible.push(node);
+        }
+        for (const child of node.children) walkVisible(child);
+      };
+      for (const root of group.roots) walkVisible(root);
+      if (filtering && visible.length === 0) continue;
+      out.push({ kind: "header", key: `bot:${group.botId}`, name: group.name, count: visible.length });
       const walk = (node: CrewNode) => {
         out.push({ kind: "row", key: node.agent.id, node });
         for (const child of node.children) walk(child);
       };
-      for (const root of group.roots) walk(root);
+      if (filtering) {
+        for (const node of visible) out.push({ kind: "row", key: node.agent.id, node });
+      } else {
+        for (const root of group.roots) walk(root);
+      }
     }
     return out;
-  }, [groups, filtered]);
+  }, [groups, filtered, stateFilter, query, filtering]);
   const render = useCallback(
     ({ item }: { item: ListRow }) => {
       if (item.kind === "header") {
@@ -592,6 +644,7 @@ function OfficeList({
               minHeight: 28,
               flexDirection: "row",
               alignItems: "baseline",
+              justifyContent: "space-between",
               gap: 6,
               paddingLeft: 12,
               paddingRight: 12,
@@ -611,55 +664,57 @@ function OfficeList({
           accessibilityRole="button"
           accessibilityLabel={fmt(t("office.row.a11y"), { title: displayTitle(node.agent), state: STATE_LABEL[node.state] }) + (node.depth > 0 ? t("office.row.subagent") : "")}
           onPress={() => onOpen(node.agent.id)}
-          style={{
+          style={({ pressed }) => ({
             minHeight: 44,
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
             paddingLeft: 12 + node.depth * 16,
             paddingRight: 12,
-          }}
+            opacity: pressed ? 0.75 : 1,
+          })}
         >
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: stateColor(theme, node.state) }} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13 }}>
-              {node.depth > 0 ? "└ " : ""}
+              {node.depth > 0 && !filtering ? "└ " : ""}
               {displayTitle(node.agent)}
             </Text>
             <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 11 }}>
-              {[displayModel(node.agent), formatAge(activityAt(node.agent), now)].filter(Boolean).join(" · ")}
+              {[displayModel(node.agent), t(`crew.state.${node.state}`), formatAge(activityAt(node.agent), now)].filter(Boolean).join(" · ")}
             </Text>
           </View>
         </Pressable>
       );
     },
-    [colors, theme, now, onOpen],
+    [colors, theme, now, onOpen, filtering],
   );
   if (rows.length === 0) return <Empty theme={theme} label={phase === "loading" ? "" : emptyLabel} />;
   return (
     <View style={{ flex: 1 }}>
-      {filtered ? (
+      {filtering ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={fmt(t("office.filter.a11y"), { name: filtered.name })}
-          onPress={onClearFilter}
-          style={{
+          accessibilityLabel={t("office.filter.all")}
+          onPress={onClearFilters}
+          style={({ pressed }) => ({
             minHeight: 44,
             flexDirection: "row",
             alignItems: "center",
+            justifyContent: "space-between",
             gap: 6,
             paddingHorizontal: 12,
             borderBottomWidth: 1,
             borderBottomColor: colors.border,
-          }}
+            opacity: pressed ? 0.7 : 1,
+          })}
         >
           <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 12 }}>
-            {fmt(t("office.filter.only"), { name: filtered.name })}
+            {t("office.filter.filtered")}
           </Text>
           <Text style={{ color: colors.accent, fontSize: 12 }}>{t("office.filter.all")}</Text>
         </Pressable>
       ) : null}
-      {/* A directory can hold thousands of agents; only the rows on screen are built. */}
       <FlatList data={rows} keyExtractor={(row) => row.key} renderItem={render} />
     </View>
   );
