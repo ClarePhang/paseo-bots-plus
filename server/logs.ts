@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { MemoryPaths } from "./memory.ts";
 import { ensureDir } from "./storage.ts";
+import { appendNoFollow, readRegularTextSafe } from "./file-guard.ts";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -64,8 +65,7 @@ export async function appendChatLog(mp: MemoryPaths, line: string, at: Date = ne
   await ensureDir(chatLogsDir(mp));
   const ts = localTime(at);
   const file = chatLogFile(mp, day);
-  await fs.appendFile(file, `- ${ts} ${line.replace(/\r?\n/g, " ")}\n`, { encoding: "utf8", mode: 0o600 });
-  await fs.chmod(file, 0o600).catch(() => {}); // 存量宽权限文件一并收紧到 0600
+  await appendNoFollow(file, `- ${ts} ${line.replace(/\r?\n/g, " ")}\n`);
 }
 
 /** 已有日志日期（倒序）。 */
@@ -78,8 +78,9 @@ export async function listChatLogDays(mp: MemoryPaths): Promise<string[]> {
     .reverse();
 }
 
+const MAX_DAY_LOG_BYTES = 4 * 1024 * 1024;
 export async function readChatLog(mp: MemoryPaths, day: string): Promise<string> {
-  return fs.readFile(chatLogFile(mp, day), "utf8").catch(() => "");
+  return readRegularTextSafe(chatLogFile(mp, day), MAX_DAY_LOG_BYTES).then((t) => t ?? "").catch(() => "");
 }
 
 export async function deleteChatLog(mp: MemoryPaths, day: string): Promise<boolean> {

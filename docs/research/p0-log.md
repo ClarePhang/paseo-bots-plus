@@ -1289,3 +1289,9 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - **A3 日志面**：`logs.ts` 加 `redactSecrets`（5 类 token 正则）、`toolLabel`、`buildTurnLogSummary`（reply ≤200 / failure ≤120 / tools ≤6）；`appendChatLog` 改**本地日期与 HH:MM:SS**（原为 UTC，UTC+8 早 8 点前落昨天文件）+ 文件 `0600`；`index.server.ts` 在 `agent.turn.after` 异步 `recordTurnChatLogSafe`（bot 归属按 primary/routineChatId 或 `agent.cwd` == `workspaceDir(botId)`，bot 生效 F04 门控，用 hook `context.paseo` 的 `timeline.refetch({direction:"tail",limit:1,wholeTurns:true})` 按 `turnId` 过滤取回复/工具，失败降级写状态行，fire-and-forget 不阻塞 hook）。
   - 注：hook `PluginHookAgent` 类型无 `labels`（初稿写 `agent.labels` 被 typecheck 抓出），改用 `cwd` 归属覆盖 delegated。
 - 门禁：typecheck 0 / **474 tests** / i18n 650 键 / LD-4 **45 rpc in sync** / redaction 0。
+
+## ① 吸收批 2（服务端安全与连接，2026-12-27）
+- **B2 安全文件**：新增 `server/file-guard.ts`（`readRegularFileSafe` 用 `O_NOFOLLOW` + stat 上限 + 最多读 `max+1` 字节循环读防中途增长 + 改写检测；`appendNoFollow` 用 `O_APPEND|O_CREAT|O_NOFOLLOW` 并 `chmod 0600`）。接入 `logs.ts`（append 遇 symlink 直接抛错、read 走 safe 且缺文件 `?? ""`）与 `listSkillsDetailed`（读同一 Buffer 计算 sha，避免读两遍竞态）。
+- **F12 关闭清副本**：`materializeSkills` 加 `{onlyCleanup:true}`（保留 bot 改过 sha 不一致的副本；无 manifest 时不建目录）。provision（create/send）、`flags.set F12`（host/bot）与 `bots.update flags.F12` 三入口在 `hostF12 && botF12` 不成立时清理并审计 `library.skills.cleanup`。
+- **B3 连接**：`localAuthExtras` 透传 `PASEO_PASSWORD`（去空白非空才传）+ `reconnect:{enabled:true}`；`resolveLocalListen` 先走 `readDaemonLock` 再回落 `paseo daemon status --json --home`（须 `connectedDaemon==="reachable"`），仍过 `assertLocalListen`。
+- 测试 `tests/absorb-b2-b3.test.ts` 4 例（symlink ELOOP 拒绝与追加不污染目标、onlyCleanup 保留手改/不建目录、密码 env 解析与 CLI 回退三态）；全量 **478 tests**。

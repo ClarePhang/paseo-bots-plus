@@ -10,7 +10,13 @@
 
 ### Fixed
 
-- **F04 聊天日志补普通对话并加固（吸收 A3）**：此前 `logs/chats/` 只在 routine 终态写一行；现在 `agent.turn.after` 对归属本插件的聊天（主/例行/delegated，按 chat id 或 workspace cwd 归属）在 bot 生效 F04 时异步写一行摘要（回复截 200 字 + 工具名前 6 个 + 失败原因），写入前统一 `redactSecrets` 脱敏、文件权限 0600，并修正按 UTC 分日/计时为**本地时区**（避免 UTC+8 早 8 点前日志落进昨天文件）。
+- **daemon 直连支持 `PASEO_PASSWORD` 与自动重连**：`createHostClient` 透传环境变量 `PASEO_PASSWORD`（非空去空白）并开启 `reconnect`，密码保护的 daemon（close 4401）下 F26/调度直连可认证；`resolveLocalListen` 在 `paseo.pid` 不可用时回落 `paseo daemon status --json --home`（含 socket），仍受 `assertLocalListen` 回环/本地 socket 门控。
+- **文件读写防符号链接与超限（吸收批 2）**：新增 `server/file-guard.ts`（`O_NOFOLLOW` 读取、有界循环读防 stat 后增长、`O_APPEND|O_NOFOLLOW` 追加并收紧 0600）。日志追加/读取与 `listSkillsDetailed` 技能正文读取接入——日志文件若是符号链接则拒绝写入、读取返回空，不触碰链接目标。
+- **F12 关闭清理已注入技能副本**：`materializeSkills` 增加 `onlyCleanup` 模式（无历史清单不建目录；仅删 sha 与清单一致、未经 bot 改动的副本）；`flags.set`（host/bot F12）与 `bots.update` 及 provision 在 F12 双生效不成立时执行清理，审计 `library.skills.cleanup`。
+
+### Security
+
+：此前 `logs/chats/` 只在 routine 终态写一行；现在 `agent.turn.after` 对归属本插件的聊天（主/例行/delegated，按 chat id 或 workspace cwd 归属）在 bot 生效 F04 时异步写一行摘要（回复截 200 字 + 工具名前 6 个 + 失败原因），写入前统一 `redactSecrets` 脱敏、文件权限 0600，并修正按 UTC 分日/计时为**本地时区**（避免 UTC+8 早 8 点前日志落进昨天文件）。
 - **命令分词反斜杠修复（吸收 A2）**：`parseCommandLine` 对齐严格转义规则——反斜杠仅在空白/引号/反斜杠前转义，`C:\tools\mcp.exe` 不再被吞反斜杠；拒绝控制字符与换行；尾反斜杠按字面保留。
 
 ：`bot.mcpServerIds` 授权生效——库条目须已启用且评审指纹一致；一期限无秘密子集（stdio 无 `envKeys` / http 无 headers，含 `envKeys` 的条目跳过并记 skip reason）。主聊天/例行 provision 与 delegated chat 创建时注入，`bots.update`（改 `mcpServerIds`）及 `library.mcp.review/enable` 后对存量主聊天尝试 `setOptions` 热同步（审计 `library.mcp.sync`；**ACP 限制**：运行中会话拒改 `mcpServers`，此类 provider 需新聊天/重开会话生效）。relay 名保留不可占用。

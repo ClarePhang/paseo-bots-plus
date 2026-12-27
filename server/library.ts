@@ -8,6 +8,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { SAFE_ID } from "../shared/bot-schema.ts";
 import { ensureDir, readJson, writeJsonAtomic } from "./storage.ts";
+import { readRegularFileSafe } from "./file-guard.ts";
+
+const MAX_SKILL_BODY_BYTES = 2 * 1024 * 1024;
 
 export type SkillOrigin = "manual" | "import" | "learn";
 
@@ -146,7 +149,10 @@ export async function listSkillsDetailed(libraryDir: string): Promise<Array<Skil
       continue;
     }
     try {
-      const [body, fileSha] = await Promise.all([fs.readFile(file, "utf8"), sha256File(file)]);
+      const raw = await readRegularFileSafe(file, MAX_SKILL_BODY_BYTES);
+      if (!raw) { out.push({ ...entry, body: "", reviewCurrent: false }); continue; }
+      const body = raw.toString("utf8");
+      const fileSha = crypto.createHash("sha256").update(raw).digest("hex");
       const reviewCurrent = entry.reviewedSha !== null
         && entry.reviewedSha === fileSha
         && entry.reviewedDescriptionSha === hashText(entry.description);
@@ -255,6 +261,7 @@ export async function learnCapture(
 export async function materializeSkills(
   libraryDir: string,
   workspaceDir: string,
+  opts?: { onlyCleanup?: boolean },
 ): Promise<{ copied: number; removed: number; skipped: string[] }> {
   const skillsRoot = path.join(workspaceDir, ".claude", "skills");
   const manifestPath = path.join(skillsRoot, ".bots-plus.json");
@@ -262,7 +269,9 @@ export async function materializeSkills(
   const next: Record<string, string> = {};
   const skipped: string[] = [];
   let copied = 0;
-  for (const entry of await listSkills(libraryDir)) {
+  // onlyCleanup（F12 off 清理路径）：不复制、且先前无清单时不创建任何目录/文件
+  if (opts?.onlyCleanup && Object.keys(previous).length === 0) return { copied: 0, removed: 0, skipped: [] };
+  for (const entry of opts?.onlyCleanup ? [] : await listSkills(libraryDir)) {
     if (!entry.enabled) continue;
     try {
       assertSkillId(entry.id);

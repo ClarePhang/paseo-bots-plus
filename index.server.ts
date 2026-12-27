@@ -374,7 +374,8 @@ export default function contribute(server: PluginServerContext) {
         // F33 生效才注入（relay 惰性启动；F33 off 不建端口）
         f33 ? { mcp: (agentId) => relay.mountTools(bot.bot.id, agentId) } : undefined,
         // F12 生效才把 enabled 技能复制进 bot workspace（.claude/skills）
-        f12 ? (dir) => materializeSkills(libraryDir, dir).then(() => {}) : undefined,
+        // F12 开则注入、关则清理本插件先前写入的副本（保留 bot 改过的文件）
+        (dir) => (f12 ? materializeSkills(libraryDir, dir) : materializeSkills(libraryDir, dir, { onlyCleanup: true })).then(() => {}),
       );
       // clamp ② 来源②：preapproved 含 contactBots="allow" 派生的 ask_bot → 审计 f25-quiet
       if (provisioned.f25Quiet) {
@@ -435,6 +436,11 @@ export default function contribute(server: PluginServerContext) {
     }
     await usageWrite({ flag: "F01", botId: bot.id, event: "metric", value: "update" });
     if (patch.mcpServerIds !== undefined) await syncLibraryMcpSafe(context.paseo, bot.id, "bots.update");
+    if (patch.flags && "F12" in patch.flags) {
+      await cleanupF12InactiveSkillsSafe("bot", bot.id, "bots.update.F12").catch((e) =>
+        console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
+      );
+    }
     syncImTargetsSafe("bots.update");
     return { bot };
   });
@@ -574,7 +580,7 @@ export default function contribute(server: PluginServerContext) {
       (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
       { f10, f33, f25, f09, libraryMcp: await libraryServersForBot(row.bot) },
       f33 ? { mcp: (agentId) => relay.mountTools(botId, agentId) } : undefined,
-      f12 ? (dir) => materializeSkills(libraryDir, dir).then(() => {}) : undefined,
+      (dir) => (f12 ? materializeSkills(libraryDir, dir) : materializeSkills(libraryDir, dir, { onlyCleanup: true })).then(() => {}),
     );
     if (provisioned.f25Quiet) {
       await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId } });
@@ -737,6 +743,24 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
+  /** F12 kill-switch 补全：F12 双生效（host∧bot）不再成立的 bot，清理先前物化进 workspace 的技能副本。 */
+  const cleanupF12InactiveSkillsSafe = async (scope: "host" | "bot", botId: string | null, trigger: string): Promise<void> => {
+    const host = await hostFlags();
+    const hostF12 = computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true;
+    const rows = scope === "host"
+      ? await listBots(registryDir, host)
+      : (botId ? await getBot(registryDir, botId, host).then((r) => (r ? [r] : [])) : []);
+    let removed = 0;
+    for (const r of rows) {
+      const botF12 = computeFlags(r.bot.flags, host).find((f) => f.id === "F12")?.effective ?? true;
+      if (hostF12 && botF12) continue;
+      const res = await materializeSkills(libraryDir, workspaceDir(r.bot.id), { onlyCleanup: true });
+      removed += res.removed;
+    }
+    if (removed > 0) {
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "library.skills.cleanup", payload: { trigger, scope, botId, removed } });
+    }
+  };
   server.handle(flagsSetRpc, async ({ scope, botId, id, value }) => {
     if (!FLAG_BY_ID.has(id)) throw new Error(`未知 flag：${id}`);
     // M2（2026-11-30 全量审查）：F11 锁死——审计先于动作是铁律 5，允许显式 off 等于给绕过面留门
@@ -772,6 +796,11 @@ export default function contribute(server: PluginServerContext) {
     if (scope === "host" && id === "F33") {
       const hostF33 = computeFlags({}, await hostFlags()).find((f) => f.id === "F33")?.effective ?? false;
       if (!hostF33) await relay.close().catch((error) => console.warn("[relay] 关闭失败：", String(error).slice(0, 120)));
+    }
+    if (id === "F12") {
+      await cleanupF12InactiveSkillsSafe(scope === "host" ? "host" : "bot", botId, "flags.set.F12").catch((e) =>
+        console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
+      );
     }
     syncImTargetsSafe(`flags.set.${scope}`);
     return result;

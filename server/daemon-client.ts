@@ -3,6 +3,10 @@
  * `@getpaseo/client`（永不打包副本，握手永远匹配运行中的 daemon），`appVersion` 取自
  * 该副本的 manifest；解析不到时连接响亮失败，而不是用过期协议通信。 */
 import { access, readFile, realpath } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +34,8 @@ interface HostClientModule {
       clientType: string;
       appVersion: string;
       localCredential?: () => string | undefined | Promise<string | undefined>;
+      password?: string;
+      reconnect?: { enabled?: boolean };
       connectTimeoutMs?: number;
       logger?: { debug?(): void; info?(): void; warn?(): void; error?(): void };
     },
@@ -149,8 +155,44 @@ export async function readDaemonLock(
   throw new Error(`等待本地 Paseo daemon 监听信息（已等待 ${maxWaitMs}ms）：${String(lastError).slice(0, 120)}`);
 }
 
+/** 从 env 提取连接认证附加项（PASEO_PASSWORD 非空去空白时传 password；宿主密码保护 daemon 缺密码回 close 4401）。 */
+export function localAuthExtras(env: NodeJS.ProcessEnv = process.env): { password?: string } {
+  const pw = env.PASEO_PASSWORD?.trim();
+  return pw ? { password: pw } : {};
+}
+
+export interface ListenResolution {
+  listen: string;
+  serverId: string | null;
+  pid: number | null;
+}
+
+/** 解析本地 daemon listen：优先 paseo.pid（readDaemonLock 有界重试）；失败回落 `paseo daemon status --json`（支持 socket）。 */
+export async function resolveLocalListen(
+  home: string,
+  opts: { runStatus?: (home: string) => Promise<{ listen?: string; connectedDaemon?: string }> } = {},
+): Promise<ListenResolution> {
+  try {
+    const lock = await readDaemonLock(home);
+    return { listen: lock.listen, serverId: lock.serverId ?? null, pid: lock.pid };
+  } catch (pidErr) {
+    const run = opts.runStatus ?? (async (h: string) => {
+      const bin = process.platform === "win32" ? "paseo.cmd" : "paseo";
+      const { stdout } = await execFileAsync(bin, ["daemon", "status", "--json", "--home", h], { timeout: 15_000, maxBuffer: 256 * 1024 });
+      return JSON.parse(stdout) as { listen?: string; connectedDaemon?: string };
+    });
+    try {
+      const st = await run(home);
+      if (st.listen && st.connectedDaemon === "reachable") return { listen: st.listen, serverId: null, pid: null };
+      throw new Error(`daemon status 不可达（connectedDaemon=${String(st.connectedDaemon)}）`);
+    } catch (cliErr) {
+      throw new Error(`${pidErr instanceof Error ? pidErr.message : String(pidErr)}；CLI status 回落亦失败：${cliErr instanceof Error ? cliErr.message : String(cliErr)}`.slice(0, 260));
+    }
+  }
+}
+
 export async function connectLocalDaemon(home: string): Promise<DaemonConnection> {
-  const lock = await readDaemonLock(home);
+  const lock = await resolveLocalListen(home);
   assertLocalListen(lock.listen);
   const { nodeEntry, rootEntry, version } = await resolveHostClient(await installAnchors());
   // 动态 import：打包器不处理，Node 以宿主自带副本及其依赖加载。
@@ -161,8 +203,11 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
     clientType: "cli",
     appVersion: version ?? "0.0.0",
     connectTimeoutMs: 8000,
+    reconnect: { enabled: true },
+    ...localAuthExtras(),
     logger: silentLogger,
     localCredential: async () => {
+      if (lock.pid === null) return undefined; // CLI status 解析路径无 pid 基准
       const current: { pid?: number; listen?: string } = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8"));
       if (current.pid !== lock.pid || current.listen !== lock.listen) {
         throw new Error("本地 daemon 实例已更换");
