@@ -79,3 +79,57 @@
 ---
 
 **闭环记录（2026-12-29）**：R2（P1 + P2 全部 7 项）已实施并复验通过（`32-r2-*` 至 `40-r2-*` 截图位于同一截图目录），代码门禁全绿，详见 `p0-log.md` 对应条目。另外修复过程中补到一个隐藏非受控输入缺陷：`InputField` 用 `defaultValue` 只在挂载取值，原 `NewBotSheet` 在异步 `seedNewBotDraft` 前先挂载导致预填值写进 state 却显示不进输入框，现已改为 `seeded` 后挂载并对 name 按 `presetId` 重置 key。
+
+---
+
+# 第二轮：剩余设置子页与详情编辑分区实机审查（只读）
+
+## 方法
+
+无头 Chromium（1600×1000）只读点击导航/Tab/分区行/返回键，**未点击任何保存、开关、归档、删除或生成提案按钮**。覆盖设置中心左竖导航剩余 4 个 Tab 与 bot 详情嵌入态的 7 个编辑分区。截图 `<PASEO_HOME>/plugin-data/bots-plus/ui-review-s/`：`50-tab-library`、`51-tab-presets`、`52-tab-compat`、`53-tab-usage`、`60-sec-soul` ~ `66-sec-flags`。11 张全部 `scrollWidth` 无横向溢出，`pageerror = 0`。
+
+## 好的部分
+
+- 左竖导航下 4 个子面板独立滚动正常，Flags Tab 搜索/作用域正常。
+- 模型编辑器（`61`）的 chips 组、模式/思考档位、providerOptions 白名单说明清晰且适配宽右栏；记忆、访问控制均整齐。
+
+## Findings
+
+### P1（误导性文案 / 状态逻辑陷阱）
+
+1. **bot 详情 Flags 分区开关把 `effective` 当状态值并在依赖未满足时锁死（`66`）**
+   - `FlagSwitches`/`FlagRow` 用左侧 `Icon ToggleLeft/ToggleRight size=20`（看起来像圆点 `◎`，与全局 Flags 页标准右侧 `SettingsSwitch` 完全不同风格）；`on={f.effective}`、`locked = unmet.length > 0 && !f.effective`。
+   - 若 bot 显式请求开了某 flag 但依赖未满足，`effective=false` 导致开关显示「关」且禁用，**用户无法在这里关掉自己的 bot 覆盖**。根因还包括 `flags.list` 契约只返回 `{ id, effective, source, requiresUnmet }` 不返回 `requested`。
+   - 这里也没有全局 Flags 页已有的 `UNIMPLEMENTED_FLAGS`（F22/F27/F28/F30/F32）「开了没效果」徽标和搜索过滤，34 项平铺。
+   - 建议：`flags.list` 元素加可选 `requested: z.boolean().default(...)`（不增 RPC 法数）；改用右侧标准 `SettingsSwitch`（`value=requested`、仅 busy/F11 铁律锁，unmet 只显示红字 hint「前置未满足，暂不生效」不锁死开关）；补未实现徽标与搜索。
+2. **访问控制 `FieldGate` 门控提示放在字段上方，张冠李戴到上一个字段头上；F30/F32 未实现语义误导（`65`）**
+   - `FieldGate`（`client/editors/access-editor.tsx`）把 `F30 未开启——该字段只读…` 渲染在 children 之前，结果它夹在「MCP 服务器」（F13）下方和「允许的应用」（F30）上方，看起来像是 MCP 的禁用提示（MCP 实际可编辑，「添加」按钮亮着）。
+   - F30 在 `UNIMPLEMENTED_FLAGS` 内，提示「在 Flags 区开启后可编辑」暗示开了 F30 就能用应用；`cwd` hint 里「F32 启用后才有运行语义」同样误导（F32 也是未实现 flag）。
+   - 建议：`FieldGate` 改为把原因并入字段自身 `hint`（或紧跟字段 label 下方、与字段同容器渲染），门控提示与所属字段绑定；对 `UNIMPLEMENTED_FLAGS` 字段明示「该 flag 尚未接入运行时，开启后也不会生效」。
+3. **兼容页谎报「尚无 bot 可导出」+ 空白下拉框；按钮悬在卡片外（`52`）**
+   - `client/compat-settings.tsx:75`：`hint={selected ? botOption(selected) : t("compat.export.empty")}` —— 只要没选 bot（`exportId=""`），即便 `shareable` 有 1 个未归档 bot，也显示「尚无 bot 可导出」。
+   - `SettingsSelect` `value={exportId}`（`""`）不在 `options` 中 → 空白胶囊只有 `⌄`；导入「添加 bot」按钮在卡片容器外右下。
+   - 建议：`options` 首项补 `{ value: "", label: 占位文案 }`；`hint` 按 `loading` / `shareable.length === 0`（真空）/ 未选中（提示先选 bot）/ 已选 四态分开；按钮收进导入卡内。
+4. **用量评审「锚定 bot」下拉框空白胶囊（`53`）**
+   - `client/usage-review.tsx:150-156`：`value={anchorId}` 初值 `""`，`options={activeBots.map(...)}` 无 `""` 项 → 空白胶囊。下方「先选择一个 bot」hint 写得诚实，但下拉框本身状态不可读。
+   - 建议：补 `""` 占位项（如「请选择 bot…」）；建议在公共 `controls` 加纯函数 `optionsWithPlaceholder` 或加测试守卫，防止后续再写出 value 不在 options 中的 `SettingsSelect`（本轮新建弹窗、兼容、用量已是第 3、4 处同型问题）。
+5. **库页 MCP 表单 label 写成「技能 id」；两个库常驻新增大表单，列表/评审被挤下去（`50`）**
+   - `client/library-settings.tsx:438` MCP 的 id 字段用了 `label={t("library.add.id")}`，而该 key zh 值是 `"技能 id"` → MCP 条目 id 标成了「技能 id」（截图下半部确为「技能 id」+「标题」）。
+   - 库页把「技能列表 + 常开 4 字段新增技能表单」和「MCP 列表 + 常开新增 MCP 表单」顺序堆在一个长滚动页里，首屏大半被新增表单占据，空库时尤其像两张表单页而非库管理页。
+   - 建议：MCP id label 用专用键 `library.mcp.form.id`（`MCP id`）；库页内部加 `技能` / `MCP` 子 Tab（纯本地 state，默认技能），新增表单默认折叠为「+ 新增…」按钮点击展开，空态给一键展开按钮。
+6. **技能与例行分区残留过期占位文案，误导功能未完成（`62`、`64`）**
+   - 技能分区 `bots.skills.note` = 「技能挂载只读展示；评审门（F12）状态面随后续批次。」——F12 评审早已实装可用；且该分区确实只能学习沉淀、不能在详情里把库内已评审技能勾选挂载/卸载到 `skillIds`。
+   - 例行分区 `bots.runs.later` = 「runs 历史与调度记录随 ③ 批提供。」——`routines.status` 与 `runs.tail` RPC 早已在 46 个 RPC 内上线，详情却仍挂「随 ③ 批提供」且不展示任何调度/run 状态。
+   - 建议：文案先诚实更新并给去库评审/Doctor 的明确指引；更进一步可**不增 RPC 法数**复用现有 `routines.status`/`runs.tail` 在例行分区显示最近运行状态/最近时间（列为可选增强项，工作量中等）；技能挂载编辑若要支持需接 `bots.update`（`skillIds` 在 schema 内，但 F12 门控需明确产品口径，本次可先只修文案）。
+
+### P2（一致性与可编辑性感知）
+
+7. **设置子页右屏缺页头与空态引导弱；详情分区双标题（`50`-`53`、`60`）**
+   - 预设/兼容/用量/库在左导航已有选中项下，右屏顶部仍只有 11px 灰字小标签；预设空态只是一根横条「尚无预设」，没有告诉用户预设从哪来（可在空态 hint 说明「在 bot 行菜单或详情菜单选『存为预设』，新建 bot 时即可选用」）。建议右屏统一加简洁页头（18px bold 标题 + 一句说明）。
+   - 详情返回栏已有 `灵魂设定` 标题，下面编辑器卡片首行又重复小字 `灵魂设定`（`60`）——嵌入态可去掉外层标题栏或卡片内重复标题（建议保留外层顶栏 + 内层只留说明 hint 或字段）。
+8. **浅色主题下输入框/文本域缺边框、底色过浅，像纯文本不像可编辑框（`60`-`65`）**
+   - `InputField`/`FormTextArea` 默认 `borderColor: "transparent"`、背景 `surface2` 在浅色下接近白底。建议默认细边框 `theme.colors.border`（hover/focus 态再改 accent），提高输入区辨识度。
+9. **小文案与 label 细节**
+   - `model.provider` zh 值是 `"provider"`、`model.model` 是 `"model"`（其它已是中文），统一改 `"Provider"` / `"模型"`。
+   - 记忆 chip `MEMORY.md (10)` 的 10 未说明是行数，可改为 `MEMORY.md（10 行）` 或在 hint 说明。
+   - `64` 例行空态文字与右下「添加例行」按钮之间留白偏大，可把按钮紧跟空态或置顶栏右侧。
