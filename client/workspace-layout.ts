@@ -33,14 +33,17 @@ export interface BotsOverviewSummary {
   unmetBotCount: number;
 }
 
-/** 概览 Dashboard 三项汇总：未归档 bot 数、归档数、有未满足前置依赖的 bot 数。 */
+/** 概览 Dashboard 三项汇总：未归档 bot 数、归档数、未归档中有未满足前置依赖的 bot 数（与左列默认可见集合一致）。 */
 export function summarizeBotsOverview(bots: readonly { archived: boolean; unmetRequires?: Record<string, readonly string[]> }[]): BotsOverviewSummary {
   let activeCount = 0;
   let archivedCount = 0;
   let unmetBotCount = 0;
   for (const b of bots) {
-    if (b.archived) archivedCount += 1;
-    else activeCount += 1;
+    if (b.archived) {
+      archivedCount += 1;
+      continue;
+    }
+    activeCount += 1;
     if (b.unmetRequires && Object.keys(b.unmetRequires).length > 0) unmetBotCount += 1;
   }
   return { activeCount, archivedCount, unmetBotCount };

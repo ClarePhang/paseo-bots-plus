@@ -55,7 +55,8 @@ function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] })
   return (
     <View style={{ gap: 14 }}>
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("settings.general.defaultsInfo")}</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{t("settings.general.defaultsTitle")}</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{t("settings.general.defaultsInfo")}</Text>
         <SettingsCard>
           <SettingsSelect
             label={t("settings.general.defaultProvider")}
@@ -77,7 +78,9 @@ function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] })
           />
         </SettingsCard>
       </View>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("settings.general.sidebarHint")}</Text>
+      <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{t("settings.general.sidebarHint")}</Text>
+      </View>
     </View>
   );
 }
@@ -111,8 +114,7 @@ export function BotsPlusSettingsHub(props: BotsPlusSettingsHubProps) {
 
   if (vertical) {
     const nav = (
-      <View style={{ width: HUB_NAV_WIDTH, flexShrink: 0, borderRightWidth: 1, borderRightColor: theme.colors.border, backgroundColor: nativeTokens(theme.colors).surfaceSidebar, padding: 8, gap: 2 }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", paddingHorizontal: 8, paddingVertical: 6 }}>{t("settings.hub.title")}</Text>
+      <View style={{ width: HUB_NAV_WIDTH, flexShrink: 0, borderRightWidth: 1, borderRightColor: theme.colors.border, backgroundColor: nativeTokens(theme.colors).surfaceSidebar, paddingHorizontal: 8, paddingTop: 16, paddingBottom: 12, gap: 2 }}>
         {HUB_TABS.map((key) => {
           const selected = tab === key;
           return (

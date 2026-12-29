@@ -34,6 +34,11 @@ test("seedNewBotDraft：预填默认 provider、仅选存在的默认 preset、�
     name: "",
     provider: "",
   });
+  assert.equal(
+    seedNewBotDraft({ defaultProvider: "", defaultPresetId: "p1" }, [{ id: "p1", draft: { name: "预设助手" } }]).name,
+    "预设助手",
+    "默认预设命中时应同步预填预设名称",
+  );
   assert.deepEqual(DEFAULT_BOTS_PLUS_UI.defaultProvider, "");
   assert.deepEqual(DEFAULT_BOTS_PLUS_UI.defaultPresetId, "");
   assert.equal(botsPlusUiSettings.schema.parse({}).defaultProvider, "", "老 v1 文档无新字段时 schema parse 自动补默认值");
@@ -52,7 +57,8 @@ test("批 M 源码门禁：宿主只挂 1 个 addSettingsScreen、5 个旧 id �
   assert.ok(hub.includes('{tab === "general"') && hub.includes('{tab === "usage"'), "Hub 应按当前 Tab 条件挂载子面");
   assert.ok(!hub.includes("values?.pinnedOpen"), "常规 Tab 不应再重复放 pinnedOpen（已收敛到侧栏齿轮弹窗）");
   const sidebarItem = read("client/sidebar-item.tsx");
-  assert.ok(sidebarItem.includes('label={t("settings.hub.title")}') && sidebarItem.includes("requestNewBotIntent()"), "侧栏齿轮弹窗缺完整设置出口或新建 bot 入口");
+  assert.ok(sidebarItem.includes('label={t("settings.hub.title")}') && sidebarItem.includes("<SettingsSwitch"), "侧栏齿轮弹窗缺完整设置出口或置顶开关行");
+  assert.ok(!sidebarItem.includes('label={t("bots.command.newBot")}'), "侧栏齿轮弹窗不应再以主按钮放新建 bot（归左列主入口与命令中心）");
 
   const bs = read("client/bots-screen.tsx");
   assert.ok(bs.includes("seedNewBotDraft(uiSettings.values, presets)"), "新建弹窗未播种新建默认值");

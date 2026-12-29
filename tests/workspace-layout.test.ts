@@ -43,13 +43,14 @@ test("resolveBotRowPress：分栏本地选中不跳路由，单栏打开独立�
   assert.deepEqual(resolveBotRowPress({ split: false, botId: "b1" }), { selectedBotId: null, openStandaloneDetail: true });
 });
 
-test("summarizeBotsOverview：统计未归档、归档与缺依赖 bot 数", () => {
+test("summarizeBotsOverview：统计未归档、归档与未归档中的缺依赖 bot 数（归档缺依赖不计入未归档口径）", () => {
   const s = summarizeBotsOverview([
     { archived: false, unmetRequires: {} },
     { archived: false, unmetRequires: { F13: ["mcp"] } },
     { archived: true, unmetRequires: { F05: ["x"] } },
   ]);
-  assert.deepEqual(s, { activeCount: 2, archivedCount: 1, unmetBotCount: 2 });
+  assert.deepEqual(s, { activeCount: 2, archivedCount: 1, unmetBotCount: 1 });
+  assert.deepEqual(summarizeBotsOverview([{ archived: true, unmetRequires: { F05: ["x"] } }]), { activeCount: 0, archivedCount: 1, unmetBotCount: 0 });
   assert.deepEqual(summarizeBotsOverview([]), { activeCount: 0, archivedCount: 0, unmetBotCount: 0 });
 });
 

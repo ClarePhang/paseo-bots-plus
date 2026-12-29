@@ -80,7 +80,7 @@
   "bots.label.modeId": "modeId",
   "bots.label.model": "model",
   "bots.label.primaryChat": "主聊天",
-  "bots.label.provider": "provider",
+  "bots.label.provider": "Provider",
   "bots.label.revision": "revision",
   "bots.label.routineChat": "例行聊天",
   "bots.label.thinking": "thinking",
@@ -89,8 +89,8 @@
   "bots.pending.count": "待审批 · {count}",
   "bots.problem.archived": "该 bot 已归档。",
   "bots.problem.circuit": "熔断器 {state}：例行连败已熔断，先处理失败根因。",
-  "bots.problem.noPrimaryChat": "主聊天未 provision：聊天入口不可用。",
-  "bots.problem.noWorkspace": "未 provision：工作区缺失——在 agent 里用 bots.send 完成 provision。",
+  "bots.problem.noPrimaryChat": "主聊天尚未建立：首次通过 bots.send 给该 bot 发消息后会自动创建并开放聊天入口。",
+  "bots.problem.noWorkspace": "尚未建立主聊天工作区：首次给该 bot 发消息（bots.send）时会自动创建工作区（新建时自动建立失败会显示在这里）。",
   "bots.problem.none": "doctor 映射：无异常。",
   "bots.problem.unmetRequires": "缺依赖：{deps}（见 Flags 区）。",
   "bots.routine.off": "停用",
@@ -732,7 +732,7 @@
   "sidebar.settings.pinnedOpen": "侧栏置顶 bot 点击打开",
   "sidebar.settings.openDetail": "Bot 详情页",
   "sidebar.settings.openChat": "原生主聊天",
-  "sidebar.settings.pinnedList": "在左侧栏固定 bot",
+  "sidebar.settings.pinnedList": "已固定到左侧栏",
   "sidebar.settings.pinFull": "最多固定 8 个 bot 到左侧栏",
   "sidebar.settings.pinThis": "在左侧栏固定此 bot",
   "sidebar.settings.unpinBot": "从左侧栏取消固定",
@@ -764,5 +764,8 @@
   "bots.workspace.expandList": "展开 bot 列表",
   "bots.workspace.teams": "团队",
   "bots.workspace.teamsOffBody": "团队功能依赖 F24（团队/Chief-of-Staff），F24 或前置依赖 F33（工具注入）当前未生效。可在 Flags 设置中查看并开启。",
-  "bots.command.newBot": "Bots+ 新建 bot"
+  "bots.command.newBot": "Bots+ 新建 bot",
+  "presets.new.provider.placeholder": "请选择 Provider…",
+  "settings.general.defaultsTitle": "新建 bot 默认值",
+  "teams.page.subtitle": "管理团队与成员配置；新建和编辑在弹窗中完成。"
 }

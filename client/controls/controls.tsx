@@ -481,13 +481,13 @@ export function KebabButton({ colors, label, onOpen }: { colors: Colors; label: 
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      hitSlop={11}
+      hitSlop={6}
       onPressIn={(event) => event.stopPropagation()}
       onPress={() => void measureAnchor(ref).then((anchor) => anchor && onOpen(anchor))}
       {...hoverProps}
-      style={{ padding: 4, borderRadius: 4, backgroundColor: hovered ? colors.surface2 : "transparent" }}
+      style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: hovered ? colors.surface2 : "transparent" }}
     >
-      <Icon name="MoreVertical" size={14} color={hovered ? colors.foreground : colors.foregroundMuted} />
+      <Icon name="MoreVertical" size={16} color={hovered ? colors.foreground : colors.foregroundMuted} />
     </Pressable>
   );
 }

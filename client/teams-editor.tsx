@@ -13,7 +13,7 @@
  */
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Loading, Modal, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Modal, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { teamsArchiveRpc, teamsCreateRpc, teamsImportPackRpc, teamsListRpc, teamsUpdateRpc, botsListRpc } from "../shared/contracts.ts";
@@ -41,12 +41,14 @@ interface TeamForm {
   draft: TeamDraft;
 }
 
-export function TeamsSection({ theme, client, bots, canImportPack }: {
+export function TeamsSection({ theme, client, bots, canImportPack, pageMode = false }: {
   theme: PluginScreenProps["theme"];
   client: PluginClientContext;
   bots: readonly BotRow[];
   /** F31 生效才显示团队包导入卡（flag-first：off 时该面不存在）。 */
   canImportPack: boolean;
+  /** true：工作台右栏独立团队页形态（自带中文页头与主新建按钮、导入默认折叠、列表卡内不重复底部新建行）。 */
+  pageMode?: boolean;
 }) {
   const { colors } = theme;
   const toast = useToast();
@@ -66,6 +68,7 @@ export function TeamsSection({ theme, client, bots, canImportPack }: {
   // F31 团队包导入（requires F12；服务端 fail-closed）
   const [importJson, setImportJson] = useState("");
   const [importing, setImporting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const leadOptions = useMemo<PickerOption[]>(() => {
     const options = candidates.map((bot) => ({ value: bot.id, label: bot.label, note: bot.id }));
     // T2：现任 lead（可能已归档）保留为可选项——否则含归档 lead 的团队无从替换 lead。
@@ -227,51 +230,85 @@ export function TeamsSection({ theme, client, bots, canImportPack }: {
     [],
   );
 
+  const importCard = (
+    <SettingsCard>
+      <View style={{ padding: 16, gap: 8 }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t("teams.import.title")}</Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("teams.import.info")}</Text>
+        <TextAreaField
+          colors={colors}
+          label={t("teams.import.label")}
+          value={importJson}
+          onChangeText={setImportJson}
+          minHeight={120}
+          monospace
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder={t("teams.import.placeholder")}
+          editable={!importing}
+        />
+        <SheetActions>
+          <Button
+            colors={colors}
+            variant="outline"
+            label={importing ? t("teams.import.busy") : t("teams.import.action")}
+            loading={importing}
+            disabled={importing || !importJson.trim()}
+            onPress={() => void importPack()}
+          />
+        </SheetActions>
+      </View>
+    </SettingsCard>
+  );
+
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t("teams.title")}</Text>
+    <View style={{ gap: pageMode ? 12 : 6 }}>
+      {pageMode ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text style={{ color: colors.foreground, fontSize: 20, fontWeight: "700" }}>{t("bots.workspace.teams")}</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("teams.page.subtitle")}</Text>
+          </View>
+          <Button colors={colors} label={t("teams.add")} icon="Plus" variant="default" disabled={busy} onPress={openCreate} />
+        </View>
+      ) : (
+        <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t("teams.title")}</Text>
+      )}
       {teamsPoll.error ? <Text style={{ color: colors.statusDanger, fontSize: 13 }}>{fmt(t("teams.list.error"), { message: teamsPoll.error })}</Text> : null}
       {teamsPoll.loading ? <Loading /> : null}
       <SettingsCard>
-        {sorted.length === 0 && !teamsPoll.loading ? <View style={{ padding: 16 }}><Text style={{ fontSize: ui(14), color: colors.foregroundMuted }}>{t("teams.empty")}</Text></View> : null}
+        {sorted.length === 0 && !teamsPoll.loading ? (
+          <View style={pageMode ? { paddingVertical: 28, paddingHorizontal: 16, alignItems: "center" } : { padding: 16 }}>
+            <Text style={{ fontSize: pageMode ? ui(13) : ui(14), color: colors.foregroundMuted, textAlign: pageMode ? "center" : "left" }}>{t("teams.empty")}</Text>
+          </View>
+        ) : null}
         {sorted.map((team) => (
           <TeamRow key={team.id} colors={colors} team={team} bots={bots} disabled={busy} onEdit={openEdit} onArchive={archive} />
         ))}
-        <View style={{ paddingHorizontal: 16, paddingVertical: 16, gap: 8 }}>
-          <SheetActions>
-            <Button colors={colors} label={t("teams.add")} icon="Plus" variant="outline" disabled={busy} onPress={openCreate} />
-          </SheetActions>
-        </View>
+        {!pageMode ? (
+          <View style={{ paddingHorizontal: 16, paddingVertical: 16, gap: 8 }}>
+            <SheetActions>
+              <Button colors={colors} label={t("teams.add")} icon="Plus" variant="outline" disabled={busy} onPress={openCreate} />
+            </SheetActions>
+          </View>
+        ) : null}
       </SettingsCard>
       {canImportPack ? (
-      <SettingsCard>
-        <View style={{ padding: 16, gap: 8 }}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{t("teams.import.title")}</Text>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("teams.import.info")}</Text>
-          <TextAreaField
-            colors={colors}
-            label={t("teams.import.label")}
-            value={importJson}
-            onChangeText={setImportJson}
-            minHeight={120}
-            monospace
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={t("teams.import.placeholder")}
-            editable={!importing}
-          />
-          <SheetActions>
-            <Button
-              colors={colors}
-              variant="outline"
-              label={importing ? t("teams.import.busy") : t("teams.import.action")}
-              loading={importing}
-              disabled={importing || !importJson.trim()}
-              onPress={() => void importPack()}
-            />
-          </SheetActions>
-        </View>
-      </SettingsCard>
+        pageMode ? (
+          <View style={{ gap: 8 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: importOpen }}
+              onPress={() => setImportOpen((v) => !v)}
+              style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, borderRadius: 8 }}
+            >
+              <Icon name="Package" size={15} color={colors.foregroundMuted} />
+              <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{t("teams.import.title")}</Text>
+              <Icon name={importOpen ? "ChevronUp" : "ChevronDown"} size={15} color={colors.foregroundMuted} />
+            </Pressable>
+            {importOpen ? importCard : null}
+          </View>
+        ) : importCard
       ) : null}
       <Modal open={form !== null} onOpenChange={(open) => { if (!open) closeForm(); }} title={form?.create === true ? t("teams.addTitle") : t("teams.editTitle")}>
         <Modal.Content>

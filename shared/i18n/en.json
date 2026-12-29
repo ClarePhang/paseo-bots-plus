@@ -80,7 +80,7 @@
   "bots.label.modeId": "modeId",
   "bots.label.model": "model",
   "bots.label.primaryChat": "Primary chat",
-  "bots.label.provider": "provider",
+  "bots.label.provider": "Provider",
   "bots.label.revision": "revision",
   "bots.label.routineChat": "Routine chat",
   "bots.label.thinking": "thinking",
@@ -89,8 +89,8 @@
   "bots.pending.count": "Approvals · {count}",
   "bots.problem.archived": "This bot is archived.",
   "bots.problem.circuit": "Circuit breaker {state}: routines tripped after consecutive failures; handle the failure cause first.",
-  "bots.problem.noPrimaryChat": "Primary chat not provisioned: chat entry is unavailable.",
-  "bots.problem.noWorkspace": "Not provisioned: workspace is missing — run bots.send in an agent to provision.",
+  "bots.problem.noPrimaryChat": "Main chat not created yet: it is created automatically on the first bots.send message to this bot.",
+  "bots.problem.noWorkspace": "Workspace not provisioned yet: it is created automatically on the first bots.send message to this bot.",
   "bots.problem.none": "doctor mapping: no issues.",
   "bots.problem.unmetRequires": "Missing requires: {deps} (see the Flags section).",
   "bots.routine.off": "off",
@@ -732,7 +732,7 @@
   "sidebar.settings.pinnedOpen": "Sidebar pinned bots open in",
   "sidebar.settings.openDetail": "Bot detail",
   "sidebar.settings.openChat": "Native main chat",
-  "sidebar.settings.pinnedList": "Pin bots to sidebar",
+  "sidebar.settings.pinnedList": "Pinned to sidebar",
   "sidebar.settings.pinFull": "Up to 8 bots can be pinned to the sidebar",
   "sidebar.settings.pinThis": "Pin this bot to sidebar",
   "sidebar.settings.unpinBot": "Unpin from sidebar",
@@ -764,5 +764,8 @@
   "bots.workspace.expandList": "Expand bot list",
   "bots.workspace.teams": "Teams",
   "bots.workspace.teamsOffBody": "Teams require F24 (Teams/Chief-of-Staff); F24 or its prerequisite F33 (tool injection) is not active yet. Review and enable them in Flags settings.",
-  "bots.command.newBot": "Bots+ New bot"
+  "bots.command.newBot": "Bots+ New bot",
+  "presets.new.provider.placeholder": "Select a provider…",
+  "settings.general.defaultsTitle": "New bot defaults",
+  "teams.page.subtitle": "Manage teams and members. Create and edit open in a dialog."
 }

@@ -249,12 +249,13 @@ export function useModelCatalog(): ModelCatalog {
   return catalog;
 }
 
-function IconBoxButton({ theme, icon, label, onPress, badge }: { theme: PluginScreenProps["theme"]; icon: string; label: string; onPress(): void; badge?: boolean }) {
+function IconBoxButton({ theme, icon, label, onPress, badge, selected }: { theme: PluginScreenProps["theme"]; icon: string; label: string; onPress(): void; badge?: boolean; selected?: boolean }) {
   const { hovered, hoverProps } = useHover();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={selected !== undefined ? { selected } : undefined}
       onPress={onPress}
       {...hoverProps}
       style={({ pressed }) => ({
@@ -263,10 +264,10 @@ function IconBoxButton({ theme, icon, label, onPress, badge }: { theme: PluginSc
         borderRadius: 8,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
+        backgroundColor: selected ? nativeTokens(theme.colors).surfaceSidebarSelected : hovered || pressed ? theme.colors.surface1 : "transparent",
       })}
     >
-      <Icon name={icon} size={16} color={theme.colors.foregroundMuted} />
+      <Icon name={icon} size={16} color={selected ? theme.colors.foreground : theme.colors.foregroundMuted} />
       {badge ? <View style={{ position: "absolute", top: 4, right: 4, width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.statusWarning }} /> : null}
     </Pressable>
   );
@@ -375,10 +376,14 @@ function BotOverviewDashboard({ theme, list, pinnedBots, pendingCount, onSelectB
           <Text style={{ color: pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foreground, fontSize: 26, fontWeight: "700" }}>{pendingCount}</Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("screen.approvals.title")}</Text>
         </Pressable>
-        <View style={{ flex: 1, minWidth: 150, backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 4 }}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onOpenDoctor}
+          style={({ pressed }) => ({ flex: 1, minWidth: 150, backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 4, opacity: pressed ? 0.8 : 1 })}
+        >
           <Text style={{ color: summary.unmetBotCount > 0 ? theme.colors.statusWarning : theme.colors.foreground, fontSize: 26, fontWeight: "700" }}>{summary.unmetBotCount}</Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.workspace.statUnmet")}</Text>
-        </View>
+        </Pressable>
       </View>
       <View style={{ gap: 8 }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{t("bots.workspace.quickActions")}</Text>
@@ -551,6 +556,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
             {listCollapsed ? (
               <View style={{ width: WORKSPACE_RAIL_WIDTH, backgroundColor: tokens.surfaceSidebar, borderRightWidth: 1, borderRightColor: theme.colors.border, alignItems: "center", paddingTop: 8, paddingBottom: 8, gap: 6 }}>
                 <IconBoxButton theme={theme} icon="ChevronsRight" label={t("bots.workspace.expandList")} onPress={() => void uiCommit((v) => ({ ...v, workspaceListCollapsed: false }))} />
+                <IconBoxButton theme={theme} icon="LayoutGrid" label={t("bots.workspace.overview")} selected={selectedBotId === null && paneTab === "overview"} onPress={showOverview} />
                 <IconBoxButton theme={theme} icon="Plus" label={t("presets.new.title")} onPress={() => setCreating(true)} />
                 <ScrollView style={{ flex: 1, width: "100%" }} contentContainerStyle={{ alignItems: "center", gap: 6, paddingVertical: 4 }}>
                   {railBots.map((bot) => (
@@ -589,16 +595,6 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingBottom: 6 }}>
                   <Button colors={theme.colors} size="xs" variant={selectedBotId === null && paneTab === "overview" ? "default" : "ghost"} icon="LayoutGrid" label={t("bots.workspace.overview")} onPress={showOverview} />
                   <Button colors={theme.colors} size="xs" variant={selectedBotId === null && paneTab === "teams" ? "default" : "ghost"} icon="Users" label={t("bots.workspace.teams")} onPress={showTeamsView} />
-                  {totalArchived > 0 ? (
-                    <Button
-                      colors={theme.colors}
-                      size="xs"
-                      variant={showArchived ? "secondary" : "ghost"}
-                      icon="Archive"
-                      label={showArchived ? fmt(t("bots.archived.hideCount"), { count: hiddenArchived }) : fmt(t("bots.archived.showCount"), { count: totalArchived })}
-                      onPress={() => setShowArchived((v) => !v)}
-                    />
-                  ) : null}
                 </View>
                 {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12, paddingHorizontal: 12 }}>{bots.error}</Text> : null}
                 <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 8, paddingTop: 4, paddingBottom: 12, gap: 6 }}>
@@ -631,6 +627,19 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                       />
                     );
                   })}
+                  {totalArchived > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: showArchived }}
+                      onPress={() => setShowArchived((v) => !v)}
+                      style={({ pressed }) => ({ minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 8, borderRadius: 8, backgroundColor: pressed ? theme.colors.surface1 : "transparent" })}
+                    >
+                      <Icon name="Archive" size={13} color={theme.colors.foregroundMuted} />
+                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+                        {showArchived ? fmt(t("bots.archived.hideCount"), { count: hiddenArchived }) : fmt(t("bots.archived.showCount"), { count: totalArchived })}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </ScrollView>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 8, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
                   <Pressable
@@ -658,12 +667,11 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                   navigation={navigation}
                   client={client}
                   embedded
-                  onShowOverview={showOverview}
                 />
               ) : resolveWorkspaceRightPane(selectedBotId, paneTab) === "teams" ? (
                 f24On ? (
-                  <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-                    <TeamsSection theme={theme} client={client} bots={list} canImportPack={f31On} />
+                  <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: 20, gap: 12 }}>
+                    <TeamsSection theme={theme} client={client} bots={list} canImportPack={f31On} pageMode />
                   </ScrollView>
                 ) : (
                   <View style={{ flex: 1, backgroundColor: theme.colors.surface0, alignItems: "center", justifyContent: "center", padding: 24 }}>
@@ -812,6 +820,7 @@ function NewBotSheet({ theme, client, settings, onClose, onCreated }: {
   const [draft, setDraft] = useState<NewBotDraft>(blankNewBotDraft);
   const [baseDraft, setBaseDraft] = useState<NewBotDraft>(blankNewBotDraft);
   const [seeded, setSeeded] = useState(false);
+  const [touched, setTouched] = useState({ id: false, name: false, provider: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const presets = settings.status === "ready" ? settings.values.presets : [];
@@ -886,35 +895,48 @@ function NewBotSheet({ theme, client, settings, onClose, onCreated }: {
               </View>
             )}
           </View>
-          <InputField
-            colors={colors}
-            label={t("presets.new.id")}
-            hint={t("presets.new.id.hint")}
-            error={draft.id.trim().length > 0 ? botIdError(draft.id) : null}
-            initialValue={draft.id}
-            onChangeText={(id) => setDraft((d) => ({ ...d, id }))}
-            disabled={busy}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <InputField
-            colors={colors}
-            label={t("presets.new.name")}
-            error={draft.name.trim().length === 0 ? t("presets.new.name.required") : null}
-            initialValue={draft.name}
-            onChangeText={(name) => setDraft((d) => ({ ...d, name }))}
-            disabled={busy}
-          />
-          <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
-            <SettingsSelect
-              label={t("bots.label.provider")}
-              hint={catalog.loading ? t("presets.new.provider.loading") : catalog.providers.length === 0 ? (catalog.error ?? t("presets.new.provider.empty")) : undefined}
-              value={draft.provider}
-              options={catalog.providers.map((entry) => ({ label: entry.label, value: entry.id }))}
-              onValueChange={(provider) => setDraft((d) => ({ ...d, provider }))}
-              disabled={busy || catalog.loading || catalog.providers.length === 0}
-            />
-          </View>
+          {!seeded ? (
+            <Loading />
+          ) : (
+            <>
+              <InputField
+                colors={colors}
+                label={t("presets.new.id")}
+                hint={t("presets.new.id.hint")}
+                error={touched.id ? botIdError(draft.id) : null}
+                initialValue={draft.id}
+                onChangeText={(id) => setDraft((d) => ({ ...d, id }))}
+                onBlur={() => setTouched((t) => ({ ...t, id: true }))}
+                disabled={busy}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <InputField
+                key={`name-${draft.presetId ?? "none"}`}
+                colors={colors}
+                label={t("presets.new.name")}
+                error={touched.name && draft.name.trim().length === 0 ? t("presets.new.name.required") : null}
+                initialValue={draft.name}
+                onChangeText={(name) => setDraft((d) => ({ ...d, name }))}
+                onBlur={() => setTouched((t) => ({ ...t, name: true }))}
+                disabled={busy}
+              />
+              <View style={{ paddingTop: 4 }}>
+                <SettingsSelect
+                  label={t("bots.label.provider")}
+                  hint={catalog.loading ? t("presets.new.provider.loading") : catalog.providers.length === 0 ? (catalog.error ?? t("presets.new.provider.empty")) : undefined}
+                  error={touched.provider && draft.provider.trim().length === 0 ? t("presets.new.provider.required") : null}
+                  value={draft.provider}
+                  options={[{ label: t("presets.new.provider.placeholder"), value: "" }, ...catalog.providers.map((entry) => ({ label: entry.label, value: entry.id }))]}
+                  onValueChange={(provider) => {
+                    setTouched((t) => ({ ...t, provider: true }));
+                    setDraft((d) => ({ ...d, provider }));
+                  }}
+                  disabled={busy || catalog.loading || catalog.providers.length === 0}
+                />
+              </View>
+            </>
+          )}
           {error !== null ? <View style={{ paddingHorizontal: 16 }}><Alert colors={colors} variant="error" description={error} /></View> : null}
           <View style={{ paddingHorizontal: 16, paddingVertical: 16 }}>
             <SheetFooter>
@@ -1501,7 +1523,7 @@ function DetailSectionRow({
   );
 }
 
-export function BotDetailScreen({ theme, layout, params, navigation, client, embedded = false, onShowOverview }: PluginScreenProps & { client: PluginClientContext; embedded?: boolean; onShowOverview?: () => void }) {
+export function BotDetailScreen({ theme, layout, params, navigation, client, embedded = false }: PluginScreenProps & { client: PluginClientContext; embedded?: boolean }) {
   const botId = params.botId ?? "";
   const detail = useRpcPoll(client, botsGetRpc, { id: botId }, pollMs);
   // SDK RpcOutput 是 z.input 侧（default 字段可选）；服务端 output 校验后实发全量——边界处按 output 断言。
@@ -1516,8 +1538,9 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
   const presets = usePresetsSettings();
   const [query, setQuery] = useState("");
   const [openSectionId, setOpenSectionId] = useState<string | null>(() =>
-    typeof params.section === "string" && params.section ? params.section : null,
+    typeof params.section === "string" && params.section ? params.section : embedded ? "basic" : null,
   );
+  const [bodyWidth, setBodyWidth] = useState(0);
   useEffect(() => {
     if (typeof params.section === "string" && params.section) setOpenSectionId(params.section);
   }, [params.section]);
@@ -1823,12 +1846,38 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
   const visible = filterDetailSections(sections, query);
   const openSection = openSectionId !== null ? sections.find((s) => s.id === openSectionId) ?? null : null;
   const groupLabelKey = (groupId: SectionGroup): string => GROUPS.find((g) => g.id === groupId)?.labelKey ?? "bots.group.bot";
+  const twoCol = embedded && bodyWidth >= 720;
+
+  function renderSectionRows(items: SectionSpec[], hintFor: (sec: SectionSpec) => string | undefined) {
+    if (twoCol) {
+      return (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+          {items.map((sec) => (
+            <View key={sec.id} style={{ flexGrow: 1, flexBasis: 280, borderRadius: 12, backgroundColor: theme.colors.surface1, overflow: "hidden" }}>
+              <DetailSectionRow theme={theme} icon={detailSectionIcon(sec.id)} title={sec.title} hint={hintFor(sec)} onPress={() => setOpenSectionId(sec.id)} last />
+            </View>
+          ))}
+        </View>
+      );
+    }
+    return (
+      <SettingsCard>
+        {items.map((sec, idx) => (
+          <DetailSectionRow theme={theme} key={sec.id} icon={detailSectionIcon(sec.id)} title={sec.title} hint={hintFor(sec)} onPress={() => setOpenSectionId(sec.id)} last={idx === items.length - 1} />
+        ))}
+      </SettingsCard>
+    );
+  }
 
   // MenuProvider 挂载（U 批 P0-1）：PlaybookRow/RoutineRow 的 KebabButton 走 useMenu()。
-  // 批 D 两级导航（上游 BotPanel 形态）：默认分组行卡片列表；点行只挂载该单个分区，顶部带返回按钮。
+  // 独立页为分组行卡片列表；工作台嵌入态默认直达 basic 分区，目录在宽右栏双列展示。
   return (
     <MenuProvider colors={theme.colors} compact={layout.compact}>
-      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: embedded ? 16 : layout.compact ? 12 : 20, gap: 10 }}>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+        contentContainerStyle={{ padding: embedded ? 16 : layout.compact ? 12 : 20, gap: 10 }}
+        onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && w !== bodyWidth) setBodyWidth(w); }}
+      >
         {detail.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{detail.error}</Text> : null}
         {detail.loading ? <Loading /> : null}
         {bot && openSection ? (
@@ -1852,9 +1901,11 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
         ) : null}
         {bot && !openSection ? (
           <>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Avatar avatar={bot.avatar} size={44} dark={nativeTokens(theme.colors).dark} />
-              <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700", flexShrink: 1 }}>{bot.title || bot.name}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <Avatar avatar={bot.avatar} size={44} dark={nativeTokens(theme.colors).dark} />
+                <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700", flexShrink: 1 }}>{bot.title || bot.name}</Text>
+              </View>
               <KebabButton
                 colors={theme.colors}
                 label={t("presets.menu.a11y")}
@@ -1868,14 +1919,9 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
                 }
               />
             </View>
-            {embedded ? (
+            {embedded && canOpenAgent && bot.primaryChatId ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {canOpenAgent && bot.primaryChatId ? (
-                  <Button colors={theme.colors} size="sm" variant="default" icon="MessageSquare" label={t("bots.chat.openPrimary")} onPress={() => navigation?.openAgent({ agentId: bot.primaryChatId! })} />
-                ) : null}
-                {onShowOverview ? (
-                  <Button colors={theme.colors} size="sm" variant="outline" icon="LayoutGrid" label={t("bots.workspace.overview")} onPress={onShowOverview} />
-                ) : null}
+                <Button colors={theme.colors} size="sm" variant="default" icon="MessageSquare" label={t("bots.chat.openPrimary")} onPress={() => navigation?.openAgent({ agentId: bot.primaryChatId! })} />
               </View>
             ) : null}
             <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 6 }}>
@@ -1898,19 +1944,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
                   {t("bots.detail.searchEmpty")}
                 </Text>
               ) : (
-                <SettingsCard>
-                  {visible.map((sec, idx) => (
-                    <DetailSectionRow
-                      key={sec.id}
-                      theme={theme}
-                      icon={detailSectionIcon(sec.id)}
-                      title={sec.title}
-                      hint={t(groupLabelKey(sec.group))}
-                      onPress={() => setOpenSectionId(sec.id)}
-                      last={idx === visible.length - 1}
-                    />
-                  ))}
-                </SettingsCard>
+                renderSectionRows(visible, (sec) => t(groupLabelKey(sec.group)))
               )
             ) : (
               GROUPS.map(({ id: groupId, labelKey }) => {
@@ -1921,19 +1955,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
                     <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5, paddingHorizontal: 4 }}>
                       {t(labelKey)}
                     </Text>
-                    <SettingsCard>
-                      {groupSections.map((sec, idx) => (
-                        <DetailSectionRow
-                          key={sec.id}
-                          theme={theme}
-                          icon={detailSectionIcon(sec.id)}
-                          title={sec.title}
-                          hint={sec.id === "basic" ? `${bot.provider} · ${bot.model ?? t("common.value.default")}` : undefined}
-                          onPress={() => setOpenSectionId(sec.id)}
-                          last={idx === groupSections.length - 1}
-                        />
-                      ))}
-                    </SettingsCard>
+                    {renderSectionRows(groupSections, (sec) => (sec.id === "basic" ? `${bot.provider} · ${bot.model ?? t("common.value.default")}` : undefined))}
                   </View>
                 );
               })
