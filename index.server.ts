@@ -478,8 +478,8 @@ export default function contribute(server: PluginServerContext) {
     return { bot };
   });
 
-  server.handle(botsArchiveRpc, async ({ id }) => {
-    const ok = await auditMutation("bots.archive", { botId: id }, async () => archiveBot(registryDir, id));
+  server.handle(botsArchiveRpc, async ({ id, archived }) => {
+    const ok = await auditMutation("bots.archive", { botId: id, archived }, async () => archiveBot(registryDir, id, archived));
     syncImTargetsSafe("bots.archive");
     return { ok };
   });
@@ -558,9 +558,9 @@ export default function contribute(server: PluginServerContext) {
     return { team: updated };
   });
 
-  server.handle(teamsArchiveRpc, async ({ id }) => {
+  server.handle(teamsArchiveRpc, async ({ id, archived }) => {
     if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
-    const ok = await auditMutation("teams.archive", { teamId: id }, async () => archiveTeam(dataRoot, id));
+    const ok = await auditMutation("teams.archive", { teamId: id, archived }, async () => archiveTeam(dataRoot, id, archived));
     return { ok };
   });
 

@@ -145,3 +145,29 @@ test("归档递增 revision，且归档后拒绝更新（M5）", async () => {
   assert.equal(after.bot.archived, true);
   await assert.rejects(() => updateBot(dir, { id: created.id, name: "x" }, after.bot.revision), /已归档/);
 });
+
+test("可逆归档：archiveBot 支持恢复归档并恢复可编辑、目标态幂等不空涨 revision、契约 archived 默认 true", async () => {
+  const { botsArchiveRpc } = await import("../shared/contracts.ts");
+  assert.equal(botsArchiveRpc.input.parse({ id: "b1" }).archived, true, "不传 archived 默认 true 向后兼容");
+  assert.equal(botsArchiveRpc.input.parse({ id: "b1", archived: false }).archived, false);
+  assert.throws(() => botsArchiveRpc.input.parse({ id: "b1", archived: false, extra: 1 }), "strict 拒未知字段");
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bp-unarch-"));
+  const created = await createBot(dir, botInput());
+  assert.equal(await archiveBot(dir, created.id, true), true);
+  const arch = (await getBot(dir, created.id, {}))!.bot;
+  assert.equal(arch.archived, true);
+  assert.equal(arch.revision, created.revision + 1);
+  await assert.rejects(() => updateBot(dir, { id: created.id, name: "x" }, arch.revision), /已归档/);
+
+  assert.equal(await archiveBot(dir, created.id, false), true, "恢复归档返回 true");
+  const restored = (await getBot(dir, created.id, {}))!.bot;
+  assert.equal(restored.archived, false);
+  assert.equal(restored.revision, arch.revision + 1, "恢复也递增 revision");
+  assert.equal(await archiveBot(dir, created.id, false), true, "已未归档再恢复幂等返回 true");
+  assert.equal((await getBot(dir, created.id, {}))!.bot.revision, restored.revision, "幂等不写盘不涨 revision");
+
+  const updated = await updateBot(dir, { id: created.id, name: "恢复后改名" }, restored.revision);
+  assert.equal(updated.name, "恢复后改名", "恢复后可正常 update");
+  assert.equal(await archiveBot(dir, "ghost-bot", false), false, "不存在 bot 返回 false");
+});

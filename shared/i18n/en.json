@@ -767,5 +767,16 @@
   "bots.command.newBot": "Bots+ New bot",
   "presets.new.provider.placeholder": "Select a provider…",
   "settings.general.defaultsTitle": "New bot defaults",
-  "teams.page.subtitle": "Manage teams and members. Create and edit open in a dialog."
+  "teams.page.subtitle": "Manage teams and members. Create and edit open in a dialog.",
+  "bots.archive.action": "Archive bot",
+  "bots.unarchive.action": "Restore bot",
+  "bots.archive.confirm.title": "Archive bot?",
+  "bots.archive.confirm.body": "\"{name}\" will be hidden and unpinned. Restore it anytime from Show archived; chats and audit records are kept.",
+  "bots.archive.toast": "Archived {name}",
+  "bots.unarchive.toast": "Restored {name}",
+  "teams.unarchive.action": "Restore team",
+  "teams.unarchive.toast": "Restored team {name}",
+  "teams.archived.showCount": "Show archived teams ({count})",
+  "teams.archived.hide": "Hide archived teams",
+  "teams.allArchivedHidden": "All teams are archived (use the button below to view or restore)"
 }

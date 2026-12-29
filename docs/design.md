@@ -606,3 +606,17 @@ $BOTS_PLUS_DIR/
 - **设置中心（`BotsPlusSettingsHub`）**：标题单源 `settings.hub.title`（`Bots+ 设置` / `Bots+ Settings`，宿主 Settings 菜单、`bots-plus-settings-screen` 顶部标题与各处齿轮按钮 label 统一；左竖导航内**不再重复渲染一行标题**，导航首项 `paddingTop: 16` 与右侧内容首行顶对齐）。`isVerticalHubNav`（阈值 600px）为真时改左侧竖排导航列（176px，6 个带图标 Tab 行）+ 右内容区；「常规」Tab 为「新建 bot 默认值」分组标题 + provider/preset 卡片 + 圆角说明卡。命令中心有 `bots-plus-open-settings` 直达常规 Tab。
 - **侧栏齿轮弹窗职责**：`pinnedOpen`（「侧栏置顶 bot 点击打开」）只在侧栏齿轮弹窗编辑；pin 列表用 `SettingsCard` + `SettingsSwitch` 开关行（label「已固定到左侧栏 (n/8)」），底部仅保留一个「Bots+ 设置」outline 出口按钮（**不放新建 bot 主按钮**，避免喧宾夺主）。
 - **共享 `KebabButton`（`client/controls/controls.tsx`）**：固定 `minWidth: 32, minHeight: 32` + `hitSlop={6}`（视觉 32px、热区 44px），图标 `size={16}`，避免原 22px 小按钮在标题旁像标点冒号且与 pin 热区过近；5 处调用方（bot 行、bot 详情、例行行、剧本行、team 行）props 契约不变。
+
+### 3.18 Bot / Team 可逆归档（2026-12-29）
+
+> 不做物理硬删除：审计哈希链、记忆日志与宿主聊天 agent 全部保留；归档恢复后 bot/team id 可继续原样使用（解决旧单向归档永久占死同名 id、归档 team 僵尸行点不开的问题）。
+
+- **契约（法数不变 46，向后兼容）**：`bots.archive` 与 `teams.archive` 入参由 `idInput` 扩为 `z.object({ id, archived: z.boolean().default(true) }).strict()`——旧调用方只传 `{ id }` 行为与默认值完全不变，仍为插件自身 RPC（非 `bots-contract.ts` 跨插件文件契约，无需 paseo-im 联动）。
+- **服务端状态机**：
+  - `archiveBot(registryDir, id, archived = true)`：`archived=true` 置 `archived` 与 `pinned=false`；`archived=false` 清 `archived`（不走 `updateBot` 的「已归档拒改」限制）；仅当目标态未成立时写盘并递增 `revision`，幂等返回 `true` 不空涨 revision。handler 经 `auditMutation("bots.archive", { botId, archived }, ...)` 审计先行并调 `syncImTargetsSafe`。
+  - `archiveTeam(dataRoot, id, archived = true)`：归档分支保持原有幂等 `false` 语义；恢复分支（`archived=false`）在已未归档时幂等返回 `false`，否则在串行锁内**先跑 `assertRosterAgainstRegistry`（成员须仍存在且未归档）与 `assertMemberUniqueness`（成员未被其它活跃 team 占用）**，通过后才写 `archivedAt=null` 并 `revision+1`（失败零落盘）。F24 门控保持两向均生效。
+- **UI 入口与收尾**：
+  - Bot 归档/恢复：左列 `BotRowCard` kebab（窄屏/分栏共用 `rowMenu`）与详情头部 kebab 均有「归档 bot / 恢复 bot」（已归档行菜单隐藏 pin 项）；归档弹 destructive 确认（文案明示可恢复与聊天保留），恢复无需确认；成功后刷新列表/详情、清理 device `pinnedBots` 中该 id、若当前选中行被隐藏则切回概览。
+  - **菜单上下文（关键）**：`bots` 与 `bot-detail` 的 `MenuProvider` 挂在 `index.client.tsx` 的 screen 注册外层，组件内部不再自包 `MenuProvider`——保证屏幕本体的 `useMenu()` 与子行读同一 context（否则本体读到 `createContext` 默认空函数导致 kebab 点击无响应）。
+  - 侧栏自清理：`BotsPlusSidebarItem` 在 `bots.list` 已成功拉取后自动从 device `pinnedBots` 剔除已归档/不存在的 id（防其它入口归档导致 `n/8` 名额被死 id 占用；冷启动未拉到时不清）。
+  - Team 列表：默认只渲染未归档 team，底部放「显示已归档团队 (n) / 隐藏已归档团队」开关；已归档 team 菜单只给「恢复团队」（编辑仍服务端拒改故不提供），恢复失败由 toast 显示服务端冲突原因。

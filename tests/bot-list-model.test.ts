@@ -52,4 +52,7 @@ test("主页紧凑门禁：行按钮为主 Pressable 的兄弟节点且带 pin/�
 
   const entry = readFileSync(path.join(root, "index.client.tsx"), "utf8");
   assert.ok(entry.includes('id: "bots-plus-new-bot"') && entry.includes('id: "bots-plus-open-settings"'), "命令中心缺新建 bot 或设置直达项");
+  // 防回归：useMenu 在屏幕组件体内调用时，MenuProvider 必须由外层包裹，不能由屏幕自己返回内层（否则读到默认 no-op context）
+  assert.ok(!bs.includes("<MenuProvider"), "屏幕组件内部不应再自包 MenuProvider（会把本体的 useMenu 留在默认空 context）");
+  assert.ok((entry.match(/<MenuProvider/g) ?? []).length === 2, "bots 与 bot-detail 两个 screen 应在注册外层各挂 1 个 MenuProvider");
 });

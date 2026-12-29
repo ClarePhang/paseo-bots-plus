@@ -120,12 +120,22 @@ export async function updateTeam(dataRoot: string, patch: Partial<Omit<Team, "id
   });
 }
 
-export async function archiveTeam(dataRoot: string, id: string): Promise<boolean> {
+/** 归档（archived=true，幂等 false）或恢复归档（archived=false，幂等 false；恢复前重校成员名册与跨团队唯一占位）。 */
+export async function archiveTeam(dataRoot: string, id: string, archived = true): Promise<boolean> {
   return serialized(dataRoot, async () => {
     const file = await readTeams(dataRoot);
     const current = findTeam(file, id);
-    if (!current || current.archivedAt !== null) return false;
-    const next: Team = { ...current, archivedAt: nowIso(), updatedAt: nowIso() };
+    if (!current) return false;
+    if (archived) {
+      if (current.archivedAt !== null) return false;
+      const next: Team = { ...current, archivedAt: nowIso(), updatedAt: nowIso() };
+      await writeJsonAtomic(teamsFile(dataRoot), { schemaVersion: 1, teams: file.teams.map((t) => (t.id === id ? next : t)) });
+      return true;
+    }
+    if (current.archivedAt === null) return false;
+    await assertRosterAgainstRegistry(dataRoot, id, current);
+    assertMemberUniqueness(file, id, current.memberIds);
+    const next: Team = { ...current, archivedAt: null, revision: current.revision + 1, updatedAt: nowIso() };
     await writeJsonAtomic(teamsFile(dataRoot), { schemaVersion: 1, teams: file.teams.map((t) => (t.id === id ? next : t)) });
     return true;
   });

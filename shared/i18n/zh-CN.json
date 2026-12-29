@@ -767,5 +767,16 @@
   "bots.command.newBot": "Bots+ 新建 bot",
   "presets.new.provider.placeholder": "请选择 Provider…",
   "settings.general.defaultsTitle": "新建 bot 默认值",
-  "teams.page.subtitle": "管理团队与成员配置；新建和编辑在弹窗中完成。"
+  "teams.page.subtitle": "管理团队与成员配置；新建和编辑在弹窗中完成。",
+  "bots.archive.action": "归档 bot",
+  "bots.unarchive.action": "恢复 bot",
+  "bots.archive.confirm.title": "归档 bot？",
+  "bots.archive.confirm.body": "「{name}」归档后将从默认列表隐藏并取消置顶；可随时在「显示已归档」中恢复，聊天与审计记录保留。",
+  "bots.archive.toast": "已归档 {name}",
+  "bots.unarchive.toast": "已恢复 {name}",
+  "teams.unarchive.action": "恢复团队",
+  "teams.unarchive.toast": "已恢复团队 {name}",
+  "teams.archived.showCount": "显示已归档团队 ({count})",
+  "teams.archived.hide": "隐藏已归档团队",
+  "teams.allArchivedHidden": "团队均已归档（点下方按钮查看或恢复）"
 }

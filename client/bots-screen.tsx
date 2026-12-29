@@ -8,6 +8,7 @@ import type { PaseoProviderSnapshotResult } from "./host-types.ts";
 import {
   approvalsPendingRpc,
   auditTailRpc,
+  botsArchiveRpc,
   botsCreateRpc,
   botsGetRpc,
   botsListRpc,
@@ -63,7 +64,7 @@ import {
 } from "./editors/index.ts";
 import { Avatar } from "./avatar.tsx";
 import { TeamsSection } from "./teams-editor.tsx";
-import { Alert, Button, FormTextArea, InputField, KebabButton, MenuProvider, RowText, SearchField, SheetActions, SheetFooter, StatusBadge, useMenu } from "./controls/index.ts";
+import { Alert, Button, FormTextArea, InputField, KebabButton, RowText, SearchField, SheetActions, SheetFooter, StatusBadge, useMenu } from "./controls/index.ts";
 import { confirmDialog, errorText, MONO_FONT, MONO_PROPS, nativeTokens, useHover } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { usePresetsSettings, type PresetsSettingsState } from "./presets-settings.tsx";
@@ -517,6 +518,31 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
     else client.openScreen({ screenId: "bot-detail", params: { botId, title } });
   }
 
+  async function toggleBotArchive(bot: BotListRow) {
+    const displayName = bot.title || bot.name || bot.id;
+    if (!bot.archived) {
+      const ok = await confirmDialog({
+        title: t("bots.archive.confirm.title"),
+        message: fmt(t("bots.archive.confirm.body"), { name: displayName }),
+        confirmLabel: t("bots.archive.action"),
+        cancelLabel: t("editors.cancel"),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await client.rpc(botsArchiveRpc, { id: bot.id, archived: !bot.archived });
+      toast.show(fmt(bot.archived ? t("bots.unarchive.toast") : t("bots.archive.toast"), { name: displayName }), { variant: "success" });
+      if (!bot.archived && uiSettings.status === "ready" && uiSettings.values.pinnedBots.includes(bot.id)) {
+        await uiCommit((v) => ({ ...v, pinnedBots: v.pinnedBots.filter((id) => id !== bot.id) }));
+      }
+      if (!bot.archived && selectedBotId === bot.id) showOverview();
+      bots.refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  }
+
   function pressBot(botId: string) {
     const next = resolveBotRowPress({ split, botId });
     if (next.openStandaloneDetail) {
@@ -534,8 +560,14 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
       title: displayName,
       closeLabel: t("editors.menuClose"),
       entries: [
-        { label: pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis"), icon: "Pin", onSelect: () => void togglePin(bot.id) },
+        ...(bot.archived ? [] : [{ label: pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis"), icon: "Pin", onSelect: () => void togglePin(bot.id) }]),
         { label: t("presets.menu.save"), icon: "BookmarkPlus", onSelect: () => void saveRowPreset(bot.id) },
+        {
+          label: bot.archived ? t("bots.unarchive.action") : t("bots.archive.action"),
+          icon: bot.archived ? "RotateCcw" : "Archive",
+          destructive: !bot.archived,
+          onSelect: () => void toggleBotArchive(bot),
+        },
       ],
     });
 
@@ -550,7 +582,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
         if (w > 0 && w !== surfaceWidth) setSurfaceWidth(w);
       }}
     >
-      <MenuProvider colors={theme.colors} compact={layout.compact}>
+      <>
         {split ? (
           <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
             {listCollapsed ? (
@@ -796,7 +828,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
             ) : null}
           </ScrollView>
         )}
-      </MenuProvider>
+      </>
       {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} onCreated={handleBotCreated} /> : null}
     </View>
   );
@@ -1579,6 +1611,27 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     if (saved) toast.show(fmt(t("presets.save.toast"), { name: bot.name }), { variant: "success" });
   }
 
+  async function toggleDetailArchive() {
+    if (!bot) return;
+    if (!bot.archived) {
+      const ok = await confirmDialog({
+        title: t("bots.archive.confirm.title"),
+        message: fmt(t("bots.archive.confirm.body"), { name: bot.title || bot.name || bot.id }),
+        confirmLabel: t("bots.archive.action"),
+        cancelLabel: t("editors.cancel"),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await client.rpc(botsArchiveRpc, { id: bot.id, archived: !bot.archived });
+      toast.show(fmt(bot.archived ? t("bots.unarchive.toast") : t("bots.archive.toast"), { name: bot.title || bot.name }), { variant: "success" });
+      detail.refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  }
+
   const problems = useMemo(() => {
     if (!bot) return [];
     const rows: string[] = [];
@@ -1869,11 +1922,10 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     );
   }
 
-  // MenuProvider 挂载（U 批 P0-1）：PlaybookRow/RoutineRow 的 KebabButton 走 useMenu()。
+  // MenuProvider 由 index.client.tsx 在 screen 外层挂载（本组件体与子行共用同一 context）。
   // 独立页为分组行卡片列表；工作台嵌入态默认直达 basic 分区，目录在宽右栏双列展示。
   return (
-    <MenuProvider colors={theme.colors} compact={layout.compact}>
-      <ScrollView
+    <ScrollView
         style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
         contentContainerStyle={{ padding: embedded ? 16 : layout.compact ? 12 : 20, gap: 10 }}
         onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && w !== bodyWidth) setBodyWidth(w); }}
@@ -1914,7 +1966,15 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
                     anchor,
                     title: t("presets.menu.a11y"),
                     closeLabel: t("editors.menuClose"),
-                    entries: [{ label: t("presets.menu.save"), icon: "BookmarkPlus", onSelect: () => void saveAsPreset() }],
+                    entries: [
+                      { label: t("presets.menu.save"), icon: "BookmarkPlus", onSelect: () => void saveAsPreset() },
+                      {
+                        label: bot.archived ? t("bots.unarchive.action") : t("bots.archive.action"),
+                        icon: bot.archived ? "RotateCcw" : "Archive",
+                        destructive: !bot.archived,
+                        onSelect: () => void toggleDetailArchive(),
+                      },
+                    ],
                   })
                 }
               />
@@ -1963,6 +2023,5 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
           </>
         ) : null}
       </ScrollView>
-    </MenuProvider>
   );
 }

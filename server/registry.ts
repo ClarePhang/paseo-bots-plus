@@ -118,12 +118,13 @@ export async function deleteBotForRollback(registryDir: string, id: string): Pro
   await fs.rm(botFile(registryDir, id), { force: true });
 }
 
-export async function archiveBot(registryDir: string, id: string): Promise<boolean> {
+/** 归档（archived=true）或恢复归档（archived=false）：幂等（目标态已成立时不再写盘），状态变化递增 revision（M5 乐观锁）。 */
+export async function archiveBot(registryDir: string, id: string, archived = true): Promise<boolean> {
   assertSafeId(id, "bot id");
   const current = await readBot(registryDir, id);
   if (!current) return false;
-  // M5：归档也走 revision 递增（乐观锁不因归档漏检）
-  await writeBot(registryDir, { ...current, archived: true, pinned: false, revision: current.revision + 1, updatedAt: nowIso() });
+  if (current.archived === archived) return true;
+  await writeBot(registryDir, { ...current, archived, pinned: archived ? false : current.pinned, revision: current.revision + 1, updatedAt: nowIso() });
   return true;
 }
 

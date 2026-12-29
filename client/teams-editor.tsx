@@ -57,6 +57,9 @@ export function TeamsSection({ theme, client, bots, canImportPack, pageMode = fa
   // 实发全量——边界按 Team 断言（沿 BotDetailScreen 的 bot 边界惯例）。
   const teams = (teamsPoll.data?.teams ?? []) as Team[];
   const sorted = [...teams].sort((a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null) || a.id.localeCompare(b.id));
+  const [showArchived, setShowArchived] = useState(false);
+  const archivedTeamCount = sorted.filter((tm) => tm.archivedAt !== null).length;
+  const visibleTeams = showArchived ? sorted : sorted.filter((tm) => tm.archivedAt === null);
   // 未归档 bot：成员/lead 候选（roster fail-closed 的 UI 侧口径——归档 bot 不可入队）。
   const candidates = useMemo(
     () => bots.filter((bot) => !bot.archived).map((bot) => ({ id: bot.id, label: bot.title || bot.name || bot.id })),
@@ -201,6 +204,20 @@ export function TeamsSection({ theme, client, bots, canImportPack, pageMode = fa
     });
   }
 
+  async function unarchive(team: Team) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await client.rpc(teamsArchiveRpc, { id: team.id, archived: false });
+      toast.show(fmt(t("teams.unarchive.toast"), { name: team.name }), { variant: "success" });
+      teamsPoll.refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function importPack() {
     if (importing || !importJson.trim()) return;
     setImporting(true);
@@ -282,8 +299,11 @@ export function TeamsSection({ theme, client, bots, canImportPack, pageMode = fa
             <Text style={{ fontSize: pageMode ? ui(13) : ui(14), color: colors.foregroundMuted, textAlign: pageMode ? "center" : "left" }}>{t("teams.empty")}</Text>
           </View>
         ) : null}
-        {sorted.map((team) => (
-          <TeamRow key={team.id} colors={colors} team={team} bots={bots} disabled={busy} onEdit={openEdit} onArchive={archive} />
+        {sorted.length > 0 && visibleTeams.length === 0 && !teamsPoll.loading ? (
+          <View style={{ padding: 16 }}><Text style={{ fontSize: ui(13), color: colors.foregroundMuted }}>{t("teams.allArchivedHidden")}</Text></View>
+        ) : null}
+        {visibleTeams.map((team) => (
+          <TeamRow key={team.id} colors={colors} team={team} bots={bots} disabled={busy} onEdit={openEdit} onArchive={archive} onUnarchive={(tm) => void unarchive(tm)} />
         ))}
         {!pageMode ? (
           <View style={{ paddingHorizontal: 16, paddingVertical: 16, gap: 8 }}>
@@ -291,6 +311,19 @@ export function TeamsSection({ theme, client, bots, canImportPack, pageMode = fa
               <Button colors={colors} label={t("teams.add")} icon="Plus" variant="outline" disabled={busy} onPress={openCreate} />
             </SheetActions>
           </View>
+        ) : null}
+        {archivedTeamCount > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showArchived }}
+            onPress={() => setShowArchived((v) => !v)}
+            style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 10 }}
+          >
+            <Icon name="Archive" size={14} color={colors.foregroundMuted} />
+            <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+              {showArchived ? t("teams.archived.hide") : fmt(t("teams.archived.showCount"), { count: archivedTeamCount })}
+            </Text>
+          </Pressable>
         ) : null}
       </SettingsCard>
       {canImportPack ? (
@@ -426,16 +459,17 @@ function MemberChip({ colors, bot, selected, busy, onToggle }: {
   );
 }
 
-function TeamRow({ colors, team, bots, disabled, onEdit, onArchive }: {
+function TeamRow({ colors, team, bots, disabled, onEdit, onArchive, onUnarchive }: {
   colors: Colors;
   team: Team;
   bots: readonly BotRow[];
   disabled?: boolean;
   onEdit(team: Team): void;
   onArchive(team: Team): void;
+  onUnarchive(team: Team): void;
 }) {
   const menu = useMenu();
-  // 归档 team 服务端拒改（"team 已归档，拒绝修改"）——菜单条目按行禁用，不出可点但无响应的项。
+  // 归档 team 服务端拒改（"team 已归档，拒绝修改"），菜单只给「恢复团队」；未归档给编辑与归档。
   const archived = team.archivedAt !== null;
   const lead = bots.find((bot) => bot.id === team.leadId);
   const leadLabel = lead ? lead.title || lead.name || lead.id : team.leadId;
@@ -461,10 +495,12 @@ function TeamRow({ colors, team, bots, disabled, onEdit, onArchive }: {
                 anchor,
                 title: t("teams.a11y.menu"),
                 closeLabel: t("editors.menuClose"),
-                entries: [
-                  { label: t("editors.edit"), icon: "Pencil", disabled: disabled === true || archived, onSelect: () => onEdit(team) },
-                  { label: t("teams.archive.action"), icon: "Archive", destructive: true, disabled: disabled === true || archived, onSelect: () => onArchive(team) },
-                ],
+                entries: archived
+                  ? [{ label: t("teams.unarchive.action"), icon: "RotateCcw", disabled: disabled === true, onSelect: () => onUnarchive(team) }]
+                  : [
+                      { label: t("editors.edit"), icon: "Pencil", disabled: disabled === true, onSelect: () => onEdit(team) },
+                      { label: t("teams.archive.action"), icon: "Archive", destructive: true, disabled: disabled === true, onSelect: () => onArchive(team) },
+                    ],
               })
             }
           />

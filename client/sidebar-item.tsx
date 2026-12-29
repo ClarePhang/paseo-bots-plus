@@ -1,7 +1,7 @@
 /** 左侧栏 Bots+ 入口：主行（待批角标与侧栏设置齿轮）、置顶 bot 行与入口设置弹窗（含完整设置出口）。 */
 import { openExternalUrl, usePaseo, type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, SettingsCard, SettingsSelect, SettingsSwitch, SidebarRow, useToast } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { approvalsPendingRpc, botsListRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
@@ -47,6 +47,14 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
   const crew = useCrew(paseo, pinnedIds.length > 0);
 
   const botList = useMemo(() => (bots.data?.bots ?? []).filter((b) => !b.archived), [bots.data]);
+
+  // 其它入口归档 bot 后清理侧栏 pinnedBots 中的失效 id（仅在列表已成功拉取时做，避免冷启动误清空）。
+  useEffect(() => {
+    if (!bots.data || settings.status !== "ready") return;
+    const alive = new Set(botList.map((b) => b.id));
+    if (values.pinnedBots.every((id) => alive.has(id))) return;
+    void commit((v) => ({ ...v, pinnedBots: v.pinnedBots.filter((id) => alive.has(id)) }));
+  }, [bots.data, botList, settings.status, values.pinnedBots]);
   const pinnedBots = useMemo(
     () => pinnedIds.map((id) => botList.find((b) => b.id === id)).filter((b): b is NonNullable<typeof b> => Boolean(b)),
     [pinnedIds, botList],

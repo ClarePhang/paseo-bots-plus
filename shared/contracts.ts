@@ -49,9 +49,10 @@ export const botsUpdateRpc = defineRpc({
   output: z.object({ bot: botSchema }),
 });
 
+/** 归档/恢复归档（archived 默认 true 向后兼容；恢复走独立归档状态写路径，支持回滚已归档态）。 */
 export const botsArchiveRpc = defineRpc({
   name: "bots.archive",
-  input: idInput,
+  input: z.object({ id: z.string(), archived: z.boolean().default(true) }).strict(),
   output: z.object({ ok: z.boolean() }),
 });
 
@@ -109,7 +110,7 @@ export const teamsUpdateRpc = defineRpc({
 
 export const teamsArchiveRpc = defineRpc({
   name: "teams.archive",
-  input: idInput,
+  input: z.object({ id: z.string(), archived: z.boolean().default(true) }).strict(),
   output: z.object({ ok: z.boolean() }),
 });
 

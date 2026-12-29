@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { botSchema, SAFE_ID } from "../shared/bot-schema.ts";
-import { createBot } from "../server/registry.ts";
+import { archiveBot, createBot } from "../server/registry.ts";
 import { botTools } from "../server/askbot.ts";
 import { TeamRosterError, TeamRevisionConflictError, archiveTeam, createTeam, readTeams, teamOfBot, updateTeam, validateRoster } from "../server/teams.ts";
 import { EMPTY_TEAMS_FILE, TEAM_ID_PATTERN } from "../shared/teams-schema.ts";
@@ -166,4 +166,34 @@ test("T3：botTools.list_bots 输出含 team 字段（生产装配面=botTools �
 
 test("P3-1：TEAM_ID_PATTERN 与 bot SAFE_ID 同源（别名 re-export，无双词表）", () => {
   assert.equal(TEAM_ID_PATTERN, SAFE_ID, "team id 与 bot id 同为路径段边界校验，必须同一 regex 实例");
+});
+
+test("teams.archive 可逆恢复：archived=false 恢复 archivedAt/映射，幂等 false；成员被占或失效时恢复 fail-closed", async () => {
+  const dir = await tmpRoot();
+  await seedBots(dir, [{ id: "bot-1" }, { id: "bot-2" }]);
+  const team = await createTeam(dir, teamInput);
+  assert.equal(await archiveTeam(dir, "alpha", true), true);
+  assert.equal(await archiveTeam(dir, "alpha", false), true, "归档 team 恢复成功");
+  const file = await readTeams(dir);
+  assert.equal(file.teams[0]!.archivedAt, null);
+  assert.equal(teamOfBot(file, "bot-1")?.id, "alpha", "恢复后 teamOfBot 重新映射");
+  assert.equal(file.teams[0]!.revision, team.revision + 1, "恢复递增 revision");
+  assert.equal(await archiveTeam(dir, "alpha", false), false, "未归档再恢复幂等返回 false");
+  const restored = await updateTeam(dir, { id: "alpha", name: "恢复后可编辑" }, file.teams[0]!.revision);
+  assert.equal(restored.name, "恢复后可编辑", "恢复后 update 可用");
+
+  // 归档期间成员被分进另一未归档 team → 恢复撞成员唯一占位，fail-closed
+  assert.equal(await archiveTeam(dir, "alpha", true), true);
+  const beta = await createTeam(dir, { ...teamInput, id: "beta", leadId: "bot-2", memberIds: ["bot-2"] });
+  await updateTeam(dir, { id: "beta", memberIds: ["bot-1", "bot-2"] }, beta.revision);
+  await assert.rejects(() => archiveTeam(dir, "alpha", false), /已属其它未归档 team/);
+  assert.notEqual((await readTeams(dir)).teams.find((t) => t.id === "alpha")!.archivedAt, null, "失败恢复不落盘");
+
+  // 恢复前成员 bot 不存在/已归档 → roster fail-closed
+  const dir2 = await tmpRoot();
+  await seedBots(dir2, [{ id: "bot-1" }, { id: "bot-2" }]);
+  await createTeam(dir2, teamInput);
+  await archiveTeam(dir2, "alpha", true);
+  assert.equal(await archiveBot(path.join(dir2, "registry"), "bot-1"), true);
+  await assert.rejects(() => archiveTeam(dir2, "alpha", false), TeamRosterError);
 });

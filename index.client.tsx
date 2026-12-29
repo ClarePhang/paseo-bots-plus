@@ -4,6 +4,7 @@ import { t } from "./shared/locales.ts";
 // 首个静态 import：先注册 i18n 字典，再求值各 screen/editor（editors 模块顶层求值 t()）。
 import "./client/register-locales.ts";
 import { BotsScreen, BotDetailScreen } from "./client/bots-screen.tsx";
+import { MenuProvider } from "./client/controls/index.ts";
 import { ApprovalsScreen } from "./client/approvals-screen.tsx";
 import { DoctorScreen } from "./client/doctor-screen.tsx";
 import { OfficePanel } from "./client/office-panel.tsx";
@@ -64,11 +65,24 @@ const LEGACY_SETTINGS_TABS: readonly [string, HubTab][] = [
 /** E 批（UI1–UI4）+ U4 集成：办公室面板注册（F24 门控）、头部按钮、i18n 字典注册。 */
 export default function contribute(client: PluginClientContext) {
   const removers = [
-    client.addScreen({ id: "bots", title: t("screen.bots.title"), Component: (p) => <BotsScreen {...p} client={client} /> }),
+    client.addScreen({
+      id: "bots",
+      title: t("screen.bots.title"),
+      // MenuProvider 在屏幕外层：屏幕本体的行 kebab（useMenu 在组件体）与子行必须读同一个 context，不能由屏幕自己包内层。
+      Component: (p) => (
+        <MenuProvider colors={p.theme.colors} compact={p.layout.compact}>
+          <BotsScreen {...p} client={client} />
+        </MenuProvider>
+      ),
+    }),
     client.addScreen({
       id: "bot-detail",
       title: (params) => (typeof params.title === "string" && params.title ? params.title : fmt(t("screen.botDetail.title"), { id: params.botId ?? "" })),
-      Component: (p) => <BotDetailScreen {...p} client={client} />,
+      Component: (p) => (
+        <MenuProvider colors={p.theme.colors} compact={p.layout.compact}>
+          <BotDetailScreen {...p} client={client} />
+        </MenuProvider>
+      ),
     }),
     client.addScreen({ id: "approvals", title: t("screen.approvals.title"), Component: (p) => <ApprovalsScreen {...p} client={client} /> }),
     client.addScreen({ id: "doctor", title: t("screen.doctor.title"), Component: (p) => <DoctorScreen {...p} client={client} /> }),
