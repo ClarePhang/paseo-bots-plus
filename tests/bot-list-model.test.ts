@@ -45,5 +45,10 @@ test("主页紧凑门禁：行按钮为主 Pressable 的兄弟节点且带 pin/�
   // 兄弟节点而非嵌套：主 Pressable 闭合后才出现 pin Pressable 与 KebabButton
   const mainClose = sec.indexOf('</Pressable>\n      <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}>');
   assert.ok(mainClose > 0, "主行 Pressable 与右侧操作区不是兄弟节点结构");
-  assert.ok(bs.includes("isSplitWorkspace(layout.compact, surfaceWidth)") && bs.includes("onShowOverview={() => setSelectedBotId(null)}"), "分栏工作台接线缺失");
+  assert.ok(bs.includes("isSplitWorkspace(layout.compact, surfaceWidth)") && bs.includes("onShowOverview={showOverview}"), "分栏工作台接线缺失");
+  assert.ok(bs.includes("onCreated={handleBotCreated}") && bs.includes('label={t("bots.workspace.teams")}') && bs.includes("bots.workspace.teamsOffBody"), "缺建后选中承接或恒可见团队视图入口");
+  assert.ok(!bs.includes('label={t("settings.hub.open")}'), "齿轮/概览按钮仍用旧 settings.hub.open label");
+
+  const entry = readFileSync(path.join(root, "index.client.tsx"), "utf8");
+  assert.ok(entry.includes('id: "bots-plus-new-bot"') && entry.includes('id: "bots-plus-open-settings"'), "命令中心缺新建 bot 或设置直达项");
 });

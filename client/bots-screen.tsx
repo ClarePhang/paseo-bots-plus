@@ -31,10 +31,14 @@ import { sortBotsForList, visibleBotsForList } from "./bot-list-model.ts";
 import {
   WORKSPACE_LIST_WIDTH,
   WORKSPACE_RAIL_WIDTH,
+  consumeNewBotIntent,
   isSplitWorkspace,
   resolveBotRowPress,
+  resolveWorkspaceRightPane,
   retainSelectedBot,
+  subscribeNewBotIntent,
   summarizeBotsOverview,
+  type WorkspacePaneTab,
 } from "./workspace-layout.ts";
 import { togglePinnedBot } from "./sidebar-settings.ts";
 import { detailSectionIcon, filterDetailSections } from "./detail-nav.ts";
@@ -338,22 +342,16 @@ function BotRowCard({ theme, bot, pinned, pinDisabled, selected, compact, onPres
   );
 }
 
-/** 分栏工作台未选中 bot 时的右屏概览：统计、快捷入口、快速选 bot 与可折叠 Teams，不放纯装饰 Splash。 */
-function BotOverviewDashboard({ theme, client, list, pinnedBots, pendingCount, onSelectBot, onNewBot, onOpenApprovals, onOpenDoctor, onOpenSettings, showTeams, teamsOpen, onToggleTeams, canImportPack }: {
+/** 分栏工作台未选中 bot 时的右屏概览：统计、快捷入口与快速选 bot（新建 bot 统一走左列底部主入口，团队走左列团队视图）。 */
+function BotOverviewDashboard({ theme, list, pinnedBots, pendingCount, onSelectBot, onOpenApprovals, onOpenDoctor, onOpenSettings }: {
   theme: PluginScreenProps["theme"];
-  client: PluginClientContext;
   list: readonly BotListRow[];
   pinnedBots: readonly string[];
   pendingCount: number;
   onSelectBot(id: string): void;
-  onNewBot(): void;
   onOpenApprovals(): void;
   onOpenDoctor(): void;
   onOpenSettings(): void;
-  showTeams: boolean;
-  teamsOpen: boolean;
-  onToggleTeams(): void;
-  canImportPack: boolean;
 }) {
   const summary = summarizeBotsOverview(list);
   const preview = sortBotsForList(list.filter((b) => !b.archived), pinnedBots).slice(0, 6);
@@ -385,7 +383,6 @@ function BotOverviewDashboard({ theme, client, list, pinnedBots, pendingCount, o
       <View style={{ gap: 8 }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{t("bots.workspace.quickActions")}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Button colors={theme.colors} variant="default" icon="Plus" label={t("presets.new.title")} onPress={onNewBot} />
           <Button colors={theme.colors} variant="outline" icon="ShieldCheck" label={t("screen.approvals.title")} onPress={onOpenApprovals} />
           <Button colors={theme.colors} variant="outline" icon="Stethoscope" label={t("bots.doctorEntry")} onPress={onOpenDoctor} />
           <Button colors={theme.colors} variant="outline" icon="Settings2" label={t("settings.hub.title")} onPress={onOpenSettings} />
@@ -425,26 +422,11 @@ function BotOverviewDashboard({ theme, client, list, pinnedBots, pendingCount, o
           </SettingsCard>
         </View>
       ) : null}
-      {showTeams ? (
-        <View style={{ gap: 6 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: teamsOpen }}
-            onPress={onToggleTeams}
-            style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed ? theme.colors.surface1 : "transparent" })}
-          >
-            <Icon name="Users" size={16} color={theme.colors.foregroundMuted} />
-            <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("bots.teams.toggleLabel")}</Text>
-            <Icon name={teamsOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
-          </Pressable>
-          {teamsOpen ? <TeamsSection theme={theme} client={client} bots={list as BotListRow[]} canImportPack={canImportPack} /> : null}
-        </View>
-      ) : null}
     </ScrollView>
   );
 }
 
-/** Bots 主页面：宽屏分栏（左 300px 列表列可收成 56px 图标轨 + 右详情/概览），窄屏保持单栏列表跳详情路由。 */
+/** Bots 主页面：宽屏分栏（左 300px 列表列可收成 56px 图标轨 + 右概览/团队/bot 详情），窄屏保持单栏列表跳详情路由。 */
 export function BotsScreen({ theme, host, layout, params, navigation, client }: PluginScreenProps & { client: PluginClientContext }) {
   const bots = useRpcPoll(client, botsListRpc, {}, pollMs);
   const approvals = useRpcPoll(client, approvalsPendingRpc, {}, pollMs);
@@ -460,6 +442,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
   const [surfaceWidth, setSurfaceWidth] = useState(0);
   const split = isSplitWorkspace(layout.compact, surfaceWidth);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => (typeof params.botId === "string" && params.botId ? params.botId : null));
+  const [paneTab, setPaneTab] = useState<WorkspacePaneTab>("overview");
   const [botQuery, setBotQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -498,8 +481,35 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
     }
   }
 
+  // 命令中心/侧栏齿轮请求「新建 bot」：冷挂载消费一次 + 已在本页时订阅即时弹出。
+  useEffect(() => {
+    const openIfPending = () => {
+      if (consumeNewBotIntent()) setCreating(true);
+    };
+    openIfPending();
+    return subscribeNewBotIntent(openIfPending);
+  }, []);
+
   function openSettingsHub() {
     client.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "general" } });
+  }
+
+  function showOverview() {
+    setSelectedBotId(null);
+    setPaneTab("overview");
+  }
+
+  function showTeamsView() {
+    setSelectedBotId(null);
+    setPaneTab("teams");
+  }
+
+  function handleBotCreated(botId: string, title: string) {
+    setCreating(false);
+    setBotQuery("");
+    setShowArchived(false);
+    if (split) setSelectedBotId(botId);
+    else client.openScreen({ screenId: "bot-detail", params: { botId, title } });
   }
 
   function pressBot(botId: string) {
@@ -566,7 +576,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                   ))}
                 </ScrollView>
                 <IconBoxButton theme={theme} icon="ShieldCheck" label={t("screen.approvals.title")} badge={pendingCount > 0} onPress={() => client.openScreen({ screenId: "approvals" })} />
-                <IconBoxButton theme={theme} icon="Settings2" label={t("settings.hub.open")} onPress={openSettingsHub} />
+                <IconBoxButton theme={theme} icon="Settings2" label={t("settings.hub.title")} onPress={openSettingsHub} />
               </View>
             ) : (
               <View style={{ width: WORKSPACE_LIST_WIDTH, backgroundColor: tokens.surfaceSidebar, borderRightWidth: 1, borderRightColor: theme.colors.border }}>
@@ -577,7 +587,8 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                   <IconBoxButton theme={theme} icon="ChevronsLeft" label={t("bots.workspace.collapseList")} onPress={() => void uiCommit((v) => ({ ...v, workspaceListCollapsed: true }))} />
                 </View>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingBottom: 6 }}>
-                  <Button colors={theme.colors} size="xs" variant={selectedBotId === null ? "default" : "ghost"} icon="LayoutGrid" label={t("bots.workspace.overview")} onPress={() => setSelectedBotId(null)} />
+                  <Button colors={theme.colors} size="xs" variant={selectedBotId === null && paneTab === "overview" ? "default" : "ghost"} icon="LayoutGrid" label={t("bots.workspace.overview")} onPress={showOverview} />
+                  <Button colors={theme.colors} size="xs" variant={selectedBotId === null && paneTab === "teams" ? "default" : "ghost"} icon="Users" label={t("bots.workspace.teams")} onPress={showTeamsView} />
                   {totalArchived > 0 ? (
                     <Button
                       colors={theme.colors}
@@ -632,12 +643,12 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                   </Pressable>
                   <IconBoxButton theme={theme} icon="ShieldCheck" label={`${t("screen.approvals.title")}${pendingCount > 0 ? ` (${pendingCount})` : ""}`} badge={pendingCount > 0} onPress={() => client.openScreen({ screenId: "approvals" })} />
                   <IconBoxButton theme={theme} icon="Stethoscope" label={t("bots.doctorEntry")} onPress={() => client.openScreen({ screenId: "doctor" })} />
-                  <IconBoxButton theme={theme} icon="Settings2" label={t("settings.hub.open")} onPress={openSettingsHub} />
+                  <IconBoxButton theme={theme} icon="Settings2" label={t("settings.hub.title")} onPress={openSettingsHub} />
                 </View>
               </View>
             )}
             <View style={{ flex: 1, minWidth: 0 }}>
-              {selectedBotId ? (
+              {resolveWorkspaceRightPane(selectedBotId, paneTab) === "bot" && selectedBotId ? (
                 <BotDetailScreen
                   key={selectedBotId}
                   theme={theme}
@@ -647,24 +658,39 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                   navigation={navigation}
                   client={client}
                   embedded
-                  onShowOverview={() => setSelectedBotId(null)}
+                  onShowOverview={showOverview}
                 />
+              ) : resolveWorkspaceRightPane(selectedBotId, paneTab) === "teams" ? (
+                f24On ? (
+                  <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+                    <TeamsSection theme={theme} client={client} bots={list} canImportPack={f31On} />
+                  </ScrollView>
+                ) : (
+                  <View style={{ flex: 1, backgroundColor: theme.colors.surface0, alignItems: "center", justifyContent: "center", padding: 24 }}>
+                    <View style={{ maxWidth: 420, width: "100%", backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 20, gap: 12, alignItems: "center" }}>
+                      <Icon name="Users" size={24} color={theme.colors.foregroundMuted} />
+                      <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>{t("bots.workspace.teams")}</Text>
+                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", lineHeight: 20 }}>{t("bots.workspace.teamsOffBody")}</Text>
+                      <Button
+                        colors={theme.colors}
+                        variant="default"
+                        icon="Flag"
+                        label={t("office.panel.openFlags")}
+                        onPress={() => client.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "flags" } })}
+                      />
+                    </View>
+                  </View>
+                )
               ) : (
                 <BotOverviewDashboard
                   theme={theme}
-                  client={client}
                   list={list}
                   pinnedBots={pinnedBots}
                   pendingCount={pendingCount}
                   onSelectBot={setSelectedBotId}
-                  onNewBot={() => setCreating(true)}
                   onOpenApprovals={() => client.openScreen({ screenId: "approvals" })}
                   onOpenDoctor={() => client.openScreen({ screenId: "doctor" })}
                   onOpenSettings={openSettingsHub}
-                  showTeams={f24On}
-                  teamsOpen={teamsOpen}
-                  onToggleTeams={() => setTeamsOpen((v) => !v)}
-                  canImportPack={f31On}
                 />
               )}
             </View>
@@ -678,7 +704,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
               <Button colors={theme.colors} variant="default" icon="Plus" label={t("presets.new.title")} onPress={() => setCreating(true)} />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={t("settings.hub.open")}
+                accessibilityLabel={t("settings.hub.title")}
                 onPress={openSettingsHub}
                 style={({ pressed }) => ({ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
               >
@@ -763,7 +789,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
           </ScrollView>
         )}
       </MenuProvider>
-      {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} /> : null}
+      {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} onCreated={handleBotCreated} /> : null}
     </View>
   );
 }
@@ -772,11 +798,12 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
  *  其余 bot 字段走 botSchema 默认（服务端 botSchemaWithIronLaws 把关）。预设文档只读——非 ready
  *  时预设节降级为 Loading/error 文案，创建主路径不受预设文档健康状况牵连。dirty 取消确认沿
  *  teams M4（editors.dirty.*）；provider 取 providers.snapshot 目录（useModelCatalog 同源）。 */
-function NewBotSheet({ theme, client, settings, onClose }: {
+function NewBotSheet({ theme, client, settings, onClose, onCreated }: {
   theme: PluginScreenProps["theme"];
   client: PluginClientContext;
   settings: PresetsSettingsState;
   onClose(): void;
+  onCreated(botId: string, title: string): void;
 }) {
   const colors = theme.colors;
   const toast = useToast();
@@ -829,9 +856,9 @@ function NewBotSheet({ theme, client, settings, onClose }: {
     setError(null);
     try {
       const input = newBotInput(draft, presets);
-      await client.rpc(botsCreateRpc, { bot: input });
+      const r = (await client.rpc(botsCreateRpc, { bot: input })) as { bot: Bot };
       toast.show(fmt(t("presets.create.toast"), { name: input.name }), { variant: "success" });
-      onClose();
+      onCreated(r.bot.id, r.bot.title || r.bot.name || r.bot.id);
     } catch (e) {
       const message = errorText(e);
       setError(message);

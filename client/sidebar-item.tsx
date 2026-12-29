@@ -1,4 +1,4 @@
-/** 左侧栏 Bots+ 入口：主行（含侧栏设置齿轮）、审批（带待批角标）/Doctor 快捷行、置顶 bot 行与入口设置弹窗。 */
+/** 左侧栏 Bots+ 入口：主行（待批角标与侧栏设置齿轮）、置顶 bot 行与入口设置弹窗（含新建 bot / 完整设置出口）。 */
 import { openExternalUrl, usePaseo, type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, SettingsCard, SettingsSelect, SettingsSwitch, SidebarRow, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
@@ -13,6 +13,7 @@ import { useCrew } from "./crew-state.ts";
 import { DEFAULT_BOTS_PLUS_UI, MAX_SIDEBAR_PINS, mainChatAgentId, summarizeBotStates, togglePinnedBot, type PinnedDotState } from "./sidebar-settings.ts";
 import { useBotsPlusUi } from "./use-ui-settings.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
+import { requestNewBotIntent } from "./workspace-layout.ts";
 
 function dotColor(theme: PluginSidebarItemProps["theme"], s: PinnedDotState): string {
   if (s === "idle") return theme.colors.foregroundMuted;
@@ -179,6 +180,29 @@ export function BotsPlusSidebarItem(props: PluginSidebarItemProps & { client: Pl
             {settings.status === "error" || settings.status === "invalid" ? (
               <Text style={{ fontSize: 12, color: theme.colors.statusDanger }}>{settings.error}</Text>
             ) : null}
+            <View style={{ gap: 8, paddingTop: 4 }}>
+              <Button
+                colors={theme.colors}
+                variant="default"
+                icon="Plus"
+                label={t("bots.command.newBot")}
+                onPress={() => {
+                  setGearOpen(false);
+                  requestNewBotIntent();
+                  openScreen({ screenId: "bots" });
+                }}
+              />
+              <Button
+                colors={theme.colors}
+                variant="outline"
+                icon="Settings2"
+                label={t("settings.hub.title")}
+                onPress={() => {
+                  setGearOpen(false);
+                  openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "general" } });
+                }}
+              />
+            </View>
           </ScrollView>
         </Modal.Content>
       </Modal>

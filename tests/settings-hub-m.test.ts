@@ -50,6 +50,9 @@ test("批 M 源码门禁：宿主只挂 1 个 addSettingsScreen、5 个旧 id �
 
   const hub = read("client/settings-hub.tsx");
   assert.ok(hub.includes('{tab === "general"') && hub.includes('{tab === "usage"'), "Hub 应按当前 Tab 条件挂载子面");
+  assert.ok(!hub.includes("values?.pinnedOpen"), "常规 Tab 不应再重复放 pinnedOpen（已收敛到侧栏齿轮弹窗）");
+  const sidebarItem = read("client/sidebar-item.tsx");
+  assert.ok(sidebarItem.includes('label={t("settings.hub.title")}') && sidebarItem.includes("requestNewBotIntent()"), "侧栏齿轮弹窗缺完整设置出口或新建 bot 入口");
 
   const bs = read("client/bots-screen.tsx");
   assert.ok(bs.includes("seedNewBotDraft(uiSettings.values, presets)"), "新建弹窗未播种新建默认值");

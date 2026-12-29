@@ -54,18 +54,6 @@ function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] })
 
   return (
     <View style={{ gap: 14 }}>
-      <SettingsCard>
-        <SettingsSelect
-          label={t("sidebar.settings.pinnedOpen")}
-          value={values?.pinnedOpen ?? "detail"}
-          options={[
-            { label: t("sidebar.settings.openDetail"), value: "detail" },
-            { label: t("sidebar.settings.openChat"), value: "chat" },
-          ]}
-          disabled={!values}
-          onValueChange={(v) => void commit((s) => ({ ...s, pinnedOpen: v }))}
-        />
-      </SettingsCard>
       <View style={{ gap: 6 }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("settings.general.defaultsInfo")}</Text>
         <SettingsCard>
@@ -124,7 +112,7 @@ export function BotsPlusSettingsHub(props: BotsPlusSettingsHubProps) {
   if (vertical) {
     const nav = (
       <View style={{ width: HUB_NAV_WIDTH, flexShrink: 0, borderRightWidth: 1, borderRightColor: theme.colors.border, backgroundColor: nativeTokens(theme.colors).surfaceSidebar, padding: 8, gap: 2 }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", paddingHorizontal: 8, paddingVertical: 6 }}>{t("bots.workspace.settingsHubTitle")}</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", paddingHorizontal: 8, paddingVertical: 6 }}>{t("settings.hub.title")}</Text>
         {HUB_TABS.map((key) => {
           const selected = tab === key;
           return (

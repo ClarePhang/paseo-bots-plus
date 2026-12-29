@@ -45,3 +45,36 @@ export function summarizeBotsOverview(bots: readonly { archived: boolean; unmetR
   }
   return { activeCount, archivedCount, unmetBotCount };
 }
+
+export type WorkspacePaneTab = "overview" | "teams";
+export type WorkspaceRightPane = "overview" | "teams" | "bot";
+
+/** 右栏当前视图：选中 bot 优先于底部 tab，未选中时看 paneTab。 */
+export function resolveWorkspaceRightPane(selectedBotId: string | null, paneTab: WorkspacePaneTab): WorkspaceRightPane {
+  if (selectedBotId !== null) return "bot";
+  return paneTab;
+}
+
+type NewBotIntentListener = () => void;
+let pendingNewBot = false;
+const newBotListeners = new Set<NewBotIntentListener>();
+
+/** 跨屏（命令中心/侧栏弹窗）或同屏请求打开新建 bot：先置一次性标记，再通知已挂载的 BotsScreen。 */
+export function requestNewBotIntent(): void {
+  pendingNewBot = true;
+  for (const listener of [...newBotListeners]) listener();
+}
+
+export function subscribeNewBotIntent(listener: NewBotIntentListener): () => void {
+  newBotListeners.add(listener);
+  return () => {
+    newBotListeners.delete(listener);
+  };
+}
+
+/** 消费一次性新建请求，最多返回一次 true（防同请求重复弹窗）。 */
+export function consumeNewBotIntent(): boolean {
+  if (!pendingNewBot) return false;
+  pendingNewBot = false;
+  return true;
+}

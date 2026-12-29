@@ -12,6 +12,7 @@ import { BotsPlusSettingsHub } from "./client/settings-hub.tsx";
 import { parseHubTab, type HubTab } from "./client/hub-tabs.ts";
 import { LogoIcon } from "./client/logo-icon.tsx";
 import { BotsPlusSidebarItem } from "./client/sidebar-item.tsx";
+import { requestNewBotIntent } from "./client/workspace-layout.ts";
 
 
 /**
@@ -94,6 +95,25 @@ export default function contribute(client: PluginClientContext) {
       context: "global",
       keywords: ["bots", "bot", "routine", "flags", "doctor", "审批", "机器人"],
       onSelect: (context) => context.openScreen({ screenId: "bots" }),
+    }),
+    client.addCommandCenterItem({
+      id: "bots-plus-new-bot",
+      title: t("bots.command.newBot"),
+      icon: "Plus",
+      context: "global",
+      keywords: ["new bot", "create bot", "新建 bot", "创建机器人", "bots"],
+      onSelect: (context) => {
+        requestNewBotIntent();
+        context.openScreen({ screenId: "bots" });
+      },
+    }),
+    client.addCommandCenterItem({
+      id: "bots-plus-open-settings",
+      title: t("settings.hub.title"),
+      icon: "Settings2",
+      context: "global",
+      keywords: ["settings", "设置", "flags", "配置", "bots settings"],
+      onSelect: (context) => context.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "general" } }),
     }),
     client.addCommandCenterItem({
       id: "bots-plus-usage",
