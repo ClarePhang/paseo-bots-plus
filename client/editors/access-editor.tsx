@@ -13,14 +13,14 @@
  *   不丢兄弟条目。
  */
 import { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { SettingsCard } from "@getpaseo/plugin/client/ui";
 import { Alert, InputField } from "../controls/index.ts";
 import type { Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
 import { fmt } from "./form-logic.ts";
 import { CommitError, StringListField, useCommitRun, type EditorBaseProps } from "./common.tsx";
-import type { ReactNode } from "react";
+import { fieldGateNote } from "../field-gate-note.ts";
 
 /** 字段级 flag-first 门（false=该字段禁用+提示）；cwd 无专属 flag，不在此列。 */
 export interface AccessFieldFlags {
@@ -70,26 +70,25 @@ export function AccessEditor({ bot, onCommit, colors, onError, disabled: externa
 
   return (
     <SettingsCard>
-      <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
-        <InputField
-          key={bot.id}
-          colors={colors}
-          label={t("access.cwd")}
-          hint={t("access.cwd.hint")}
-          initialValue={bot.cwd ?? ""}
-          onChangeText={setCwdDraft}
-          onEndEditing={commitCwd}
-          error={cwdPathInvalid ? t("access.cwd.invalid") : null}
-          disabled={disabled}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-      </View>
-      <FieldGate colors={colors} flagId="F09" on={alwaysAllowOn}>
+      <InputField
+        key={bot.id}
+        colors={colors}
+        label={t("access.cwd")}
+        hint={t("access.cwd.hint")}
+        initialValue={bot.cwd ?? ""}
+        onChangeText={setCwdDraft}
+        onEndEditing={commitCwd}
+        error={cwdPathInvalid ? t("access.cwd.invalid") : null}
+        disabled={disabled}
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      <View>
         <StringListField
           colors={colors}
           label={t("access.alwaysAllow")}
           hint={t("access.alwaysAllow.hint")}
+          gateNote={fieldGateNote("F09", alwaysAllowOn)}
           entries={bot.alwaysAllow}
           addPlaceholder="server/tool"
           disabled={disabled || !alwaysAllowOn}
@@ -97,44 +96,32 @@ export function AccessEditor({ bot, onCommit, colors, onError, disabled: externa
           onRemove={(entry) => void run((current) => ({ id: current.id, alwaysAllow: current.alwaysAllow.filter((item) => item !== entry) }))}
         />
         {badShape.length > 0 ? <View style={{ paddingHorizontal: 16 }}><Alert colors={colors} variant="warning" description={fmt(t("access.alwaysAllow.badShape"), { entries: badShape.join(", ") })} /></View> : null}
-      </FieldGate>
-      <FieldGate colors={colors} flagId="F13" on={mcpOn}>
-        <StringListField
-          colors={colors}
-          label={t("access.mcpServerIds")}
-          hint={t("access.mcpServerIds.hint")}
-          entries={bot.mcpServerIds}
-          splitCommas
-          disabled={disabled || !mcpOn}
-          onAdd={addMcpServerIds}
-          onRemove={(entry) => void run((current) => ({ id: current.id, mcpServerIds: current.mcpServerIds.filter((item) => item !== entry) }))}
-        />
-      </FieldGate>
-      <FieldGate colors={colors} flagId="F30" on={appsOn}>
-        <StringListField
-          colors={colors}
-          label={t("access.apps")}
-          hint={t("access.apps.hint")}
-          entries={bot.apps}
-          disabled={disabled || !appsOn}
-          onAdd={addApps}
-          onRemove={(entry) => void run((current) => ({ id: current.id, apps: current.apps.filter((item) => item !== entry) }))}
-        />
-      </FieldGate>
+      </View>
+      <StringListField
+        colors={colors}
+        label={t("access.mcpServerIds")}
+        hint={t("access.mcpServerIds.hint")}
+        gateNote={fieldGateNote("F13", mcpOn)}
+        entries={bot.mcpServerIds}
+        splitCommas
+        disabled={disabled || !mcpOn}
+        onAdd={addMcpServerIds}
+        onRemove={(entry) => void run((current) => ({ id: current.id, mcpServerIds: current.mcpServerIds.filter((item) => item !== entry) }))}
+      />
+      <StringListField
+        colors={colors}
+        label={t("access.apps")}
+        hint={t("access.apps.hint")}
+        gateNote={fieldGateNote("F30", appsOn)}
+        entries={bot.apps}
+        disabled={disabled || !appsOn}
+        onAdd={addApps}
+        onRemove={(entry) => void run((current) => ({ id: current.id, apps: current.apps.filter((item) => item !== entry) }))}
+      />
       <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
         <CommitError colors={colors} error={error} />
       </View>
     </SettingsCard>
-  );
-}
-
-/** 字段级 flag 门的面：off 时该字段禁用 + 顶部提示行（flag-first：编辑面不得在 flag off 时可用）。 */
-function FieldGate({ colors, flagId, on, children }: { colors: Colors; flagId: string; on: boolean; children: ReactNode }) {
-  return (
-    <>
-      {!on ? <Text style={{ color: colors.statusWarning, fontSize: 12, paddingHorizontal: 16, paddingTop: 12 }}>{fmt(t("access.field.off"), { flag: flagId })}</Text> : null}
-      {children}
-    </>
   );
 }
 

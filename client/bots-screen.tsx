@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { usePaseo } from "@getpaseo/plugin/client";
-import { Icon, Loading, Modal, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Modal, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { PaseoProviderSnapshotResult } from "./host-types.ts";
@@ -26,7 +26,7 @@ import {
   memoryWriteRpc,
   nightmareRunRpc,
 } from "../shared/contracts.ts";
-import { FLAGS } from "../shared/flags.ts";
+import { FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
 import { sortBotsForList, visibleBotsForList } from "./bot-list-model.ts";
 import {
@@ -991,9 +991,10 @@ type FlagsPoll = {
 };
 
 function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProps["theme"]; client: PluginClientContext; botId: string; flags: FlagsPoll }) {
-  // 整组串行：并发 flags.set 会撞服务端乐观锁（getBot→updateBot 同 revision）——写期间禁用全部开关。
-  const [busy, setBusy] = useState(false);
   const toast = useToast();
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  // 整组串行：并发 flags.set 会撞服务端乐观锁（getBot→updateBot 同 revision）——写期间禁用全部开关。
   async function toggle(id: string, current: boolean) {
     setBusy(true);
     try {
@@ -1006,73 +1007,47 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
     }
   }
   const rings = ["core", "guard", "channel", "smart"] as const;
+  const q = query.trim().toLowerCase();
+  const matches = (f: { id: string }) => q === "" || f.id.toLowerCase().includes(q) || t(`flags.title.${f.id}`).toLowerCase().includes(q) || t(`flags.description.${f.id}`).toLowerCase().includes(q);
+  const anyMatch = (flags.data?.flags ?? []).some((f) => matches(f));
   return (
-    <>
+    <View style={{ gap: 12, padding: 12 }}>
+      <SearchField colors={theme.colors} value={query} onChangeText={setQuery} placeholder={t("flags.search.placeholder")} clearLabel={t("flags.search.clear")} />
       {flags.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{flags.error}</Text> : null}
       {flags.loading ? <Loading /> : null}
-      {rings.map((ring) => (
-        <Card key={ring} theme={theme} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: FLAGS.filter((f) => f.ring === ring).length })}>
-          {(flags.data?.flags ?? [])
-            .filter((f) => FLAGS.find((d) => d.id === f.id)?.ring === ring)
-            .map((f) => {
-              const unmet = f.requiresUnmet;
-              const locked = unmet.length > 0 && !f.effective;
-              return (
-                <FlagRow
-                  key={f.id}
-                  theme={theme}
-                  titleText={`${f.id} ${FLAGS.find((d) => d.id === f.id)?.title ?? f.id}`}
-                  hintText={unmet.length > 0 ? fmt(t("flags.requiresFirst"), { deps: unmet.join("、") }) : fmt(t("flags.sourceHint"), { source: t(`common.source.${f.source}`) })}
-                  hintWarn={unmet.length > 0}
-                  on={f.effective}
-                  locked={locked}
-                  busy={busy}
-                  onToggle={() => void toggle(f.id, f.effective)}
-                />
-              );
-            })}
-        </Card>
-      ))}
-    </>
-  );
-}
-
-/** flag 开关行：V 批 hover surface2（WIG；状态行内隔离）。行高（两行文本+20 padding）≥44pt。 */
-function FlagRow({ theme, titleText, hintText, hintWarn, on, locked, busy, onToggle }: {
-  theme: PluginScreenProps["theme"];
-  titleText: string;
-  hintText: string;
-  hintWarn: boolean;
-  on: boolean;
-  locked: boolean;
-  busy: boolean;
-  onToggle(): void;
-}) {
-  const { hovered, hoverProps } = useHover();
-  return (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityState={{ checked: on, disabled: locked }}
-      disabled={busy || locked}
-      onPress={onToggle}
-      {...hoverProps}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingVertical: 10,
-        paddingHorizontal: 4,
-        borderRadius: 8,
-        backgroundColor: hovered || pressed ? theme.colors.surface2 : "transparent",
-        opacity: locked ? 0.5 : 1,
+      {flags.data && !anyMatch ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", paddingVertical: 16 }}>{t("flags.search.empty")}</Text> : null}
+      {rings.map((ring) => {
+        const rows = (flags.data?.flags ?? []).filter((f) => FLAGS.find((d) => d.id === f.id)?.ring === ring && matches(f));
+        if (rows.length === 0) return null;
+        return (
+          <SettingsSection key={ring} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: FLAGS.filter((f) => f.ring === ring).length })}>
+            <SettingsCard>
+              {rows.map((f) => {
+                const unmet = f.requiresUnmet;
+                const unimplemented = UNIMPLEMENTED_FLAGS.includes(f.id);
+                return (
+                  <SettingsSwitch
+                    key={f.id}
+                    label={`${f.id} ${t(`flags.title.${f.id}`)}${unimplemented ? t("doctor.flags.unimplementedSuffix") : ""}`}
+                    hint={`${t(`flags.description.${f.id}`)}\n${fmt(t("flags.sourceHint"), { source: t(`common.source.${f.source}`) })}`}
+                    error={unmet.length > 0 ? fmt(t("flags.requiresUnmet"), { deps: unmet.join("、") }) : unimplemented ? fmt(t("access.field.unimplementedOnly"), { flag: f.id }) : null}
+                    value={f.requested ?? f.effective}
+                    disabled={busy}
+                    onValueChange={(next) => {
+                      if (next && unmet.length > 0) {
+                        toast.show(fmt(t("flags.requiresUnmet"), { deps: unmet.join("、") }), { variant: "warning" });
+                        return;
+                      }
+                      void toggle(f.id, f.requested ?? f.effective);
+                    }}
+                  />
+                );
+              })}
+            </SettingsCard>
+          </SettingsSection>
+        );
       })}
-    >
-      <Icon name={on ? "ToggleRight" : "ToggleLeft"} size={20} color={on ? theme.colors.statusSuccess : theme.colors.foregroundMuted} />
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{titleText}</Text>
-        <Text style={{ color: hintWarn ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>{hintText}</Text>
-      </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -1360,7 +1335,7 @@ function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenPro
             key={f.name}
             colors={theme.colors}
             variant={f.name === name ? "default" : "secondary"}
-            label={`${f.name} (${f.lines})`}
+            label={fmt(t("bots.memory.linesChip"), { name: f.name, lines: String(f.lines) })}
             disabled={busy}
             onPress={() => setName(f.name)}
           />

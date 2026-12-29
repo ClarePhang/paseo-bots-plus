@@ -66,13 +66,13 @@ export function CompatSettingsScreen({ theme, client }: PluginSurfaceProps & { c
           <SettingsSelect
             label={t("compat.export.label")}
             value={exportId}
-            options={shareable.map((b) => ({ label: botOption(b), value: b.id }))}
+            options={[{ label: t("compat.export.placeholder"), value: "" }, ...shareable.map((b) => ({ label: botOption(b), value: b.id }))]}
             onValueChange={setExportId}
             disabled={shareable.length === 0 || busy !== null}
           />
           <SettingsAction
             label={t("compat.export.action")}
-            hint={selected ? botOption(selected) : t("compat.export.empty")}
+            hint={shareable.length === 0 ? t("compat.export.empty") : selected ? botOption(selected) : t("compat.export.pickHint")}
             actionLabel={busy === "export" ? t("compat.export.actionBusy") : t("compat.export.action")}
             disabled={!selected || busy !== null}
             onPress={() => void copyBotFile()}
@@ -80,28 +80,32 @@ export function CompatSettingsScreen({ theme, client }: PluginSurfaceProps & { c
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("compat.import.section")} info={t("compat.import.info")}>
-        <FormTextArea
-          colors={theme.colors}
-          monospace
-          accessibilityLabel={t("compat.import.label")}
-          value={json}
-          onChangeText={setJson}
-          autoCapitalize="none"
-          autoCorrect={false}
-          minHeight={120}
-          placeholder={t("compat.import.placeholder")}
-          editable={busy === null}
-        />
-        <SheetActions>
-          <Button
-            colors={theme.colors}
-            variant="default"
-            label={busy === "import" ? t("compat.import.actionBusy") : t("compat.import.action")}
-            loading={busy === "import"}
-            disabled={!json.trim() || busy !== null}
-            onPress={() => void addBot()}
-          />
-        </SheetActions>
+        <SettingsCard>
+          <View style={{ padding: 12, gap: 12 }}>
+            <FormTextArea
+              colors={theme.colors}
+              monospace
+              accessibilityLabel={t("compat.import.label")}
+              value={json}
+              onChangeText={setJson}
+              autoCapitalize="none"
+              autoCorrect={false}
+              minHeight={120}
+              placeholder={t("compat.import.placeholder")}
+              editable={busy === null}
+            />
+            <SheetActions>
+              <Button
+                colors={theme.colors}
+                variant="default"
+                label={busy === "import" ? t("compat.import.actionBusy") : t("compat.import.action")}
+                loading={busy === "import"}
+                disabled={!json.trim() || busy !== null}
+                onPress={() => void addBot()}
+              />
+            </SheetActions>
+          </View>
+        </SettingsCard>
       </SettingsSection>
     </View>
   );

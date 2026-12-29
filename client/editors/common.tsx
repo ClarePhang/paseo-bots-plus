@@ -169,10 +169,12 @@ function ChipSelectItem<T extends string | number | null>({ colors, option, sele
  * 字符串列表编辑器（alwaysAllow/mcpServerIds/apps 共用）：条目行 + X 移除（即时提交），
  * 添加输入（splitCommas 时按中英文逗号拆分）+ 添加按钮。错误条由调用方展示。
  */
-export function StringListField({ colors, label, hint, entries, splitCommas = false, addPlaceholder, disabled, onAdd, onRemove }: {
+export function StringListField({ colors, label, hint, gateNote, entries, splitCommas = false, addPlaceholder, disabled, onAdd, onRemove }: {
   colors: Colors;
   label: string;
   hint?: string | null;
+  /** 字段自身的 flag 门控/未实现提示（琥珀色紧随本字段 label，不漂浮到上一个字段下方）。 */
+  gateNote?: string | null;
   entries: readonly string[];
   splitCommas?: boolean;
   addPlaceholder?: string;
@@ -190,6 +192,7 @@ export function StringListField({ colors, label, hint, entries, splitCommas = fa
   return (
     <View style={{ paddingVertical: 16, paddingHorizontal: 16, gap: 12 }}>
       <RowText colors={colors} label={label} hint={hint} />
+      {gateNote ? <Text accessibilityRole="text" style={{ fontSize: 12, color: colors.statusWarning, lineHeight: 18 }}>{gateNote}</Text> : null}
       {entries.length > 0 ? (
         <View style={{ gap: 4 }}>
           {entries.map((entry) => (
@@ -222,7 +225,7 @@ export function StringListField({ colors, label, hint, entries, splitCommas = fa
           editable={!disabled}
           autoCapitalize="none"
           autoCorrect={false}
-          style={{ flex: 1, minWidth: 0, height: 32, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: "transparent", backgroundColor: colors.surface2, color: colors.foreground, fontSize: 13 }}
+          style={{ flex: 1, minWidth: 0, height: 32, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2, color: colors.foreground, fontSize: 13 }}
         />
         <Button colors={colors} label={t("editors.add")} onPress={submit} variant="outline" disabled={disabled || text.trim().length === 0} />
       </View>

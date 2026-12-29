@@ -158,7 +158,6 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
             {rows.map((f) => {
               const def = FLAG_BY_ID.get(f.id);
               const unmet = f.requiresUnmet;
-              const locked = unmet.length > 0 && !f.effective;
               const description = def ? t(NAV_HINT_KEYS[f.id] ?? `flags.description.${def.id}`) : "";
               return (
                 <SettingsSwitch
@@ -173,15 +172,15 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
                         })}`
                   }
                   error={unmet.length > 0 ? fmt(t("flags.requiresUnmet"), { deps: unmet.map(depWithRing).join("、") }) : null}
-                  value={f.effective}
+                  value={f.requested ?? f.effective}
                   disabled={busyIds.has(f.id)}
-                  onValueChange={() => {
-                    if (locked) {
-                      // H2：锁定行可点但不写——toast 提示依赖（不调 flags.set，fail-closed 语义不变）。
+                  onValueChange={(next) => {
+                    if (next && unmet.length > 0) {
+                      // 只允许向「开」方向拦截未满足依赖；「关」方向永远允许（开关值绑 requested，防已请求态显示成关并关不掉）。
                       toast.show(fmt(t("flags.lockedToast"), { id: f.id, deps: unmet.map(depWithRing).join("、") }), { variant: "info" });
                       return;
                     }
-                    toggle(f.id, f.effective);
+                    toggle(f.id, f.requested ?? f.effective);
                   }}
                 />
               );

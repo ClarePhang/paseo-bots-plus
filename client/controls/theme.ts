@@ -16,7 +16,7 @@ export function multilineStyle(colors: Colors, minHeight: number, monospace = fa
     minHeight,
     color: colors.foreground,
     backgroundColor: colors.surface2,
-    borderColor: "transparent",
+    borderColor: colors.border,
     borderWidth: 1,
     borderRadius: 6,
     paddingHorizontal: 12,

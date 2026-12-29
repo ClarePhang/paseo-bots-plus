@@ -184,6 +184,9 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
   const [secretRowId, setSecretRowId] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0); // InputField 非受控：成功后递增 key 重挂载清空输入
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [libTab, setLibTab] = useState<"skills" | "mcp">("skills");
+  const [skillFormOpen, setSkillFormOpen] = useState(false);
+  const [mcpFormOpen, setMcpFormOpen] = useState(false);
   const toast = useToast();
 
   async function act(key: string, fn: () => Promise<unknown>, done: string): Promise<boolean> {
@@ -265,12 +268,24 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
 
   return (
     <View style={{ gap: 12, paddingVertical: 8 }}>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Button colors={theme.colors} size="sm" variant={libTab === "skills" ? "default" : "outline"} label={t("library.tab.skills")} onPress={() => setLibTab("skills")} />
+        <Button colors={theme.colors} size="sm" variant={libTab === "mcp" ? "default" : "outline"} label={t("library.tab.mcp")} onPress={() => setLibTab("mcp")} />
+      </View>
+      {libTab === "skills" ? (
+      <>
       {f12 ? (
         <SettingsSection title={t("library.skills.section")} info={t("library.skills.info")}>
+          <View style={{ gap: 10 }}>
+
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 }}>
+            <Text style={small}>{`${t("library.tab.skills")} (${(skills.data?.skills ?? []).length})`}</Text>
+            <Button colors={theme.colors} size="sm" variant={skillFormOpen ? "secondary" : "default"} icon="Plus" label={t("library.add.title")} onPress={() => setSkillFormOpen((v) => !v)} />
+          </View>
           <SettingsCard>
             {skills.loading ? <Loading /> : null}
             {skills.error ? <Text style={err}>{skills.error}</Text> : null}
-            {!skills.loading && (skills.data?.skills ?? []).length === 0 ? <Text style={small}>{t("library.skills.empty")}</Text> : null}
+            {!skills.loading && (skills.data?.skills ?? []).length === 0 ? <View style={{ padding: 16 }}><Text style={small}>{t("library.skills.empty")}</Text></View> : null}
             {(skills.data?.skills ?? []).map((row: SkillRow) => {
               const open = expanded[`skill:${row.id}`] === true;
               return (
@@ -312,8 +327,10 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
                 </View>
               );
             })}
-            <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-              <Text style={{ fontSize: 13, color: theme.colors.foreground }}>{t("library.add.title")}</Text>
+          </SettingsCard>
+          {skillFormOpen ? (
+          <SettingsCard>
+            <View style={{ paddingBottom: 12, gap: 8 }}>
               <InputField
                 key={`sid-${epoch}`}
                 colors={theme.colors}
@@ -362,17 +379,30 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
               </SheetActions>
             </View>
           </SettingsCard>
+          ) : null}
+          </View>
         </SettingsSection>
       ) : (
         <Text style={small}>{fmt(t("library.flag.off"), { flag: "F12" })}</Text>
       )}
 
+      </>
+      ) : null}
+
+      {libTab === "mcp" ? (
+      <>
       {f13 ? (
         <SettingsSection title={t("library.mcp.section")} info={t("library.mcp.info")}>
+          <View style={{ gap: 10 }}>
+
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 }}>
+            <Text style={small}>{`${t("library.tab.mcp")} (${(mcp.data?.servers ?? []).length})`}</Text>
+            <Button colors={theme.colors} size="sm" variant={mcpFormOpen ? "secondary" : "default"} icon="Plus" label={t("library.mcp.form.title")} onPress={() => setMcpFormOpen((v) => !v)} />
+          </View>
           <SettingsCard>
             {mcp.loading ? <Loading /> : null}
             {mcp.error ? <Text style={err}>{mcp.error}</Text> : null}
-            {!mcp.loading && (mcp.data?.servers ?? []).length === 0 ? <Text style={small}>{t("library.mcp.empty")}</Text> : null}
+            {!mcp.loading && (mcp.data?.servers ?? []).length === 0 ? <View style={{ padding: 16 }}><Text style={small}>{t("library.mcp.empty")}</Text></View> : null}
             {(mcp.data?.servers ?? []).map((row: McpRow) => {
               const missing = missingSecretKeys(row);
               const hasSecretKeys = row.envKeys.length > 0 || (row.headerKeys ?? []).length > 0;
@@ -430,12 +460,14 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
               );
             })}
             <Text style={small}>{t("library.mcp.bindHint")}</Text>
-            <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-              <Text style={{ fontSize: 13, color: theme.colors.foreground }}>{t("library.mcp.form.title")}</Text>
+          </SettingsCard>
+          {mcpFormOpen ? (
+          <SettingsCard>
+            <View style={{ paddingBottom: 12, gap: 8 }}>
               <InputField
                 key={`mid-${epoch}`}
                 colors={theme.colors}
-                label={t("library.add.id")}
+                label={t("library.mcp.form.id")}
                 error={mcpIdErr}
                 initialValue={mcpDraft.id}
                 monospace
@@ -523,10 +555,14 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
               </SheetActions>
             </View>
           </SettingsCard>
+          ) : null}
+          </View>
         </SettingsSection>
       ) : (
         <Text style={small}>{fmt(t("library.flag.off"), { flag: "F13" })}</Text>
       )}
+      </>
+      ) : null}
       {secretRowId !== null && (mcp.data?.servers ?? []).some((r) => r.id === secretRowId) ? (
         <SecretModalBody
           key={secretRowId}

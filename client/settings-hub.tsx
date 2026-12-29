@@ -37,6 +37,15 @@ const TAB_ICONS: Record<HubTab, string> = {
   usage: "BarChart3",
 };
 
+const TAB_SUBTITLE_KEY: Record<HubTab, string> = {
+  general: "settings.tabSub.general",
+  flags: "settings.tabSub.flags",
+  library: "settings.tabSub.library",
+  presets: "settings.tabSub.presets",
+  compat: "settings.tabSub.compat",
+  usage: "settings.tabSub.usage",
+};
+
 function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] }) {
   const { settings, commit } = useBotsPlusUi();
   const values = settings.status === "ready" ? settings.values : null;
@@ -101,8 +110,16 @@ export function BotsPlusSettingsHub(props: BotsPlusSettingsHubProps) {
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
 
+  const pageHeader = (
+    <View style={{ gap: 3, paddingHorizontal: 4, paddingBottom: 4 }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: 20, fontWeight: "700" }}>{t(TAB_LABEL_KEY[tab])}</Text>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{t(TAB_SUBTITLE_KEY[tab])}</Text>
+    </View>
+  );
+
   const panels = (
     <>
+      {pageHeader}
       {tab === "general" ? <GeneralSettingsPanel theme={theme} /> : null}
       {tab === "flags" ? <FlagsSettingsScreen {...props} /> : null}
       {tab === "library" ? <LibrarySettingsScreen {...props} /> : null}

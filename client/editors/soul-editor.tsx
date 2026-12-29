@@ -33,7 +33,7 @@ export function SoulEditor({ bot, onCommit, colors, onError, disabled: externalD
     <SettingsCard>
       <TextAreaField
         colors={colors}
-        label={t("soul.title")}
+        label={t("soul.field")}
         hint={t("soul.hint")}
         minHeight={140}
         value={draft}

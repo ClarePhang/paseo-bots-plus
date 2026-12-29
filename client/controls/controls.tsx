@@ -208,7 +208,7 @@ export function InputField({ colors, label, hint, error, initialValue, monospace
               paddingHorizontal: 12,
               borderRadius: compact ? 8 : 6,
               borderWidth: 1,
-              borderColor: "transparent",
+              borderColor: colors.border,
               backgroundColor: colors.surface2,
               color: colors.foreground,
               fontSize: monospace ? code() : ui(14),

@@ -156,7 +156,7 @@ export const flagsListRpc = defineRpc({
   input: z.object({ botId: z.string().nullable().default(null) }),
   output: z.object({
     flags: z.array(
-      z.object({ id: z.string(), effective: z.boolean(), source: z.string(), requiresUnmet: z.array(z.string()) }),
+      z.object({ id: z.string(), requested: z.boolean().default(false), effective: z.boolean(), source: z.string(), requiresUnmet: z.array(z.string()) }),
     ),
   }),
 });

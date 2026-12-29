@@ -772,6 +772,8 @@ export default function contribute(server: PluginServerContext) {
     return {
       flags: computeFlags(botFlags, host, FLAGS).map((s) => ({
         id: s.id,
+        // requested 为解析序 bot ?? host ?? 默认的真实请求态（不叠 requires 闭包），避免 UI 开关把未生效误显示成已关闭。
+        requested: botFlags[s.id] ?? host[s.id] ?? (FLAGS.find((d) => d.id === s.id)?.default === "on"),
         effective: s.effective,
         source: s.source,
         requiresUnmet: s.requiresUnmet,

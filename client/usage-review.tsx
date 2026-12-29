@@ -150,7 +150,7 @@ export function UsageReviewScreen({ theme, client }: PluginSurfaceProps & { clie
           <SettingsSelect
             label={t("usage.propose.anchor")}
             value={anchorId}
-            options={activeBots.map((bot) => ({ label: botOption(bot), value: bot.id }))}
+            options={[{ label: t("usage.propose.anchorPlaceholder"), value: "" }, ...activeBots.map((bot) => ({ label: botOption(bot), value: bot.id }))]}
             onValueChange={setAnchorId}
             disabled={!f15 || busy || activeBots.length === 0}
           />
