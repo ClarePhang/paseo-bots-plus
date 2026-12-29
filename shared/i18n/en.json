@@ -751,5 +751,17 @@
   "settings.general.defaultProviderAuto": "None (form default)",
   "settings.general.defaultPreset": "Default preset",
   "settings.general.noDefaultPreset": "No preset",
-  "settings.general.sidebarHint": "Manage pinned sidebar bots and order via the gear next to Bots+ in the sidebar."
+  "settings.general.sidebarHint": "Manage pinned sidebar bots and order via the gear next to Bots+ in the sidebar.",
+  "bots.workspace.overview": "Overview",
+  "bots.workspace.overviewTitle": "Bots+ Workspace",
+  "bots.workspace.overviewHint": "Pick a bot on the left to view and edit its settings; chats open in native Paseo sessions.",
+  "bots.workspace.statActive": "Active bots",
+  "bots.workspace.statArchivedSub": "{count} archived",
+  "bots.workspace.statUnmet": "Missing deps",
+  "bots.workspace.pickBot": "Pick a bot to configure",
+  "bots.workspace.quickActions": "Quick actions",
+  "bots.workspace.collapseList": "Collapse bot list",
+  "bots.workspace.expandList": "Expand bot list",
+  "bots.workspace.settingsHubTitle": "Settings sections",
+  "settings.hub.open": "Bots+ Settings"
 }

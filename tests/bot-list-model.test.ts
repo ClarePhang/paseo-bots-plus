@@ -33,15 +33,17 @@ test("visibleBotsForList：默认隐藏已归档并统计 hiddenArchived；主�
   assert.equal(allArch.hiddenArchived, 1);
 });
 
-test("主页紧凑门禁：去掉 flags 计数噪音行与三条全宽 EntryRow，行按钮为主 Pressable 的兄弟节点且带 pin/菜单", () => {
+test("主页紧凑门禁：行按钮为主 Pressable 的兄弟节点且带 pin/菜单，宽屏分栏复用同一行卡与嵌入详情", () => {
   const bs = readFileSync(path.join(root, "client/bots-screen.tsx"), "utf8");
-  const start = bs.indexOf("/** UI1：Bots 主页面");
+  const start = bs.indexOf("function BotRowCard(");
+  assert.ok(start > 0, "BotRowCard 未定义");
   const end = bs.indexOf("/** 新建 bot 面板", start);
   const sec = bs.slice(start, end);
-  assert.ok(!sec.includes("<EntryRow") && !sec.includes("flagsOn"), "主页仍保留全宽入口行或 flags 计数行");
+  assert.ok(!bs.includes("<EntryRow") && !sec.includes("flagsOn"), "主页仍保留全宽入口行或 flags 计数行");
   assert.ok(!bs.includes("function BotCard("), "旧大卡片 BotCard 未清理");
-  assert.ok(sec.includes("visibleBotsForList(") && sec.includes("togglePin(bot.id)") && sec.includes("<KebabButton"), "缺过滤、pin 切换或 kebab 菜单");
+  assert.ok(bs.includes("visibleBotsForList(") && sec.includes("onTogglePin") && sec.includes("<KebabButton"), "缺过滤、pin 切换或 kebab 菜单");
   // 兄弟节点而非嵌套：主 Pressable 闭合后才出现 pin Pressable 与 KebabButton
-  const mainClose = sec.indexOf("</Pressable>\n              <View style={{ flexDirection: \"row\", alignItems: \"center\", paddingRight: 6 }}>");
+  const mainClose = sec.indexOf('</Pressable>\n      <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}>');
   assert.ok(mainClose > 0, "主行 Pressable 与右侧操作区不是兄弟节点结构");
+  assert.ok(bs.includes("isSplitWorkspace(layout.compact, surfaceWidth)") && bs.includes("onShowOverview={() => setSelectedBotId(null)}"), "分栏工作台接线缺失");
 });

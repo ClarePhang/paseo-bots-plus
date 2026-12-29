@@ -592,3 +592,13 @@ $BOTS_PLUS_DIR/
 **卡语义**：复用 `approvals.propose`（`kind: "flag-promotion"`）——审计由 propose 内部先写（§5 审计先于动作）；`decide()` 只改卡状态，**不会调用 `flags.set`**。锚点 bot 仅决定卡片的存储归属（`approvals/<botId>/`），避免非法伪 id（`SAFE_ID` 不允许 `__host__` 形态），也不扩 `SAFE_ID`/decisions 契约。
 
 **已知边界**：仅当前 ISO 周（无周切换）；`retire` 需跨两周期，当前不可达；评审不自动晋级/降级——应用动作仍走 `flags.set`（人工）。
+
+### 3.17 Bots 主页双栏工作台与设置中心左竖导航（2026-12-29）
+
+> 参考 `paseo-bots` v0.15.1 `BotsSurface` 的页面内 master-detail 布局（普通 `addScreen` 自绘左列，非宿主侧栏专用 API），保留 Bots+ 原生聊天跳转与详情路由，不自绘聊天、不嵌 `AgentChat`。
+
+- **`bots` 主页（`BotsScreen`）**：外层按实测宽度与 `layout.compact` 经纯函数 `isSplitWorkspace(compact, width)`（阈值 `WORKSPACE_SPLIT_MIN_WIDTH = 640`，未测量时宽屏乐观分栏避免首帧闪列表）决定分栏。
+  - **分栏态**：左列固定 `WORKSPACE_LIST_WIDTH = 300px`（`surfaceSidebar` 背景 + 右边框），顶部搜索 + `ChevronsLeft` 收起按钮，次行「概览」与已归档开关，中部 bot 列表（复用 `BotRowCard`：主点击区与 pin/kebab 兄弟节点分离），底部固定操作栏（`+ 新建 bot` + 审批/Doctor/设置图标按钮）。收起后变 56px 图标轨（`WORKSPACE_RAIL_WIDTH`，展开/`+`新建/头像选 bot/底部审批与设置入口）；折叠态持久化在设备设置 `bots-plus-ui.workspaceListCollapsed`（`scope: "device"`，zod default 补旧文档，不发 RPC，LD-4 不变）。
+  - **右栏**：选中 bot 时渲染嵌入态 `<BotDetailScreen key={selectedBotId} embedded onShowOverview>`（按 key 切换 bot 重置分区与搜索状态，内层自带 `ScrollView` 独立滚动；嵌入态头部下方附「打开主聊天」`navigation.openAgent` 与「概览」按钮）；未选中时渲染概览 Dashboard（未归档/待审批/缺依赖三统计卡 + 快捷入口 + 前 6 bot 快速选择 + 默认折叠 Teams 卡，Teams 编辑器放右栏而非挤进 300px 左列）。
+  - **选中与路由**：分栏内点击 bot 只本地 `setSelectedBotId`（不进路由历史）；`bot-detail` 独立 screen 保留（侧栏置顶「打开详情」、办公室摘要卡等外部跳转不受影响）。`bots` screen 支持 `params.botId` 初值，列表刷新经 `retainSelectedBot` 剔除已删除 bot 回概览。窄屏（`layout.compact` 或实测宽 < 640px）保持原单栏列表跳 `bot-detail`。
+- **设置中心（`BotsPlusSettingsHub`）**：`isVerticalHubNav(layout.compact, width)`（阈值 600px）为真时改左侧竖排导航列（宽 `HUB_NAV_WIDTH = 176px`，6 个带图标 Tab 行，`accessibilityState.selected`）+ 右内容区（按 Tab 懒挂载子面不变）；`screenMode=true`（`addScreen` 路由）左右各自 `ScrollView` 独立滚动，`addSettingsScreen` 模式交给宿主页面滚动；窄屏回退顶部横排按钮 + `ScrollView`。

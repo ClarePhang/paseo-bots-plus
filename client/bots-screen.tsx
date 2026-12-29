@@ -27,7 +27,15 @@ import {
 } from "../shared/contracts.ts";
 import { FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
-import { visibleBotsForList } from "./bot-list-model.ts";
+import { sortBotsForList, visibleBotsForList } from "./bot-list-model.ts";
+import {
+  WORKSPACE_LIST_WIDTH,
+  WORKSPACE_RAIL_WIDTH,
+  isSplitWorkspace,
+  resolveBotRowPress,
+  retainSelectedBot,
+  summarizeBotsOverview,
+} from "./workspace-layout.ts";
 import { togglePinnedBot } from "./sidebar-settings.ts";
 import { detailSectionIcon, filterDetailSections } from "./detail-nav.ts";
 import type { Bot, RoutineSchedule } from "../shared/bot-schema.ts";
@@ -237,19 +245,221 @@ export function useModelCatalog(): ModelCatalog {
   return catalog;
 }
 
-/** UI1：Bots 主页面——参考上游 BotSidebar 的信息密度：紧凑工具栏（搜索+新建+审批/Doctor/归档 chip）、
- * 置顶优先 bot 行（兄弟节点 pin 与 kebab 菜单，主点击区不嵌套 Pressable）、归档默认折叠、Teams 区可折叠。 */
-export function BotsScreen({ theme, layout, client }: PluginScreenProps & { client: PluginClientContext }) {
+function IconBoxButton({ theme, icon, label, onPress, badge }: { theme: PluginScreenProps["theme"]; icon: string; label: string; onPress(): void; badge?: boolean }) {
+  const { hovered, hoverProps } = useHover();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      {...hoverProps}
+      style={({ pressed }) => ({
+        width: 34,
+        height: 34,
+        borderRadius: 8,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
+      })}
+    >
+      <Icon name={icon} size={16} color={theme.colors.foregroundMuted} />
+      {badge ? <View style={{ position: "absolute", top: 4, right: 4, width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.statusWarning }} /> : null}
+    </Pressable>
+  );
+}
+
+/** 列表 bot 行：主点击区与 pin/kebab 兄弟节点分离；分栏左列用 selected 高亮替代 ChevronRight。 */
+function BotRowCard({ theme, bot, pinned, pinDisabled, selected, compact, onPress, onTogglePin, onOpenMenu }: {
+  theme: PluginScreenProps["theme"];
+  bot: BotListRow;
+  pinned: boolean;
+  pinDisabled: boolean;
+  selected?: boolean;
+  compact?: boolean;
+  onPress(): void;
+  onTogglePin(): void;
+  onOpenMenu(anchor: Parameters<ReturnType<typeof useMenu>["open"]>[0]["anchor"]): void;
+}) {
+  const unmetCount = Object.keys(bot.unmetRequires ?? {}).length;
+  const displayName = bot.title || bot.name || bot.id;
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        borderRadius: 12,
+        backgroundColor: selected ? nativeTokens(theme.colors).surfaceSidebarSelected : theme.colors.surface1,
+        borderWidth: 1,
+        borderColor: selected ? theme.colors.accent : theme.colors.border,
+        minHeight: compact ? 52 : 60,
+        opacity: bot.archived ? 0.65 : 1,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={displayName}
+        accessibilityState={selected !== undefined ? { selected } : undefined}
+        onPress={onPress}
+        style={({ pressed }) => ({ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, padding: compact ? 8 : 10, opacity: pressed ? 0.75 : 1 })}
+      >
+        <Avatar avatar={bot.avatar} size={compact ? 30 : 34} dark={nativeTokens(theme.colors).dark} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600", flexShrink: 1 }}>{displayName}</Text>
+            {bot.archived ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }}>{t("bots.archivedBadge")}</Text>
+            ) : null}
+          </View>
+          <Text numberOfLines={1} style={{ color: unmetCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
+            {[displayName !== bot.id ? bot.id : null, unmetCount > 0 ? fmt(t("bots.missingRequires"), { count: unmetCount }) : null].filter(Boolean).join(" · ") || (bot.team ? `team: ${bot.team}` : "")}
+          </Text>
+        </View>
+        {compact ? null : <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />}
+      </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis")}
+          accessibilityState={{ selected: pinned }}
+          hitSlop={6}
+          disabled={pinDisabled}
+          onPress={onTogglePin}
+          style={({ pressed }) => ({ minWidth: compact ? 32 : 40, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
+        >
+          <Icon name="Pin" size={15} color={pinned ? theme.colors.accent : theme.colors.foregroundMuted} />
+        </Pressable>
+        <KebabButton
+          colors={theme.colors}
+          label={fmt(t("bots.row.actionsA11y"), { name: displayName })}
+          onOpen={onOpenMenu}
+        />
+      </View>
+    </View>
+  );
+}
+
+/** 分栏工作台未选中 bot 时的右屏概览：统计、快捷入口、快速选 bot 与可折叠 Teams，不放纯装饰 Splash。 */
+function BotOverviewDashboard({ theme, client, list, pinnedBots, pendingCount, onSelectBot, onNewBot, onOpenApprovals, onOpenDoctor, onOpenSettings, showTeams, teamsOpen, onToggleTeams, canImportPack }: {
+  theme: PluginScreenProps["theme"];
+  client: PluginClientContext;
+  list: readonly BotListRow[];
+  pinnedBots: readonly string[];
+  pendingCount: number;
+  onSelectBot(id: string): void;
+  onNewBot(): void;
+  onOpenApprovals(): void;
+  onOpenDoctor(): void;
+  onOpenSettings(): void;
+  showTeams: boolean;
+  teamsOpen: boolean;
+  onToggleTeams(): void;
+  canImportPack: boolean;
+}) {
+  const summary = summarizeBotsOverview(list);
+  const preview = sortBotsForList(list.filter((b) => !b.archived), pinnedBots).slice(0, 6);
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: 24, gap: 16 }}>
+      <View style={{ gap: 4 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700" }}>{t("bots.workspace.overviewTitle")}</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("bots.workspace.overviewHint")}</Text>
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+        <View style={{ flex: 1, minWidth: 150, backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 4 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 26, fontWeight: "700" }}>{summary.activeCount}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.workspace.statActive")}</Text>
+          {summary.archivedCount > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{fmt(t("bots.workspace.statArchivedSub"), { count: summary.archivedCount })}</Text> : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onOpenApprovals}
+          style={({ pressed }) => ({ flex: 1, minWidth: 150, backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 4, opacity: pressed ? 0.8 : 1 })}
+        >
+          <Text style={{ color: pendingCount > 0 ? theme.colors.statusWarning : theme.colors.foreground, fontSize: 26, fontWeight: "700" }}>{pendingCount}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("screen.approvals.title")}</Text>
+        </Pressable>
+        <View style={{ flex: 1, minWidth: 150, backgroundColor: theme.colors.surface1, borderRadius: 12, padding: 14, gap: 4 }}>
+          <Text style={{ color: summary.unmetBotCount > 0 ? theme.colors.statusWarning : theme.colors.foreground, fontSize: 26, fontWeight: "700" }}>{summary.unmetBotCount}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.workspace.statUnmet")}</Text>
+        </View>
+      </View>
+      <View style={{ gap: 8 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{t("bots.workspace.quickActions")}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button colors={theme.colors} variant="default" icon="Plus" label={t("presets.new.title")} onPress={onNewBot} />
+          <Button colors={theme.colors} variant="outline" icon="ShieldCheck" label={t("screen.approvals.title")} onPress={onOpenApprovals} />
+          <Button colors={theme.colors} variant="outline" icon="Stethoscope" label={t("bots.doctorEntry")} onPress={onOpenDoctor} />
+          <Button colors={theme.colors} variant="outline" icon="Settings2" label={t("settings.hub.title")} onPress={onOpenSettings} />
+        </View>
+      </View>
+      {preview.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{t("bots.workspace.pickBot")}</Text>
+          <SettingsCard>
+            {preview.map((bot, idx) => {
+              const displayName = bot.title || bot.name || bot.id;
+              const unmetCount = Object.keys(bot.unmetRequires ?? {}).length;
+              return (
+                <Pressable
+                  key={bot.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={displayName}
+                  onPress={() => onSelectBot(bot.id)}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: 10,
+                    minHeight: 50,
+                    borderBottomWidth: idx === preview.length - 1 ? 0 : 1,
+                    borderBottomColor: theme.colors.border,
+                    opacity: pressed ? 0.75 : 1,
+                  })}
+                >
+                  <Avatar avatar={bot.avatar} size={28} dark={nativeTokens(theme.colors).dark} />
+                  <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>{displayName}</Text>
+                  {unmetCount > 0 ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11 }}>{fmt(t("bots.missingRequires"), { count: unmetCount })}</Text> : null}
+                  <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
+                </Pressable>
+              );
+            })}
+          </SettingsCard>
+        </View>
+      ) : null}
+      {showTeams ? (
+        <View style={{ gap: 6 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: teamsOpen }}
+            onPress={onToggleTeams}
+            style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed ? theme.colors.surface1 : "transparent" })}
+          >
+            <Icon name="Users" size={16} color={theme.colors.foregroundMuted} />
+            <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("bots.teams.toggleLabel")}</Text>
+            <Icon name={teamsOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
+          </Pressable>
+          {teamsOpen ? <TeamsSection theme={theme} client={client} bots={list as BotListRow[]} canImportPack={canImportPack} /> : null}
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+/** Bots 主页面：宽屏分栏（左 300px 列表列可收成 56px 图标轨 + 右详情/概览），窄屏保持单栏列表跳详情路由。 */
+export function BotsScreen({ theme, host, layout, params, navigation, client }: PluginScreenProps & { client: PluginClientContext }) {
   const bots = useRpcPoll(client, botsListRpc, {}, pollMs);
   const approvals = useRpcPoll(client, approvalsPendingRpc, {}, pollMs);
   const presets = usePresetsSettings();
   const { settings: uiSettings, commit: uiCommit } = useBotsPlusUi();
   const pinnedBots = uiSettings.status === "ready" ? uiSettings.values.pinnedBots : [];
+  const listCollapsed = uiSettings.status === "ready" ? uiSettings.values.workspaceListCollapsed : false;
   const [creating, setCreating] = useState(false);
   const flags = useRpcPoll(client, flagsListRpc, { botId: null }, 30_000);
   const f24On = flags.data?.flags.find((f) => f.id === "F24")?.effective ?? false;
   const f31On = flags.data?.flags.find((f) => f.id === "F31")?.effective ?? false;
   const list = bots.data?.bots ?? [];
+  const [surfaceWidth, setSurfaceWidth] = useState(0);
+  const split = isSplitWorkspace(layout.compact, surfaceWidth);
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(() => (typeof params.botId === "string" && params.botId ? params.botId : null));
   const [botQuery, setBotQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -257,6 +467,15 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
   const { rows, totalArchived, hiddenArchived } = visibleBotsForList(list, { query: botQuery, showArchived, pinnedBots });
   const toast = useToast();
   const menu = useMenu();
+
+  useEffect(() => {
+    if (typeof params.botId === "string" && params.botId) setSelectedBotId(params.botId);
+  }, [params.botId]);
+
+  useEffect(() => {
+    if (!bots.data) return;
+    setSelectedBotId((cur) => retainSelectedBot(cur, bots.data?.bots ?? []));
+  }, [bots.data]);
 
   async function togglePin(botId: string) {
     if (uiSettings.status !== "ready") return;
@@ -279,163 +498,273 @@ export function BotsScreen({ theme, layout, client }: PluginScreenProps & { clie
     }
   }
 
+  function openSettingsHub() {
+    client.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "general" } });
+  }
+
+  function pressBot(botId: string) {
+    const next = resolveBotRowPress({ split, botId });
+    if (next.openStandaloneDetail) {
+      const bot = list.find((b) => b.id === botId);
+      const displayName = bot ? bot.title || bot.name || bot.id : botId;
+      client.openScreen({ screenId: "bot-detail", params: { botId, title: displayName } });
+    } else if (next.selectedBotId) {
+      setSelectedBotId(next.selectedBotId);
+    }
+  }
+
+  const rowMenu = (bot: BotListRow, displayName: string, pinned: boolean) => (anchor: Parameters<typeof menu.open>[0]["anchor"]) =>
+    menu.open({
+      anchor,
+      title: displayName,
+      closeLabel: t("editors.menuClose"),
+      entries: [
+        { label: pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis"), icon: "Pin", onSelect: () => void togglePin(bot.id) },
+        { label: t("presets.menu.save"), icon: "BookmarkPlus", onSelect: () => void saveRowPreset(bot.id) },
+      ],
+    });
+
+  const tokens = nativeTokens(theme.colors);
+  const railBots = sortBotsForList(list.filter((b) => !b.archived), pinnedBots);
+
   return (
-    <MenuProvider colors={theme.colors} compact={layout.compact}>
-      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <SearchField colors={theme.colors} value={botQuery} onChangeText={setBotQuery} placeholder={t("bots.search.placeholder")} clearLabel={t("flags.search.clear")} />
+    <View
+      style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && w !== surfaceWidth) setSurfaceWidth(w);
+      }}
+    >
+      <MenuProvider colors={theme.colors} compact={layout.compact}>
+        {split ? (
+          <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
+            {listCollapsed ? (
+              <View style={{ width: WORKSPACE_RAIL_WIDTH, backgroundColor: tokens.surfaceSidebar, borderRightWidth: 1, borderRightColor: theme.colors.border, alignItems: "center", paddingTop: 8, paddingBottom: 8, gap: 6 }}>
+                <IconBoxButton theme={theme} icon="ChevronsRight" label={t("bots.workspace.expandList")} onPress={() => void uiCommit((v) => ({ ...v, workspaceListCollapsed: false }))} />
+                <IconBoxButton theme={theme} icon="Plus" label={t("presets.new.title")} onPress={() => setCreating(true)} />
+                <ScrollView style={{ flex: 1, width: "100%" }} contentContainerStyle={{ alignItems: "center", gap: 6, paddingVertical: 4 }}>
+                  {railBots.map((bot) => (
+                    <Pressable
+                      key={bot.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={bot.title || bot.name || bot.id}
+                      accessibilityState={{ selected: selectedBotId === bot.id }}
+                      onPress={() => setSelectedBotId(bot.id)}
+                      style={({ pressed }) => ({
+                        width: 42,
+                        height: 42,
+                        borderRadius: 10,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderWidth: 1,
+                        borderColor: selectedBotId === bot.id ? theme.colors.accent : "transparent",
+                        backgroundColor: selectedBotId === bot.id ? tokens.surfaceSidebarSelected : pressed ? theme.colors.surface1 : "transparent",
+                      })}
+                    >
+                      <Avatar avatar={bot.avatar} size={28} dark={tokens.dark} />
+                    </Pressable>
+                  ))}
+                </ScrollView>
+                <IconBoxButton theme={theme} icon="ShieldCheck" label={t("screen.approvals.title")} badge={pendingCount > 0} onPress={() => client.openScreen({ screenId: "approvals" })} />
+                <IconBoxButton theme={theme} icon="Settings2" label={t("settings.hub.open")} onPress={openSettingsHub} />
+              </View>
+            ) : (
+              <View style={{ width: WORKSPACE_LIST_WIDTH, backgroundColor: tokens.surfaceSidebar, borderRightWidth: 1, borderRightColor: theme.colors.border }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingTop: 10, paddingBottom: 6 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <SearchField colors={theme.colors} value={botQuery} onChangeText={setBotQuery} placeholder={t("bots.search.placeholder")} clearLabel={t("flags.search.clear")} />
+                  </View>
+                  <IconBoxButton theme={theme} icon="ChevronsLeft" label={t("bots.workspace.collapseList")} onPress={() => void uiCommit((v) => ({ ...v, workspaceListCollapsed: true }))} />
+                </View>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingBottom: 6 }}>
+                  <Button colors={theme.colors} size="xs" variant={selectedBotId === null ? "default" : "ghost"} icon="LayoutGrid" label={t("bots.workspace.overview")} onPress={() => setSelectedBotId(null)} />
+                  {totalArchived > 0 ? (
+                    <Button
+                      colors={theme.colors}
+                      size="xs"
+                      variant={showArchived ? "secondary" : "ghost"}
+                      icon="Archive"
+                      label={showArchived ? fmt(t("bots.archived.hideCount"), { count: hiddenArchived }) : fmt(t("bots.archived.showCount"), { count: totalArchived })}
+                      onPress={() => setShowArchived((v) => !v)}
+                    />
+                  ) : null}
+                </View>
+                {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12, paddingHorizontal: 12 }}>{bots.error}</Text> : null}
+                <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 8, paddingTop: 4, paddingBottom: 12, gap: 6 }}>
+                  {bots.loading ? <Loading /> : null}
+                  {bots.data && list.length === 0 ? (
+                    <View style={{ alignItems: "center", paddingVertical: 24, gap: 6 }}>
+                      <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{t("bots.empty.title")}</Text>
+                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>{t("bots.empty.body")}</Text>
+                    </View>
+                  ) : null}
+                  {list.length > 0 && rows.length === 0 ? (
+                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center", paddingVertical: 20 }}>
+                      {botQuery.trim() !== "" ? t("flags.search.empty") : t("bots.allArchivedEmpty")}
+                    </Text>
+                  ) : null}
+                  {rows.map((bot) => {
+                    const pinned = pinnedBots.includes(bot.id);
+                    return (
+                      <BotRowCard
+                        key={bot.id}
+                        theme={theme}
+                        bot={bot}
+                        pinned={pinned}
+                        pinDisabled={uiSettings.status !== "ready"}
+                        selected={selectedBotId === bot.id}
+                        compact
+                        onPress={() => pressBot(bot.id)}
+                        onTogglePin={() => void togglePin(bot.id)}
+                        onOpenMenu={rowMenu(bot, bot.title || bot.name || bot.id, pinned)}
+                      />
+                    );
+                  })}
+                </ScrollView>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 8, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setCreating(true)}
+                    style={({ pressed }) => ({ flex: 1, minHeight: 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, borderRadius: 8, backgroundColor: pressed ? theme.colors.surface1 : "transparent" })}
+                  >
+                    <Icon name="Plus" size={15} color={theme.colors.foregroundMuted} />
+                    <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 13 }}>{t("presets.new.title")}</Text>
+                  </Pressable>
+                  <IconBoxButton theme={theme} icon="ShieldCheck" label={`${t("screen.approvals.title")}${pendingCount > 0 ? ` (${pendingCount})` : ""}`} badge={pendingCount > 0} onPress={() => client.openScreen({ screenId: "approvals" })} />
+                  <IconBoxButton theme={theme} icon="Stethoscope" label={t("bots.doctorEntry")} onPress={() => client.openScreen({ screenId: "doctor" })} />
+                  <IconBoxButton theme={theme} icon="Settings2" label={t("settings.hub.open")} onPress={openSettingsHub} />
+                </View>
+              </View>
+            )}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              {selectedBotId ? (
+                <BotDetailScreen
+                  key={selectedBotId}
+                  theme={theme}
+                  host={host}
+                  layout={layout}
+                  params={{ botId: selectedBotId }}
+                  navigation={navigation}
+                  client={client}
+                  embedded
+                  onShowOverview={() => setSelectedBotId(null)}
+                />
+              ) : (
+                <BotOverviewDashboard
+                  theme={theme}
+                  client={client}
+                  list={list}
+                  pinnedBots={pinnedBots}
+                  pendingCount={pendingCount}
+                  onSelectBot={setSelectedBotId}
+                  onNewBot={() => setCreating(true)}
+                  onOpenApprovals={() => client.openScreen({ screenId: "approvals" })}
+                  onOpenDoctor={() => client.openScreen({ screenId: "doctor" })}
+                  onOpenSettings={openSettingsHub}
+                  showTeams={f24On}
+                  teamsOpen={teamsOpen}
+                  onToggleTeams={() => setTeamsOpen((v) => !v)}
+                  canImportPack={f31On}
+                />
+              )}
+            </View>
           </View>
-          <Button colors={theme.colors} variant="default" icon="Plus" label={t("presets.new.title")} onPress={() => setCreating(true)} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("settings.hub.title")}
-            onPress={() => client.openScreen({ screenId: "bots-plus-settings-screen", params: { tab: "general" } })}
-            style={({ pressed }) => ({ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
-          >
-            <Icon name="Settings2" size={18} color={theme.colors.foregroundMuted} />
-          </Pressable>
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-          <Button
-            colors={theme.colors}
-            size="sm"
-            variant={pendingCount > 0 ? "default" : "outline"}
-            icon="ShieldCheck"
-            label={pendingCount > 0 ? `${t("screen.approvals.title")} (${pendingCount})` : t("screen.approvals.title")}
-            onPress={() => client.openScreen({ screenId: "approvals" })}
-          />
-          <Button
-            colors={theme.colors}
-            size="sm"
-            variant="outline"
-            icon="Stethoscope"
-            label={t("bots.doctorEntry")}
-            onPress={() => client.openScreen({ screenId: "doctor" })}
-          />
-          {totalArchived > 0 ? (
-            <Button
-              colors={theme.colors}
-              size="sm"
-              variant={showArchived ? "secondary" : "ghost"}
-              icon="Archive"
-              label={showArchived ? fmt(t("bots.archived.hideCount"), { count: hiddenArchived }) : fmt(t("bots.archived.showCount"), { count: totalArchived })}
-              onPress={() => setShowArchived((v) => !v)}
-            />
-          ) : null}
-        </View>
-        {f24On ? (
-          <View style={{ gap: 6 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: teamsOpen }}
-              onPress={() => setTeamsOpen((v) => !v)}
-              style={({ pressed }) => ({
-                minHeight: 44,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                paddingHorizontal: 10,
-                borderRadius: 10,
-                backgroundColor: pressed ? theme.colors.surface1 : "transparent",
-              })}
-            >
-              <Icon name="Users" size={16} color={theme.colors.foregroundMuted} />
-              <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("bots.teams.toggleLabel")}</Text>
-              <Icon name={teamsOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
-            </Pressable>
-            {teamsOpen ? <TeamsSection theme={theme} client={client} bots={list} canImportPack={f31On} /> : null}
-          </View>
-        ) : null}
-        {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
-        {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
-        {bots.loading ? <Loading /> : null}
-        {bots.data && list.length === 0 ? (
-          <View style={{ alignItems: "center", paddingVertical: 32, gap: 6 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>{t("bots.empty.title")}</Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>{t("bots.empty.body")}</Text>
-          </View>
-        ) : null}
-        {list.length > 0 && rows.length === 0 ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", paddingVertical: 20 }}>
-            {botQuery.trim() !== "" ? t("flags.search.empty") : t("bots.allArchivedEmpty")}
-          </Text>
-        ) : null}
-        {rows.map((bot) => {
-          const pinned = pinnedBots.includes(bot.id);
-          const unmetCount = Object.keys(bot.unmetRequires ?? {}).length;
-          const displayName = bot.title || bot.name || bot.id;
-          return (
-            <View
-              key={bot.id}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                borderRadius: 12,
-                backgroundColor: theme.colors.surface1,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                minHeight: 60,
-                opacity: bot.archived ? 0.65 : 1,
-              }}
-            >
+        ) : (
+          <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <SearchField colors={theme.colors} value={botQuery} onChangeText={setBotQuery} placeholder={t("bots.search.placeholder")} clearLabel={t("flags.search.clear")} />
+              </View>
+              <Button colors={theme.colors} variant="default" icon="Plus" label={t("presets.new.title")} onPress={() => setCreating(true)} />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={displayName}
-                onPress={() => client.openScreen({ screenId: "bot-detail", params: { botId: bot.id, title: displayName } })}
-                style={({ pressed }) => ({ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, padding: 10, opacity: pressed ? 0.75 : 1 })}
+                accessibilityLabel={t("settings.hub.open")}
+                onPress={openSettingsHub}
+                style={({ pressed }) => ({ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
               >
-                <Avatar avatar={bot.avatar} size={34} dark={nativeTokens(theme.colors).dark} />
-                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600", flexShrink: 1 }}>{displayName}</Text>
-                    {bot.archived ? (
-                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }}>{t("bots.archivedBadge")}</Text>
-                    ) : null}
-                  </View>
-                  <Text numberOfLines={1} style={{ color: unmetCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
-                    {[displayName !== bot.id ? bot.id : null, unmetCount > 0 ? fmt(t("bots.missingRequires"), { count: unmetCount }) : null].filter(Boolean).join(" · ") || (bot.team ? `team: ${bot.team}` : "")}
-                  </Text>
-                </View>
-                <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
+                <Icon name="Settings2" size={18} color={theme.colors.foregroundMuted} />
               </Pressable>
-              <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 6 }}>
+            </View>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+              <Button
+                colors={theme.colors}
+                size="sm"
+                variant={pendingCount > 0 ? "default" : "outline"}
+                icon="ShieldCheck"
+                label={pendingCount > 0 ? `${t("screen.approvals.title")} (${pendingCount})` : t("screen.approvals.title")}
+                onPress={() => client.openScreen({ screenId: "approvals" })}
+              />
+              <Button
+                colors={theme.colors}
+                size="sm"
+                variant="outline"
+                icon="Stethoscope"
+                label={t("bots.doctorEntry")}
+                onPress={() => client.openScreen({ screenId: "doctor" })}
+              />
+              {totalArchived > 0 ? (
+                <Button
+                  colors={theme.colors}
+                  size="sm"
+                  variant={showArchived ? "secondary" : "ghost"}
+                  icon="Archive"
+                  label={showArchived ? fmt(t("bots.archived.hideCount"), { count: hiddenArchived }) : fmt(t("bots.archived.showCount"), { count: totalArchived })}
+                  onPress={() => setShowArchived((v) => !v)}
+                />
+              ) : null}
+            </View>
+            {f24On ? (
+              <View style={{ gap: 6 }}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis")}
-                  accessibilityState={{ selected: pinned }}
-                  hitSlop={6}
-                  disabled={uiSettings.status !== "ready"}
-                  onPress={() => void togglePin(bot.id)}
-                  style={({ pressed }) => ({ minWidth: 40, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
+                  accessibilityState={{ expanded: teamsOpen }}
+                  onPress={() => setTeamsOpen((v) => !v)}
+                  style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed ? theme.colors.surface1 : "transparent" })}
                 >
-                  <Icon name="Pin" size={16} color={pinned ? theme.colors.accent : theme.colors.foregroundMuted} />
+                  <Icon name="Users" size={16} color={theme.colors.foregroundMuted} />
+                  <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("bots.teams.toggleLabel")}</Text>
+                  <Icon name={teamsOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
                 </Pressable>
-                <KebabButton
-                  colors={theme.colors}
-                  label={fmt(t("bots.row.actionsA11y"), { name: displayName })}
-                  onOpen={(anchor) =>
-                    menu.open({
-                      anchor,
-                      title: displayName,
-                      closeLabel: t("editors.menuClose"),
-                      entries: [
-                        { label: pinned ? t("sidebar.settings.unpinBot") : t("sidebar.settings.pinThis"), icon: "Pin", onSelect: () => void togglePin(bot.id) },
-                        { label: t("presets.menu.save"), icon: "BookmarkPlus", onSelect: () => void saveRowPreset(bot.id) },
-                      ],
-                    })
-                  }
-                />
+                {teamsOpen ? <TeamsSection theme={theme} client={client} bots={list} canImportPack={f31On} /> : null}
               </View>
-            </View>
-          );
-        })}
-        {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} /> : null}
-        {!bots.loading && list.length === 0 ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.empty")}</Text>
-        ) : null}
-      </ScrollView>
-    </MenuProvider>
+            ) : null}
+            {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
+            {approvals.error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{fmt(t("bots.approvalsError"), { message: approvals.error })}</Text> : null}
+            {bots.loading ? <Loading /> : null}
+            {bots.data && list.length === 0 ? (
+              <View style={{ alignItems: "center", paddingVertical: 32, gap: 6 }}>
+                <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>{t("bots.empty.title")}</Text>
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>{t("bots.empty.body")}</Text>
+              </View>
+            ) : null}
+            {list.length > 0 && rows.length === 0 ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", paddingVertical: 20 }}>
+                {botQuery.trim() !== "" ? t("flags.search.empty") : t("bots.allArchivedEmpty")}
+              </Text>
+            ) : null}
+            {rows.map((bot) => {
+              const pinned = pinnedBots.includes(bot.id);
+              return (
+                <BotRowCard
+                  key={bot.id}
+                  theme={theme}
+                  bot={bot}
+                  pinned={pinned}
+                  pinDisabled={uiSettings.status !== "ready"}
+                  onPress={() => pressBot(bot.id)}
+                  onTogglePin={() => void togglePin(bot.id)}
+                  onOpenMenu={rowMenu(bot, bot.title || bot.name || bot.id, pinned)}
+                />
+              );
+            })}
+            {!bots.loading && list.length === 0 ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, padding: 12 }}>{t("bots.empty")}</Text>
+            ) : null}
+          </ScrollView>
+        )}
+      </MenuProvider>
+      {creating ? <NewBotSheet theme={theme} client={client} settings={presets.settings} onClose={() => setCreating(false)} /> : null}
+    </View>
   );
 }
 
@@ -1145,7 +1474,7 @@ function DetailSectionRow({
   );
 }
 
-export function BotDetailScreen({ theme, layout, params, navigation, client }: PluginScreenProps & { client: PluginClientContext }) {
+export function BotDetailScreen({ theme, layout, params, navigation, client, embedded = false, onShowOverview }: PluginScreenProps & { client: PluginClientContext; embedded?: boolean; onShowOverview?: () => void }) {
   const botId = params.botId ?? "";
   const detail = useRpcPoll(client, botsGetRpc, { id: botId }, pollMs);
   // SDK RpcOutput 是 z.input 侧（default 字段可选）；服务端 output 校验后实发全量——边界处按 output 断言。
@@ -1472,7 +1801,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
   // 批 D 两级导航（上游 BotPanel 形态）：默认分组行卡片列表；点行只挂载该单个分区，顶部带返回按钮。
   return (
     <MenuProvider colors={theme.colors} compact={layout.compact}>
-      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
+      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: embedded ? 16 : layout.compact ? 12 : 20, gap: 10 }}>
         {detail.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{detail.error}</Text> : null}
         {detail.loading ? <Loading /> : null}
         {bot && openSection ? (
@@ -1512,6 +1841,16 @@ export function BotDetailScreen({ theme, layout, params, navigation, client }: P
                 }
               />
             </View>
+            {embedded ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {canOpenAgent && bot.primaryChatId ? (
+                  <Button colors={theme.colors} size="sm" variant="default" icon="MessageSquare" label={t("bots.chat.openPrimary")} onPress={() => navigation?.openAgent({ agentId: bot.primaryChatId! })} />
+                ) : null}
+                {onShowOverview ? (
+                  <Button colors={theme.colors} size="sm" variant="outline" icon="LayoutGrid" label={t("bots.workspace.overview")} onPress={onShowOverview} />
+                ) : null}
+              </View>
+            ) : null}
             <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 6 }}>
               {problems.length === 0 ? (
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.problem.none")}</Text>

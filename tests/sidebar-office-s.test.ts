@@ -21,7 +21,8 @@ test("侧栏设置：defineSettings 为 device scope、id 合法、默认值与�
   assert.equal(botsPlusUiSettings.scope, "device");
   assert.equal(botsPlusUiSettings.version, 1);
   assert.deepEqual(botsPlusUiSettings.schema.parse({}), DEFAULT_BOTS_PLUS_UI);
-  assert.deepEqual(DEFAULT_BOTS_PLUS_UI, { pinnedBots: [], pinnedOpen: "detail", defaultProvider: "", defaultPresetId: "" });
+  assert.deepEqual(DEFAULT_BOTS_PLUS_UI, { pinnedBots: [], pinnedOpen: "detail", defaultProvider: "", defaultPresetId: "", workspaceListCollapsed: false });
+  assert.equal(botsPlusUiSettings.schema.parse({}).workspaceListCollapsed, false, "老 v1 文档无 workspaceListCollapsed 时自动补 false");
   assert.throws(() => botsPlusUiSettings.schema.parse({ pinnedBots: Array.from({ length: 9 }, (_, i) => `b${i}`) }));
   assert.throws(() => botsPlusUiSettings.schema.parse({ pinnedOpen: "other" }));
 });

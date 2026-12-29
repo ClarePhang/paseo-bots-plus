@@ -1,11 +1,12 @@
-/** Bots+ 统一设置页（批 M，参考上游只挂 1 个 settings 入口）：Tab 分段 + 常规面板 + 五个子设置面按 Tab 懒挂载。
- * 宿主 addSettingsScreen 无 params，故纯壳不自带 ScrollView（宿主设置页自带滚动）；作为 screen 打开时由外层包 ScrollView。 */
+/** Bots+ 统一设置页（参考上游只挂 1 个 settings 入口）：宽屏左竖导航双栏、窄屏顶部 Tab + 五个子设置面按 Tab 懒挂载。
+ * 宿主 addSettingsScreen 无 params 且自带滚动，故该模式由宿主滚动；作为 screen 打开时（screenMode）宽屏左右各自滚动、窄屏外层包 ScrollView。 */
 import { useEffect, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
-import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { Icon, SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { t } from "../shared/locales.ts";
 import { Button } from "./controls/index.ts";
+import { nativeTokens } from "./controls/native.ts";
 import { useModelCatalog } from "./bots-screen.tsx";
 import { useBotsPlusUi } from "./use-ui-settings.ts";
 import { usePresetsSettings } from "./presets-settings.tsx";
@@ -16,6 +17,7 @@ import { CompatSettingsScreen } from "./compat-settings.tsx";
 import { UsageReviewScreen } from "./usage-review.tsx";
 
 import { HUB_TABS, type HubTab } from "./hub-tabs.ts";
+import { HUB_NAV_WIDTH, isVerticalHubNav } from "./workspace-layout.ts";
 
 const TAB_LABEL_KEY: Record<HubTab, string> = {
   general: "settings.tab.general",
@@ -24,6 +26,15 @@ const TAB_LABEL_KEY: Record<HubTab, string> = {
   presets: "presets.screen.title",
   compat: "compat.screen.title",
   usage: "usage.screen.title",
+};
+
+const TAB_ICONS: Record<HubTab, string> = {
+  general: "Settings2",
+  flags: "Flag",
+  library: "Package",
+  presets: "Bookmark",
+  compat: "Layers",
+  usage: "BarChart3",
 };
 
 function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] }) {
@@ -91,11 +102,75 @@ export interface BotsPlusSettingsHubProps extends PluginSurfaceProps {
 }
 
 export function BotsPlusSettingsHub(props: BotsPlusSettingsHubProps) {
-  const { theme, initialTab, screenMode = false } = props;
+  const { theme, layout, initialTab, screenMode = false } = props;
   const [tab, setTab] = useState<HubTab>(initialTab ?? "general");
+  const [width, setWidth] = useState(0);
+  const vertical = isVerticalHubNav(layout.compact, width);
   useEffect(() => {
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
+
+  const panels = (
+    <>
+      {tab === "general" ? <GeneralSettingsPanel theme={theme} /> : null}
+      {tab === "flags" ? <FlagsSettingsScreen {...props} /> : null}
+      {tab === "library" ? <LibrarySettingsScreen {...props} /> : null}
+      {tab === "presets" ? <PresetsSettingsScreen {...props} /> : null}
+      {tab === "compat" ? <CompatSettingsScreen {...props} /> : null}
+      {tab === "usage" ? <UsageReviewScreen {...props} /> : null}
+    </>
+  );
+
+  if (vertical) {
+    const nav = (
+      <View style={{ width: HUB_NAV_WIDTH, flexShrink: 0, borderRightWidth: 1, borderRightColor: theme.colors.border, backgroundColor: nativeTokens(theme.colors).surfaceSidebar, padding: 8, gap: 2 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", paddingHorizontal: 8, paddingVertical: 6 }}>{t("bots.workspace.settingsHubTitle")}</Text>
+        {HUB_TABS.map((key) => {
+          const selected = tab === key;
+          return (
+            <Pressable
+              key={key}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              onPress={() => setTab(key)}
+              style={({ pressed }) => ({
+                minHeight: 40,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                backgroundColor: selected ? nativeTokens(theme.colors).surfaceSidebarSelected : pressed ? theme.colors.surface1 : "transparent",
+              })}
+            >
+              <Icon name={TAB_ICONS[key]} size={16} color={selected ? theme.colors.foreground : theme.colors.foregroundMuted} />
+              <Text numberOfLines={1} style={{ flex: 1, color: selected ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 13, fontWeight: selected ? "600" : "400" }}>
+                {t(TAB_LABEL_KEY[key])}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+    if (screenMode) {
+      return (
+        <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && w !== width) setWidth(w); }}>
+          {nav}
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 24 }}>
+            <View style={{ gap: 12 }}>{panels}</View>
+          </ScrollView>
+        </View>
+      );
+    }
+    return (
+      <View style={{ flexDirection: "row", alignItems: "stretch", backgroundColor: theme.colors.surface0 }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && w !== width) setWidth(w); }}>
+        {nav}
+        <View style={{ flex: 1, minWidth: 0, padding: 12 }}>
+          {panels}
+        </View>
+      </View>
+    );
+  }
 
   const body = (
     <View style={{ gap: 12, padding: 12 }}>
@@ -111,21 +186,22 @@ export function BotsPlusSettingsHub(props: BotsPlusSettingsHubProps) {
           />
         ))}
       </View>
-      {tab === "general" ? <GeneralSettingsPanel theme={theme} /> : null}
-      {tab === "flags" ? <FlagsSettingsScreen {...props} /> : null}
-      {tab === "library" ? <LibrarySettingsScreen {...props} /> : null}
-      {tab === "presets" ? <PresetsSettingsScreen {...props} /> : null}
-      {tab === "compat" ? <CompatSettingsScreen {...props} /> : null}
-      {tab === "usage" ? <UsageReviewScreen {...props} /> : null}
+      {panels}
     </View>
   );
 
   if (screenMode) {
     return (
-      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ paddingBottom: 24 }}>
-        {body}
-      </ScrollView>
+      <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && w !== width) setWidth(w); }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }}>
+          {body}
+        </ScrollView>
+      </View>
     );
   }
-  return <View style={{ backgroundColor: theme.colors.surface0 }}>{body}</View>;
+  return (
+    <View style={{ backgroundColor: theme.colors.surface0 }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && w !== width) setWidth(w); }}>
+      {body}
+    </View>
+  );
 }

@@ -17,6 +17,8 @@ export const botsPlusUiSettings = defineSettings({
     defaultProvider: z.string().default(""),
     /** 新建 bot 表单默认选中的预设 id（空或预设已删除=不预填）。 */
     defaultPresetId: z.string().default(""),
+    /** 双栏工作台左列表是否收起为窄图标轨（仅宽屏分栏态生效）。 */
+    workspaceListCollapsed: z.boolean().default(false),
   }),
 });
 

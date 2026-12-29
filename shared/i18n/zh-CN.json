@@ -751,5 +751,17 @@
   "settings.general.defaultProviderAuto": "不预填（按表单默认）",
   "settings.general.defaultPreset": "默认预设",
   "settings.general.noDefaultPreset": "不选预设",
-  "settings.general.sidebarHint": "左侧栏置顶 bot 列表与顺序请在左侧栏 Bots+ 右侧齿轮里管理。"
+  "settings.general.sidebarHint": "左侧栏置顶 bot 列表与顺序请在左侧栏 Bots+ 右侧齿轮里管理。",
+  "bots.workspace.overview": "概览",
+  "bots.workspace.overviewTitle": "Bots+ 工作台",
+  "bots.workspace.overviewHint": "从左侧选择 bot 查看与修改配置；聊天在宿主原生会话中打开。",
+  "bots.workspace.statActive": "未归档 bot",
+  "bots.workspace.statArchivedSub": "另有 {count} 个已归档",
+  "bots.workspace.statUnmet": "缺依赖 bot",
+  "bots.workspace.pickBot": "选择一个 bot 开始配置",
+  "bots.workspace.quickActions": "快捷入口",
+  "bots.workspace.collapseList": "收起 bot 列表",
+  "bots.workspace.expandList": "展开 bot 列表",
+  "bots.workspace.settingsHubTitle": "设置分类",
+  "settings.hub.open": "Bots+ 设置中心"
 }
