@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { parse as parseYaml } from "yaml";
 
 const root = path.resolve(import.meta.dirname, "..");
 
@@ -69,10 +70,19 @@ test("发布版本与文档一致：manifest requirements.paseo 在 README/OVERV
   }
 });
 
-test("开源门面完整：CI workflow 覆盖核心门禁，README 本地相对链接与截图文件存在", () => {
+test("开源门面完整：CI workflow YAML 合法且覆盖核心门禁，README 本地相对链接与截图文件存在", () => {
   const ci = readText(".github/workflows/ci.yml");
   for (const cmd of ["npm run typecheck", "npm test", "scripts/check-i18n.mjs", "npm run design-check", "scripts/check-redaction.mjs"]) {
     assert.ok(ci.includes(cmd), `CI workflow 缺少门禁步骤: ${cmd}`);
+  }
+  // 真实 YAML 解析守卫：防止 run: 内联脚本中的 ": " 或引号导致 workflow 在 GitHub 0s 解析失败
+  const parsed = parseYaml(ci, { version: "1.2" }) as { on?: Record<string, unknown>; jobs?: Record<string, { steps: { run?: unknown }[] }> };
+  assert.ok(parsed.on && "push" in parsed.on, "CI workflow 缺 push 触发器");
+  assert.ok(parsed.jobs && Object.keys(parsed.jobs).length >= 2, "CI workflow 应至少包含 verify 与 manifest-build 两个 job");
+  for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+    for (const step of job.steps) {
+      if (step.run !== undefined) assert.equal(typeof step.run, "string", `${jobName} 的 run 步骤必须是字符串`);
+    }
   }
   for (const doc of ["README.md", "README.zh-CN.md"]) {
     const text = readText(doc);
