@@ -24,7 +24,7 @@
 | F05 | routines（daily/interval/once/cron；自建 tick+daemon 直连） | core | **ON** | 安全底线三参数所在 | routines 不可用 | paseo-bots | F01 | 准时触发率 |
 | F06 | 上轮未完自动跳过 | core | **ON** | 防队列堆积 | 不跳过（危险，doctor 警告） | paseo-bots | F05 | skip 率（异常升高即告警） |
 | F07 | 连败熔断自动停用 | core | **ON** | 防失控 | 不熔断（危险） | OpenBot | F05 | 熔断触发次数（预期≈0） |
-| F08 | 提案卡（改配置必批） | core | **ON** | 信任基线 | bot 可直改配置（UI 标红） | paseo-bots | F02+F11 | 处置耗时；批准率 |
+| F08 | 提案审批（记忆写回） | core | **ON** | 信任基线 | bot 可直改配置（UI 标红） | paseo-bots | F02+F11 | 处置耗时；批准率 |
 | F09 | 工具白名单 alwaysAllow | core | **ON** | 同上 | 每次都问 | paseo-bots | F10+F11 | 白名单命中率 |
 | F10 | 读写二分审批（v1.1：+sensitive 三级与参数模式） | core | **ON** | 同上 | 全靠白名单，无分类 | OpenDots | — | 审批耗时；误拒率 |
 | F11 | 审计日志（先于动作+哈希链） | core | **ON** | 同上 | **不允许关闭**（M2：铁律 5 审计先于动作，显式 off 被拒绝；UI 标红） | OpenBot | — | 审计查询次数 |

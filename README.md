@@ -19,7 +19,7 @@ Bots+ is a native Paseo plugin (`paseo-plugin.json` manifest, sidebar screen, na
 ## Why Bots+
 
 - **Routines that survive unattended runs.** Daily / interval / once / cron schedules driven by the daemon-side plugin (the desktop app does not need to stay open). Overlapping runs skip cleanly, consecutive failures trip a circuit breaker and pause the routine, permission waits time out safely, and only pre-side-effect failures retry automatically.
-- **Human approval where it matters.** Read tools pass under whitelist rules; write and sensitive tool calls go through host permissions, and bot-initiated config/memory changes become approval cards you review before applying. Memory writes show the exact entry and can be undone per entry.
+- **Human approval where it matters.** Read tools pass under whitelist rules; write and sensitive tool calls go through host permissions, and memory-writeback proposals from dream become approval cards you review before applying. Memory writes show the exact entry and can be undone per entry.
 - **Supply-chain guardrails for skills & MCP.** Skills enter per-bot use only after SHA-fingerprint review — editing files on disk after review invalidates the review. MCP servers support per-bot allowlists, connectivity probes and write-only secrets (values never come back over RPC and are masked in probe errors and logs).
 - **Evidence you can verify.** Every mutation writes an audit record *before* acting, chained by SHA-256 hash per day. Files are written atomically with `0600` permissions and `O_NOFOLLOW` against symlink tricks. Runtime data stays only under `<PASEO_HOME>/plugin-data/bots-plus/`.
 
@@ -64,7 +64,7 @@ Then in Paseo (press `Ctrl+R` in the desktop app if the sidebar entry was alread
 
 **Teams and approvals:**
 - **Teams**: open `Teams` in the left workspace column. Team features require flag `F24` (plus `F33` tool injection); the view tells you what is off and links to the right settings tab instead of hiding silently.
-- **Approvals**: the `Bots+` sidebar row shows a yellow badge with the pending count. Bots+ approvals govern plugin proposals (such as memory writes); host tool-permission prompts remain part of Paseo's own permission flow.
+- **Approvals**: the `Bots+` sidebar row shows a yellow badge with the pending count. Bots+ approvals govern plugin proposals (memory-write proposals execute on approval; notification cards are acknowledged only); host tool-permission prompts remain part of Paseo's own permission flow.
 
 ## Settings & feature flags
 

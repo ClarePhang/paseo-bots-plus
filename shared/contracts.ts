@@ -248,7 +248,8 @@ export const usageWeeklyRpc = defineRpc({
 /** ── approvals.pending/decide（C⑦：F08 审批表面；SDK PaseoApi 层无 timeline append 面，RPC 即表面）── */
 export const approvalsPendingRpc = defineRpc({
   name: "approvals.pending",
-  input: z.object({}).strict(),
+  // includeFailedApplies 默认 false 向后兼容：true 时同时返回「已批准但写回失败待重试」的卡（服务端持久化状态驱动）
+  input: z.object({ includeFailedApplies: z.boolean().default(false) }).strict(),
   output: z.object({
     cards: z.array(
       z.object({
@@ -258,6 +259,8 @@ export const approvalsPendingRpc = defineRpc({
         title: z.string(),
         body: z.string(),
         createdAt: z.string(),
+        status: z.string().default("pending"),
+        applyError: z.string().nullable().default(null),
       }).strict(),
     ),
   }),
@@ -266,7 +269,13 @@ export const approvalsPendingRpc = defineRpc({
 export const approvalsDecideRpc = defineRpc({
   name: "approvals.decide",
   input: z.object({ cardId: z.string().regex(/^card-[a-z0-9]+$/), approve: z.boolean(), note: z.string().max(500).optional() }).strict(),
-  output: z.object({ applied: z.boolean(), status: z.enum(["applied", "rejected", "already-decided", "not-found"]) }).strict(),
+  // 服务端原子执行：approve 且 kind=memory-write 时同步执行写回；status 保持兼容枚举，applyState 标真实执行结果
+  output: z.object({
+    applied: z.boolean(),
+    status: z.enum(["applied", "rejected", "already-decided", "not-found"]),
+    applyState: z.enum(["applied", "failed", "none"]).default("none"),
+    applyReason: z.string().nullable().default(null),
+  }).strict(),
 });
 
 /** approvals.propose（第 24 RPC；P2b 验证/管理面发卡——proposal 由 scheduler/memory 等 Port 内部调用，

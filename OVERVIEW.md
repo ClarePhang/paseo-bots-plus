@@ -25,7 +25,7 @@ Bots+（插件 id `bots-plus`）是 Paseo 的个人 bot 自治与安全护栏插
 - **可逆归档**：bot 和 team 支持归档与恢复（`bots.archive` / `teams.archive` 的 `archived` 参数默认 `true` 向后兼容）。归档不删除文件、审计或宿主聊天记录；team 恢复时重校成员存在性与跨团队唯一性，冲突则 fail-closed 拒绝落盘。当前不提供物理硬删除 RPC。
 - **例行与调度**：daily / interval / once / cron；bot 详情「例行」分区内置「最近运行记录」面板（最近 8 次 run 状态、脱敏截断摘要、interrupted 重试按钮与对话直达，复用 `runs.tail`/`routines.retry` 不增 RPC 法数），工作台左列行显示例行异常计数；`runs.tail` 按 `runId` 去重只保留最新状态快照。上轮未完自动跳过（F06）、连败熔断（F07）、权限等待超时转 `interrupted`（仅对有内存占位的本 run 权限等待收敛，不误杀长思考或 reload 后任务）；`permission.before` hook 追踪权限请求。
 - **记忆与学习**：记忆文件读写、磁盘快照 diff 写 journal（`memory.logs.*` 读取、写入 SHA 乐观锁）、按条目 CAS 撤销（反向 undo 记录）；`/learn` 技能沉淀（F14）与 dream 记忆固化提案（F26，默认关）经审批写回。
-- **审批边界**：Bots+ 审批页管理插件提案卡（`memory-write` 批准后绑定 `dream.apply` 写回；其余类型为确认/关闭，文案如实说明不伪造已执行），与宿主原生工具权限审批相互独立（页面顶部常驻说明）。
+- **审批与原子执行**：Bots+ 审批页管理插件提案卡。`memory-write` 卡的批准与写回收拢在**服务端单次协调流程**（`server/approval-coordinator.ts`）完成——UI「批准并写回」与 IM 代批（`consumeDecisions`）共用同一入口，批准后由服务端执行 `applyDream` 并把 `applyState`/`applyError` 持久化到卡文件。若写回失败（如 MEMORY 漂移 `conflict` 或执行异常），该卡以「已批准 · 应用失败」继续出现在审批页（`approvals.pending` 传 `includeFailedApplies: true`），刷新或重启不丢失，可幂等重试（`dream.apply` 重试成功同步清除 `applyState`）。其余 kind 为通知/建议卡，按钮明示「知悉确认」（仅归档不执行动作），`routine-disabled` 卡附「去启用例行」直达该 bot 例行分区。F08 命名已对齐为「提案审批（记忆写回）」（不做“改配置必批”虚假承诺）。与宿主原生工具权限审批相互独立（页面顶部常驻说明）。
 
 ## 能力、Flags 与设置
 

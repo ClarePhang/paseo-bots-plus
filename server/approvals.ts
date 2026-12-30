@@ -20,6 +20,10 @@ export interface PendingCard extends ProposalCard {
   status: "pending" | "approved" | "rejected";
   decidedAt?: string;
   note?: string;
+  /** 服务端持久化执行状态（memory-write 等真实执行类提案）：applied=已写回，failed=写回失败待重试（刷新/重启不丢）。 */
+  applyState?: "applied" | "failed";
+  applyError?: string | null;
+  appliedAt?: string;
 }
 
 /** 控制面存储（02 §3.1）：approvals/<botId>/<cardId>.json，与 registry/audit 同层，bot cwd 外。 */
@@ -99,23 +103,23 @@ export class ApprovalService {
     return null;
   }
 
-  private async decideNow(cardId: string, approve: boolean, note?: string): Promise<{ applied: boolean; status: "applied" | "rejected" | "already-decided" | "not-found" }> {
-    let botId: string | undefined;
-    let card: PendingCard | null = null;
+  private async locateCard(cardId: string): Promise<{ botId: string; card: PendingCard } | null> {
     for (const dir of await listBotDirs()) {
-      let found: PendingCard | null = null;
       try {
-        found = await readJson<PendingCard>(path.join(cardsRoot, dir, `${cardId}.json`));
+        const found = await readJson<PendingCard>(path.join(cardsRoot, dir, `${cardId}.json`));
+        if (found) return { botId: dir, card: found };
       } catch (error) {
         console.warn(`[approvals] 坏卡跳过：${dir}/${cardId}：${String(error).slice(0, 120)}`);
         continue;
       }
-      if (found) {
-        botId = dir;
-        card = found;
-        break;
-      }
     }
+    return null;
+  }
+
+  private async decideNow(cardId: string, approve: boolean, note?: string): Promise<{ applied: boolean; status: "applied" | "rejected" | "already-decided" | "not-found" }> {
+    const located = await this.locateCard(cardId);
+    const botId = located?.botId;
+    const card = located?.card ?? null;
     if (!card || !botId) return { applied: false, status: "not-found" };
     if (card.status !== "pending") return { applied: false, status: "already-decided" };
     await appendAudit(this.deps.auditDir, {
@@ -134,8 +138,40 @@ export class ApprovalService {
     return { applied: approve, status: approve ? "applied" : "rejected" };
   }
 
+  /** 记录一次写回执行结果（先写审计后落卡；走同一串行链防与并发 decide 覆盖）。成功时清 applyError。 */
+  recordApplyResult(cardId: string, ok: boolean, reason?: string | null): Promise<void> {
+    const run = this.decideChain.then(async () => {
+      const located = await this.locateCard(cardId);
+      if (!located) return;
+      await appendAudit(this.deps.auditDir, {
+        ts: nowIso(),
+        actor: "approvals",
+        action: "apply.result",
+        payload: { botId: located.botId, cardId, ok, reason: reason ?? null },
+      });
+      const next: PendingCard = {
+        ...located.card,
+        applyState: ok ? "applied" : "failed",
+        applyError: ok ? null : (reason ?? "failed"),
+        ...(ok ? { appliedAt: nowIso() } : {}),
+      };
+      await writeJsonAtomic(path.join(cardsRoot, located.botId, `${cardId}.json`), next);
+    });
+    this.decideChain = run.catch(() => {});
+    return run;
+  }
+
   /** 全部 pending 卡（跨 bot；按 createdAt 升序）。单张坏卡 JSON 跳过 + warn，不炸整个面（C⑦ 容错）。 */
   async pending(): Promise<PendingCard[]> {
+    return this.listWhere((c) => c.status === "pending");
+  }
+
+  /** 待行动卡全集：未决提案 + 已批准但写回失败的提案（供审批页持久展示与重试，服务端状态驱动）。 */
+  async pendingWithRetryableApplies(): Promise<PendingCard[]> {
+    return this.listWhere((c) => c.status === "pending" || (c.status === "approved" && c.applyState === "failed"));
+  }
+
+  private async listWhere(pred: (c: PendingCard) => boolean): Promise<PendingCard[]> {
     const pending: PendingCard[] = [];
     for (const dir of await listBotDirs()) {
       const botDir = path.join(cardsRoot, dir);
@@ -148,7 +184,7 @@ export class ApprovalService {
           console.warn(`[approvals] 坏卡跳过：${dir}/${name}：${String(error).slice(0, 120)}`);
           continue;
         }
-        if (card?.status === "pending") pending.push(card);
+        if (card && pred(card)) pending.push(card);
       }
     }
     return pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt));

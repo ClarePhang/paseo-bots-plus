@@ -22,7 +22,7 @@ export const FLAGS: FlagDef[] = [
   { id: "F05", title: "routines（daily/interval/once/cron）", ring: "core", default: "on", requires: ["F01"], riskLevel: "medium", metrics: ["准时触发率"] },
   { id: "F06", title: "上轮未完自动跳过", ring: "core", default: "on", requires: ["F05"], riskLevel: "low", metrics: ["skip 率（异常升高即告警）"] },
   { id: "F07", title: "连败熔断自动停用", ring: "core", default: "on", requires: ["F05"], riskLevel: "low", metrics: ["熔断触发次数（预期≈0）"] },
-  { id: "F08", title: "提案卡（改配置必批）", ring: "core", default: "on", requires: ["F02", "F11"], riskLevel: "low", metrics: ["处置耗时", "批准率"] },
+  { id: "F08", title: "提案审批（记忆写回）", ring: "core", default: "on", requires: ["F02", "F11"], riskLevel: "low", metrics: ["处置耗时", "批准率"] },
   { id: "F09", title: "工具白名单 alwaysAllow", ring: "core", default: "on", requires: ["F10", "F11"], riskLevel: "medium", metrics: ["白名单命中率"] },
   { id: "F10", title: "读写二分审批（+sensitive 三级与参数模式）", ring: "core", default: "on", requires: [], riskLevel: "medium", metrics: ["审批耗时", "误拒率"] },
   { id: "F11", title: "审计日志（先于动作+哈希链）", ring: "core", default: "on", requires: [], riskLevel: "low", metrics: ["审计查询次数"] },

@@ -86,6 +86,7 @@ import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./se
 import { appendChatLog, buildTurnLogSummary, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
 import { redactSecrets } from "./server/logs.ts";
 import { extractLastReplyText, foldRunSummary } from "./server/turn-text.ts";
+import { decideAndApplyApproval } from "./server/approval-coordinator.ts";
 import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled, setMcpToolsSnapshot } from "./server/library-mcp.ts";
 import { probeMcpTools } from "./server/mcp-probe.ts";
 import { configuredSecretKeys, maskSecretValues, mcpSecretsStore, type McpSecretNamespaces } from "./server/mcp-secrets.ts";
@@ -480,7 +481,11 @@ export default function contribute(server: PluginServerContext) {
     void consumeDecisions(decisionsState, {
       dataRoot,
       auditDir,
-      decide: (cardId, approve) => approvals.decide(cardId, approve, "via paseo-im"),
+      decide: async (cardId, approve) => {
+        // 与 UI 共用服务端「决定+执行」协调器：IM 批准 memory-write 同样当场写回并把结果落卡（不再只改状态）
+        const r = await decideAndApplyApproval({ approvals, applyMemory: applyMemoryForCard }, { cardId, approve, note: "via paseo-im" });
+        return { applied: r.applied, status: r.status };
+      },
       // P2c：requestId 代批——存活校验（pendingPermissions 挂起中，防线③）+F33 双查之二（C2：off=不代批）
       // +P1-4 应答载荷=既有 permissionAllowResponse（question→answers 载荷；tool→裸 allow；null=选项缺 Approve
       // 不猜应答落人工）。P2-a：false/抛错由读方统一补 rejected{reason:not-pending} 审计+receipt。
@@ -1198,6 +1203,18 @@ export default function contribute(server: PluginServerContext) {
       }
     },
   });
+
+  /** 供协调器与 RPC 共用的服务端记忆写回（只读写本地记忆与卡 data，零模型调用）。 */
+  async function applyMemoryForCard(botId: string, cardId: string): Promise<{ applied: boolean; reason: string }> {
+    const res = await applyDream(
+      {
+        memory: dreamMemoryPort(memoryPaths(botId, dataRoot)),
+        approvals: { loadCard: (cid) => readJson(path.join(dataRoot, "approvals", botId, `${cid}.json`)) },
+      },
+      { cardId },
+    );
+    return { applied: res.applied, reason: res.reason };
+  }
   const runStateFile = (botId: string, routineId: string) => path.join(runsDir, botId, routineId, "state.json");
 
   // ── P2 桥：F17 observatory 容错读 + F20/F23 targets 注册表（bots-contract/v1 文件契约） ──
@@ -1451,12 +1468,14 @@ export default function contribute(server: PluginServerContext) {
     // M5（11-19 全量审查 P2-3）：applyDream 执行 MEMORY.md 重写+归档搬移（真实破坏性写）——
     // intent 先于动作入审计链（哈希链与 teams/flags 同构；result 由 usage F15 run 面另记）。
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "dream", action: "dream.apply", payload: { botId, cardId } });
-    return applyDream(await dreamDepsFor(botId), { cardId });
+    const r = await applyDream(await dreamDepsFor(botId), { cardId });
+    await approvals.recordApplyResult(cardId, r.applied, r.reason);
+    return r;
   });
 
   // ── C⑦：approvals.pending/decide（F08 审批表面；SDK PaseoApi 层无 server 端 timeline append 面（pluginTimelineItems 为 client capability）；DaemonClient.appendAgentTimelineItem API 存在但受 plugin session 身份门控（clientId 需 plugin: 前缀）——P4 go/no-go spike，02 §3.9）──
-  server.handle(approvalsPendingRpc, async () => {
-    const cards = await approvals.pending();
+  server.handle(approvalsPendingRpc, async ({ includeFailedApplies }) => {
+    const cards = includeFailedApplies ? await approvals.pendingWithRetryableApplies() : await approvals.pending();
     return {
       cards: cards.map((c) => ({
         botId: c.input.botId,
@@ -1465,6 +1484,8 @@ export default function contribute(server: PluginServerContext) {
         title: c.input.title,
         body: c.input.body,
         createdAt: c.createdAt,
+        status: c.status,
+        applyError: c.applyState === "failed" ? (c.applyError ?? "failed") : null,
       })),
     };
   });
@@ -1476,8 +1497,8 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
     if (!(await f08On())) throw new Error("F08 未启用：提案卡面 fail-closed（开启后重试）");
-    const result = await approvals.decide(cardId, approve, note);
-    await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status } });
+    const result = await decideAndApplyApproval({ approvals, applyMemory: applyMemoryForCard }, { cardId, approve, note });
+    await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.applyState === "failed" ? "fail" : result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status, applyState: result.applyState, applyReason: result.applyReason } });
     return result;
   });
 

@@ -1406,3 +1406,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地内容：统一 `provisionForBot`（per-bot 串行）+ `bots.send` `text` 可选纯初始化 + scheduler `beforeRun` 开环前自动补聊天（`enabledRoutines` 去掉 `primaryChatId` 过滤消除静默丢弃）+ run 摘要脱敏落盘（`turn-text.ts` 纯函数）+ `tailRuns` 按 `runId` 去重修复（原实现同 run 多状态行重复）+ 详情统一聊天/初始化动作行 + 例行分区 `RunHistorySection`（状态/摘要/重试/看对话）+ 列表行例行异常计数。契约仅加 default 字段与可选 text，LD-4 **46 RPC** 不变。
 - 测试与门禁：新增 `tests/run-f1.test.ts` 5 例（含 beforeRun→execute 拿新 chatId→reportTurnOutcome 落摘要→tailRuns 去重读回闭环单测）；全量 **533 tests**、typecheck 0、i18n **817 键**、LD-1..5 PASS、脱敏 0。
 - 无头实机只读验收（截图 `80`/`81`/`82`）：真实环境未初始化的 `bot_test_1` 详情页正确显示绿色「初始化并打开主聊天」按钮与人话提示；临时添加 `enabled:false` 例行验证 `RunHistorySection` 正常渲染「最近运行记录」与空态文案（未触发任何模型调用），脚本 finally 已恢复 `routines` 为原空数组（RPC 核实恢复后 `length=0`），`pageerror=0`。
+
+## 功能诊断 F2 批落地与端到端实机验收（2026-12-30）
+- 落地：审批决定与记忆写回收拢服务端（`approval-coordinator.ts`），UI 与 IM 代批共用同一原子路径；卡文件持久化 `applyState`/`applyError`，写回失败跨刷新/跨重启留在审批页可幂等重试；`approvals.pending` 加 `includeFailedApplies`（默认 false 向后兼容）；通知卡改「知悉确认」+ `routine-disabled` 直达例行分区按钮；F08 更名「提案审批（记忆写回）」。RPC 法数仍 **46**。
+- 测试与门禁：新增 `tests/approval-f2.test.ts` 4 例（含真实 `applyDream` 一次协调写回磁盘、conflict 失败后新建 `ApprovalService` 实例模拟重启仍在列表、修复后重试成功移除、异常兜底与通知卡不触发执行器）；全量 **537 tests**、typecheck 0、i18n **819 键**、LD-1..5 PASS、脱敏 0。
+- **真实环境无头浏览器 E2E（非 mock）**：向 `bot_test_1` 写入临时测试卡 A（合法 data）与卡 B（故意错 sha）→ 浏览器对卡 A 只点一次「批准并写回」：**磁盘 MEMORY.md 实测已写入新内容**且卡 A 当场从列表消失；对卡 B 点一次批准：页面显示「已批准 · 应用失败」，随后执行 **整页 `page.reload`** 后卡 B 仍在且显示 conflict 原因与重试按钮（截图 `91-f2-persisted-failure-after-reload.png`），`pageerror=0`。脚本 `finally` 完成清理并经 RPC/文件双重核验：**临时卡残留 0，MEMORY.md 字节级恢复原始内容**（审计链仅保留正常测试审计行）。
