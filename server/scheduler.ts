@@ -57,6 +57,8 @@ export interface RunRecord {
   lastFailureSig?: string | null;
   /** F18 固化提案卡已发（同因 + 每 bot/routine 一次防 spam；run 成功时复位）。 */
   f18Proposed?: boolean;
+  /** 本次运行的产出摘要（脱敏截断）或失败原因（finalize 时写入；旧 JSONL 行缺省）。 */
+  summary?: string | null;
 }
 
 export interface RoutineRef {
@@ -88,6 +90,8 @@ export interface SchedulerDeps {
   proposals: ProposalsPort;
   /** 由 index.server 提供：枚举全部 enabled routines（含 bot 元数据）。 */
   enabledRoutines(): Promise<RoutineRef[]>;
+  /** runCycle 开环前准备 ref（例如补建未初始化 bot 的专属聊天并回填真实 agentId），失败可回退原 ref 走投递错误路径。 */
+  beforeRun?(ref: RoutineRef): Promise<RoutineRef>;
   /** 真实执行体（send prompt 到例行/主聊天）；返回本轮是否产生副作用（writeOccurred）。
    * agentId（D 批③）：ref 归属的例行/主聊天 id——execute 直接用它投递，避免重新读 registry 造成快照漂移。 */
   execute(botId: string, routineId: string, prompt: string, agentId?: string): Promise<{ writeOccurred: boolean }>;
@@ -494,7 +498,15 @@ export class Scheduler {
   }
 
   /** 单次运行开环：queued → running（投递+登记 pending）；turn 结果由 reportTurnOutcome 异步 finalize（advisor 1.4：同步等待会卡死 tick/stop/reload）。 */
-  private async runCycle(ref: RoutineRef, now: Date, slotKey: string, prev: PersistedState | null, report: TickReport, event?: WebhookEvent): Promise<void> {
+  private async runCycle(inputRef: RoutineRef, now: Date, slotKey: string, prev: PersistedState | null, report: TickReport, event?: WebhookEvent): Promise<void> {
+    let ref = inputRef;
+    if (this.deps.beforeRun && !inputRef.paused) {
+      try {
+        ref = await this.deps.beforeRun(inputRef);
+      } catch {
+        ref = inputRef; // 初始化失败回退原 ref，由 execute 抛出明确错误进入 finalizeSendFailure 正常计失败/熔断
+      }
+    }
     const extras: Required<Pick<PersistedState, "lastSlotKey" | "scheduleSignature" | "latchCleared">> = {
       lastSlotKey: slotKey, // 入队即消费槽位，防重复触发
       scheduleSignature: signatureOf(ref),
@@ -694,7 +706,17 @@ export class Scheduler {
   }
 
   /** turn.after 入口（index.server 转发）：finalize 该 agent 唯一的 pending run。无 pending → 用户 turn，忽略。 */
-  async reportTurnOutcome(agentId: string, turnId: string | null, outcome: { kind: string; error?: { message?: string; code?: string }; reason?: string }): Promise<boolean> {
+  /** 只读判断当前 turn 是否会触发例行 finalize（供 hook 在 finalize 前按需拉取一次助手回复作摘要）。 */
+  isRoutineTurnPending(agentId: string, turnId: string | null): boolean {
+    const pending = this.pendingByAgent.get(agentId);
+    if (!pending) return false;
+    if (pending.dispatching) return false;
+    if (pending.preTurnId !== null && turnId !== null && turnId === pending.preTurnId) return false;
+    if (pending.sent && pending.runTurnId !== null && turnId !== null && turnId !== pending.runTurnId) return false;
+    return true;
+  }
+
+  async reportTurnOutcome(agentId: string, turnId: string | null, outcome: { kind: string; error?: { message?: string; code?: string }; reason?: string }, summary?: string | null): Promise<boolean> {
     const pending = this.pendingByAgent.get(agentId);
     if (!pending) return false; // 用户 turn / 非例行 turn：不消费 routine waiter
     // 原子占位窗口：send 尚未完成，不可能有本 run 的 turn；旧 pre-turn 结束只解绑，不消费占位
@@ -738,6 +760,7 @@ export class Scheduler {
       consecutiveFailures: st.consecutiveFailures,
       lastFailureSig: st.lastFailureSig ?? null,
       f18Proposed: st.f18Proposed,
+      summary: summary ?? null,
     };
     if (outcome.kind === "completed") {
       // advisor 1.5：正常结束 + 写 = done（记录 writeOccurred）；只有失败 + 写才 interrupted；成功复位 F18 固化卡
@@ -752,6 +775,7 @@ export class Scheduler {
       // 用户/平台主动停止：interrupted 转人工，不自动重试、不计失败（advisor 1.2）
       rec.state = "interrupted";
       rec.stopReason = `canceled:${(outcome.reason ?? "").slice(0, 60)}`;
+      if (rec.summary === null) rec.summary = rec.stopReason;
       await this.persist(rec, extras, now);
       await this.logRun(rec, now);
       return true;
@@ -761,6 +785,7 @@ export class Scheduler {
     if (rec.writeOccurred) {
       rec.state = "interrupted";
       rec.stopReason = `failed-after-write:${reason.slice(0, 60)}`;
+      if (rec.summary === null) rec.summary = rec.stopReason;
       rec.lastFailureSig = failureSig;
       await this.persist(rec, extras, now);
       await this.logRun(rec, now);
@@ -768,6 +793,7 @@ export class Scheduler {
     }
     rec.state = "failed";
     rec.stopReason = `turn-failed:${reason.slice(0, 60)}`;
+    if (rec.summary === null) rec.summary = rec.stopReason;
     rec.lastFailureSig = failureSig;
     rec.bridgeStopReason = await this.latestStopReason(ref.agentId, now);
     if (rec.bridgeStopReason) {
@@ -1023,6 +1049,7 @@ export async function tailRuns(runsDir: string, botId: string, routineId: string
     return [];
   }
   const out: RunRecord[] = [];
+  const seenRunIds = new Set<string>();
   for (const file of dayFiles) {
     if (out.length >= limit) break;
     let lines: string[] = [];
@@ -1037,6 +1064,8 @@ export async function tailRuns(runsDir: string, botId: string, routineId: string
         const rec = JSON.parse(lines[i]!) as Partial<RunRecord>;
         // R2：shape 白名单——合法 JSON 但不像 run 记录（或未知 state）→ 丢弃（防 client 整包 reject）。
         if (typeof rec.runId !== "string" || typeof rec.state !== "string" || !RUN_STATES.has(rec.state)) continue;
+        if (seenRunIds.has(rec.runId)) continue; // 同 runId 多次状态流转只保留最新一条（倒序先读到最新）
+        seenRunIds.add(rec.runId);
         out.push(rec as RunRecord);
       } catch {
         // 坏行跳过：run 历史是展示面，不让一行坏 JSON 拖垮公告板

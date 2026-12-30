@@ -84,6 +84,8 @@ import { parseTeamPack } from "./server/team-pack.ts";
 import { runNightmare } from "./server/nightmare.ts";
 import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./server/memory.ts";
 import { appendChatLog, buildTurnLogSummary, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
+import { redactSecrets } from "./server/logs.ts";
+import { extractLastReplyText, foldRunSummary } from "./server/turn-text.ts";
 import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled, setMcpToolsSnapshot } from "./server/library-mcp.ts";
 import { probeMcpTools } from "./server/mcp-probe.ts";
 import { configuredSecretKeys, maskSecretValues, mcpSecretsStore, type McpSecretNamespaces } from "./server/mcp-secrets.ts";
@@ -359,7 +361,16 @@ export default function contribute(server: PluginServerContext) {
     await appendChatLog(memoryPaths(matched.bot.id, dataRoot), summary);
   };
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, context) => {
-    await scheduler.reportTurnOutcome(agent.id, turnId ?? null, outcome);
+    let runSummary: string | null = null;
+    if (scheduler.isRoutineTurnPending(agent.id, turnId ?? null)) {
+      try {
+        const page = await context.paseo.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+        runSummary = foldRunSummary(redactSecrets(extractLastReplyText(page?.entries ?? [], turnId ?? null) ?? ""), 600);
+      } catch {
+        runSummary = null; // 拉取失败不阻塞 run 终态收敛
+      }
+    }
+    await scheduler.reportTurnOutcome(agent.id, turnId ?? null, outcome, runSummary);
     await syncBotJournalSafe(agent.id, agent.cwd, "chat").catch((e) =>
       console.warn("[memory] turn 后快照失败：", String(e).slice(0, 120)),
     );
@@ -391,29 +402,9 @@ export default function contribute(server: PluginServerContext) {
     const bot = await getBot(registryDir, input.id, {});
     if (!bot) throw new Error(`bot 创建后读取失败：${input.id}`);
     await usageWrite({ flag: "F01", botId: bot.bot.id, event: "metric", value: "create" });
-    // walking skeleton：create 即幂等建主聊天（失败不回滚创建，doctor 可见）；provision 成败都有审计。
+    // create 即幂等建主聊天（失败不回滚创建，doctor 与详情页「初始化并打开主聊天」可重试）；provision 成败都有审计。
     try {
-      const botFlags = computeFlags(bot.bot.flags, host);
-      const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
-      const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
-      const f09 = botFlags.find((f) => f.id === "F09")?.effective ?? true;
-      // 注入需 host ∧ bot 双生效：host 关 F12 时 RPC 已拒，注入也必须拒（否则 disable 无法撤销）
-      const f12 = (computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true) && (botFlags.find((f) => f.id === "F12")?.effective ?? true);
-      const provisioned = await provisionPrimaryChat(
-        context.paseo,
-        bot.bot,
-        (botId, patch) => updateBot(registryDir, { id: botId, ...patch }, bot.bot.revision),
-        { f10, f33, f25, f09, libraryMcp: await libraryServersForBot(bot.bot) },
-        // F33 生效才注入（relay 惰性启动；F33 off 不建端口）
-        f33 ? { mcp: (agentId) => relay.mountTools(bot.bot.id, agentId) } : undefined,
-        // F12 生效才把 enabled 技能复制进 bot workspace（.claude/skills）
-        // F12 开则注入、关则清理本插件先前写入的副本（保留 bot 改过的文件）
-        (dir) => (f12 ? materializeSkills(libraryDir, dir) : materializeSkills(libraryDir, dir, { onlyCleanup: true })).then(() => {}),
-      );
-      // clamp ② 来源②：preapproved 含 contactBots="allow" 派生的 ask_bot → 审计 f25-quiet
-      if (provisioned.f25Quiet) {
-        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId: bot.bot.id } });
-      }
+      const provisioned = await provisionForBot(input.id, context.paseo);
       syncImTargetsSafe("bots.create");
       return { bot: provisioned.bot, routineChatId: provisioned.routineChatId };
     } catch (error) {
@@ -422,7 +413,7 @@ export default function contribute(server: PluginServerContext) {
         ts: new Date().toISOString(),
         actor: "provision",
         action: "provision.failed",
-        payload: { botId: bot.bot.id, error: String(error) },
+        payload: { botId: input.id, error: String(error) },
       });
       return { bot: bot.bot };
     }
@@ -577,7 +568,18 @@ export default function contribute(server: PluginServerContext) {
     consecutiveFailures: typeof s.consecutiveFailures === "number" && Number.isFinite(s.consecutiveFailures) ? Math.max(0, Math.floor(s.consecutiveFailures)) : 0,
     lastFailureSig: s.lastFailureSig ?? null,
     writeOccurred: s.writeOccurred === true,
+    summary: s.summary ?? null,
   });
+  const routineAgentMap = async (botId?: string): Promise<Map<string, string | null>> => {
+    const host = await hostFlags();
+    const rows = await listBots(registryDir, host);
+    const map = new Map<string, string | null>();
+    for (const r of rows) {
+      if (botId !== undefined && r.bot.id !== botId) continue;
+      map.set(r.bot.id, r.bot.routineChatId ?? r.bot.primaryChatId ?? null);
+    }
+    return map;
+  };
 
   server.handle(routinesStatusRpc, async ({ botId }) => {
     // R3：与 manifest 交集——routine 从 registry 删除后 state 文件仍在，投影面不给已删 routine 永久置顶/盖布。
@@ -588,38 +590,55 @@ export default function contribute(server: PluginServerContext) {
     const rows = (await scheduler.states()).filter(
       (s) => (botId === null || s.botId === botId) && live.has(`${s.botId}/${s.routineId}`),
     );
-    return { routines: rows.map(projectRun) };
+    const chatMap = await routineAgentMap();
+    return { routines: rows.map((s) => ({ ...projectRun(s), agentId: chatMap.get(s.botId) ?? null })) };
   });
 
   server.handle(runsTailRpc, async ({ botId, routineId, limit }) => {
     const runs = await tailRuns(runsDir, botId, routineId, limit);
-    return { runs: runs.map((r) => ({ ...projectRun(r), runId: r.runId })) };
+    const chatMap = await routineAgentMap(botId);
+    return { runs: runs.map((r) => ({ ...projectRun(r), runId: r.runId, agentId: chatMap.get(botId) ?? null })) };
   });
 
-  // walking skeleton：幂等建主聊天 → 发 prompt（执行=平台，插件只投递）。
+  // 幂等初始化专属 workspace 与主/例行聊天：per-bot 串行队列防并发撞 revision；每次重读最新 bot。
+  const provisionChains = new Map<string, Promise<unknown>>();
+  const provisionForBot = (botId: string, api: PaseoApi): Promise<Awaited<ReturnType<typeof provisionPrimaryChat>>> => {
+    const prev = provisionChains.get(botId) ?? Promise.resolve();
+    const task = prev.then(async () => {
+      const host = await hostFlags();
+      const row = await getBot(registryDir, botId, host);
+      if (!row) throw new Error(`bot 不存在：${botId}`);
+      if (row.bot.archived) throw new Error(`bot 已归档，拒绝初始化聊天：${botId}`);
+      const botFlags = computeFlags(row.bot.flags, host);
+      const f10 = botFlags.find((f) => f.id === "F10")?.effective ?? true;
+      const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
+      const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
+      const f09 = botFlags.find((f) => f.id === "F09")?.effective ?? true;
+      const f12 = (computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true) && (botFlags.find((f) => f.id === "F12")?.effective ?? true);
+      const provisioned = await provisionPrimaryChat(
+        api,
+        row.bot,
+        (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
+        { f10, f33, f25, f09, libraryMcp: await libraryServersForBot(row.bot) },
+        f33 ? { mcp: (agentId) => relay.mountTools(botId, agentId) } : undefined,
+        (dir) => (f12 ? materializeSkills(libraryDir, dir) : materializeSkills(libraryDir, dir, { onlyCleanup: true })).then(() => {}),
+      );
+      if (provisioned.f25Quiet) {
+        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId } });
+      }
+      return provisioned;
+    });
+    provisionChains.set(botId, task.catch(() => {}));
+    return task.finally(() => {
+      if (provisionChains.get(botId) === task) provisionChains.delete(botId);
+    });
+  };
+
+  // walking skeleton：幂等建主聊天（text 可选：不传 text 仅初始化不发消息）→ 发 prompt。
   server.handle(botsSendRpc, async ({ botId, text }, context) => {
-    const host = await hostFlags();
-    const row = await getBot(registryDir, botId, host);
-    if (!row) throw new Error(`bot 不存在：${botId}`);
-    const botFlags = computeFlags(row.bot.flags, host);
-    const f10 = botFlags.find((f) => f.id === "F10")?.effective ?? true;
-    const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;
-    const f25 = botFlags.find((f) => f.id === "F25")?.effective ?? false;
-    const f09 = botFlags.find((f) => f.id === "F09")?.effective ?? true;
-    const f12 = (computeFlags({}, host).find((f) => f.id === "F12")?.effective ?? true) && (botFlags.find((f) => f.id === "F12")?.effective ?? true);
-    const provisioned = await provisionPrimaryChat(
-      context.paseo,
-      row.bot,
-      (id, patch) => updateBot(registryDir, { id, ...patch }, row.bot.revision),
-      { f10, f33, f25, f09, libraryMcp: await libraryServersForBot(row.bot) },
-      f33 ? { mcp: (agentId) => relay.mountTools(botId, agentId) } : undefined,
-      (dir) => (f12 ? materializeSkills(libraryDir, dir) : materializeSkills(libraryDir, dir, { onlyCleanup: true })).then(() => {}),
-    );
-    if (provisioned.f25Quiet) {
-      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId } });
-    }
-    if (provisioned.primaryChatId !== row.bot.primaryChatId) {
-      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "provision.ok", payload: { botId, workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId } });
+    const provisioned = await provisionForBot(botId, context.paseo);
+    if (!text || text.trim().length === 0) {
+      return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
     }
     await appendAudit(auditDir, {
       ts: new Date().toISOString(),
@@ -1237,7 +1256,7 @@ export default function contribute(server: PluginServerContext) {
     const host = await hostFlags();
     const rows = await listBots(registryDir, host);
     return rows
-      .filter((r) => !r.bot.archived && r.bot.primaryChatId)
+      .filter((r) => !r.bot.archived)
       .flatMap((r) => {
         const f05 = computeFlags(r.bot.flags, host).find((f) => f.id === "F05")?.effective ?? true;
         const f18 = computeFlags(r.bot.flags, host).find((f) => f.id === "F18")?.effective ?? true;
@@ -1248,7 +1267,7 @@ export default function contribute(server: PluginServerContext) {
             .map((rt) => ({
               botId: r.bot.id,
               botName: r.bot.name,
-              agentId: r.bot.routineChatId ?? r.bot.primaryChatId,
+              agentId: r.bot.routineChatId ?? r.bot.primaryChatId ?? null,
               paused: true,
               f18,
               routine: {
@@ -1267,7 +1286,7 @@ export default function contribute(server: PluginServerContext) {
           .map((rt) => ({
             botId: r.bot.id,
             botName: r.bot.name,
-            agentId: r.bot.routineChatId ?? r.bot.primaryChatId,
+            agentId: r.bot.routineChatId ?? r.bot.primaryChatId ?? null,
             paused: false,
             f18,
             routine: {
@@ -1311,6 +1330,12 @@ export default function contribute(server: PluginServerContext) {
     return out;
   };
   const scheduler = new Scheduler({
+    beforeRun: async (ref) => {
+      if (ref.agentId) return ref;
+      // 未初始化 bot 的例行在到点开环前自动完成初始化（幂等），不再被静默过滤或报无聊天失败
+      const provisioned = await provisionForBot(ref.botId, (await sharedConnection()).api);
+      return { ...ref, agentId: provisioned.routineChatId ?? provisioned.primaryChatId };
+    },
     runsDir,
     auditDir,
     usageDir,

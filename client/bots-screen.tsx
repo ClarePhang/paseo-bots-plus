@@ -12,6 +12,7 @@ import {
   botsCreateRpc,
   botsGetRpc,
   botsListRpc,
+  botsSendRpc,
   doctorRunRpc,
   dreamRunRpc,
   flagsListRpc,
@@ -25,9 +26,12 @@ import {
   memoryUndoRpc,
   memoryWriteRpc,
   nightmareRunRpc,
+  routinesStatusRpc,
 } from "../shared/contracts.ts";
 import { FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
+import { RunHistorySection } from "./run-history.tsx";
+import { summarizeBotRoutineIssues } from "./run-history-model.ts";
 import { sortBotsForList, visibleBotsForList } from "./bot-list-model.ts";
 import {
   WORKSPACE_LIST_WIDTH,
@@ -275,9 +279,10 @@ function IconBoxButton({ theme, icon, label, onPress, badge, selected }: { theme
 }
 
 /** 列表 bot 行：主点击区与 pin/kebab 兄弟节点分离；分栏左列用 selected 高亮替代 ChevronRight。 */
-function BotRowCard({ theme, bot, pinned, pinDisabled, selected, compact, onPress, onTogglePin, onOpenMenu }: {
+function BotRowCard({ theme, bot, pinned, pinDisabled, selected, compact, routineIssueCount = 0, onPress, onTogglePin, onOpenMenu }: {
   theme: PluginScreenProps["theme"];
   bot: BotListRow;
+  routineIssueCount?: number;
   pinned: boolean;
   pinDisabled: boolean;
   selected?: boolean;
@@ -316,8 +321,8 @@ function BotRowCard({ theme, bot, pinned, pinDisabled, selected, compact, onPres
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }}>{t("bots.archivedBadge")}</Text>
             ) : null}
           </View>
-          <Text numberOfLines={1} style={{ color: unmetCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
-            {[displayName !== bot.id ? bot.id : null, unmetCount > 0 ? fmt(t("bots.missingRequires"), { count: unmetCount }) : null].filter(Boolean).join(" · ") || (bot.team ? `team: ${bot.team}` : "")}
+          <Text numberOfLines={1} style={{ color: unmetCount > 0 || routineIssueCount > 0 ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
+            {[displayName !== bot.id ? bot.id : null, unmetCount > 0 ? fmt(t("bots.missingRequires"), { count: unmetCount }) : null, routineIssueCount > 0 ? fmt(t("bots.routineIssues"), { count: routineIssueCount }) : null].filter(Boolean).join(" · ") || (bot.team ? `team: ${bot.team}` : "")}
           </Text>
         </View>
         {compact ? null : <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />}
@@ -436,6 +441,8 @@ function BotOverviewDashboard({ theme, list, pinnedBots, pendingCount, onSelectB
 export function BotsScreen({ theme, host, layout, params, navigation, client }: PluginScreenProps & { client: PluginClientContext }) {
   const bots = useRpcPoll(client, botsListRpc, {}, pollMs);
   const approvals = useRpcPoll(client, approvalsPendingRpc, {}, pollMs);
+  const routinesPoll = useRpcPoll(client, routinesStatusRpc, { botId: null }, 30_000);
+  const routineIssueMap = useMemo(() => summarizeBotRoutineIssues(routinesPoll.data?.routines ?? []), [routinesPoll.data]);
   const presets = usePresetsSettings();
   const { settings: uiSettings, commit: uiCommit } = useBotsPlusUi();
   const pinnedBots = uiSettings.status === "ready" ? uiSettings.values.pinnedBots : [];
@@ -649,6 +656,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                         key={bot.id}
                         theme={theme}
                         bot={bot}
+                        routineIssueCount={routineIssueMap.get(bot.id) ?? 0}
                         pinned={pinned}
                         pinDisabled={uiSettings.status !== "ready"}
                         selected={selectedBotId === bot.id}
@@ -816,6 +824,7 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
                   key={bot.id}
                   theme={theme}
                   bot={bot}
+                  routineIssueCount={routineIssueMap.get(bot.id) ?? 0}
                   pinned={pinned}
                   pinDisabled={uiSettings.status !== "ready"}
                   onPress={() => pressBot(bot.id)}
@@ -1569,6 +1578,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
   // 存为预设（L3 §3.15）：详情头部 kebab → presetFromBot 投影 → 预设文档 commit 追加。
   const presets = usePresetsSettings();
   const [query, setQuery] = useState("");
+  const [provisioning, setProvisioning] = useState(false);
   const [openSectionId, setOpenSectionId] = useState<string | null>(() =>
     typeof params.section === "string" && params.section ? params.section : embedded ? "basic" : null,
   );
@@ -1609,6 +1619,39 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     if (!bot) return;
     const saved = await presets.commit((values) => ({ presets: [...values.presets, presetFromBot(bot)] }));
     if (saved) toast.show(fmt(t("presets.save.toast"), { name: bot.name }), { variant: "success" });
+  }
+
+  async function provisionAndOpen() {
+    if (!bot || provisioning) return;
+    setProvisioning(true);
+    try {
+      const r = await client.rpc(botsSendRpc, { botId: bot.id });
+      detail.refresh();
+      if (navigation?.openAgent) navigation.openAgent({ agentId: r.primaryChatId });
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setProvisioning(false);
+    }
+  }
+
+  function renderChatActions() {
+    if (!bot || bot.archived) return null;
+    const hasPrimary = Boolean(bot.primaryChatId);
+    if (!hasPrimary && !bot.routineChatId) {
+      return (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button colors={theme.colors} size="sm" variant="default" icon="MessageSquare" label={provisioning ? t("bots.provision.busy") : t("bots.chat.provisionAndOpen")} loading={provisioning} disabled={provisioning} onPress={() => void provisionAndOpen()} />
+        </View>
+      );
+    }
+    if (!canOpenAgent) return null;
+    return (
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {bot.primaryChatId ? <Button colors={theme.colors} size="sm" variant="default" icon="MessageSquare" label={t("bots.chat.openPrimary")} onPress={() => navigation?.openAgent({ agentId: bot.primaryChatId! })} /> : null}
+        {bot.routineChatId ? <Button colors={theme.colors} size="sm" variant="outline" icon="Clock" label={t("bots.chat.openRoutine")} onPress={() => navigation?.openAgent({ agentId: bot.routineChatId! })} /> : null}
+      </View>
+    );
   }
 
   async function toggleDetailArchive() {
@@ -1806,7 +1849,9 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
             <>
               {!flagOn("F05") ? <FlagOffNote theme={theme} flagId="F05" /> : null}
               <RoutineEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F05")} />
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, paddingHorizontal: 16, paddingVertical: 8 }}>{t("bots.runs.later")}</Text>
+              {flagOn("F05") ? (
+                <RunHistorySection theme={theme} client={client} bot={bot} onOpenAgent={canOpenAgent ? (id) => navigation?.openAgent({ agentId: id }) : undefined} />
+              ) : null}
             </>
           ),
         },
@@ -1946,6 +1991,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
               <Icon name={detailSectionIcon(openSection.id)} size={16} color={theme.colors.foregroundMuted} />
               <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600", flex: 1 }}>{openSection.title}</Text>
             </View>
+            {renderChatActions()}
             <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 12, overflow: "hidden" }}>
               {openSection.content}
             </View>
@@ -1979,11 +2025,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
                 }
               />
             </View>
-            {embedded && canOpenAgent && bot.primaryChatId ? (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                <Button colors={theme.colors} size="sm" variant="default" icon="MessageSquare" label={t("bots.chat.openPrimary")} onPress={() => navigation?.openAgent({ agentId: bot.primaryChatId! })} />
-              </View>
-            ) : null}
+            {renderChatActions()}
             <View style={{ backgroundColor: theme.colors.surface1, borderRadius: 10, padding: 12, gap: 6 }}>
               {problems.length === 0 ? (
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("bots.problem.none")}</Text>

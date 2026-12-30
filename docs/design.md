@@ -640,3 +640,17 @@ $BOTS_PLUS_DIR/
   - 新增 `.github/workflows/ci.yml`（GitHub Actions，Node 24）：`verify` job 在 `npm ci` 后跑 `typecheck`、`npm test`、`check-i18n.mjs`、`design-check`、`check-redaction.mjs`；独立 `manifest-build` job 按 `paseo-plugin.json` 的 `build` 命令实际执行生产构建验证。
   - 新增 `tests/release-guard.test.ts` 四类守卫：① 扫描 `server/`、`shared/`、`index.server.ts` 的非相对裸包 import，断言只能是宿主 external（`zod`、`@getpaseo/plugin`）或 `package.json dependencies` 声明项；② `manifest.requirements.paseo` 在 `README.md`、`README.zh-CN.md`、`OVERVIEW.md` 一致声明且无 `<0.19.0` 残留；manifest `icon`/`media` 引用文件真实存在；③ CI workflow 覆盖全部门禁命令；README 中的本地相对链接目标文件存在；④ 源码门禁断言未实现 flag 隔离与访问控制字段默认折叠。
   - **门面文档重写**：`README.md` 改为英文主文档（含 CI/License/Paseo badges、价值主张、与上游对比及兼容导入迁移表、实机裁剪截图 `assets/screenshots/workspace.png` 与 `flags.png`、`paseo plugin add git:...` 安装与 60 秒上手、安全模型、开发命令），`README.zh-CN.md` 为完整中文对应版；`OVERVIEW.md` 重写发布契约（纠正旧的「F12–F14 未实现」「UI 未实机验收」「<0.19.0」错误声明，写清可选桥接、读写/子进程/网络运行面清单与真实限制）。README 截图在生成时裁掉宿主侧栏，不含本机路径。
+
+### 3.21 建 bot→开聊→跑例行→看结果主闭环（2026-12-30，功能诊断 F1 批）
+
+- **诊断根因修复**：旧代码 `enabledRoutines` 用 `!r.bot.archived && r.bot.primaryChatId` 过滤，导致创建时 provision 失败的 bot 的例行被调度器**静默丢弃从不触发**；UI 又因 `primaryChatId` 为空不渲染聊天入口，只提示调用 RPC `bots.send`，形成死结。
+- **统一幂等初始化**：`index.server.ts` 抽取 `provisionForBot(botId, api)`（per-bot Promise 串行链防并发 revision 冲突，每次重读最新 bot，统一装配 F10/F33/F25/F09/F12、libraryMcp、relay mountTools 与 materializeSkills，写 `askbot.auto-allow` 审计），供 `bots.create`、`bots.send` 共用（`bots.create` 失败不回滚 bot 语义保留）。`bots.send` 契约 `text` 改可选（`min(1).optional()`，向后兼容）：不传 `text` 仅初始化并返回 `{ workspaceId, primaryChatId }`（零模型调用），传 `text` 才审计 `bots.send` 并投递消息。
+- **调度器前置初始化**：`SchedulerDeps` 新增可选 `beforeRun(ref)`，在 `runCycle` 开环生成 `extras` 与 `dispatch`（登记 `pendingByAgent` 键）之前执行，回填真实 `agentId`（`routineChatId ?? primaryChatId`），保证 pending key、`preTurnId` 与后续 `reportTurnOutcome` 的 `agentId` 完全一致；`beforeRun` 抛错回退原 ref 走 `execute` 失败分支正常计失败/熔断。`enabledRoutines` 移除 `primaryChatId` 过滤（保留 `!archived`）。
+- **Run 摘要与历史去重**：
+  - `RunRecord` 与契约 `routineStatusSchema` 新增可选/默认字段 `summary`（默认 null）与 `agentId`（默认 null，handler 投影时按 bot 当前 `routineChatId ?? primaryChatId` 填充），**RPC 法数仍为 46 不变**。
+  - 纯模块 `server/turn-text.ts` 的 `extractLastReplyText` / `foldRunSummary` 负责从 timeline entries 提取目标 turn 最后助手回复并折叠截断（600 字）；`agent.turn.after` hook 仅在 `scheduler.isRoutineTurnPending` 为真时拉一次 timeline，经 `redactSecrets` 脱敏后作为第 4 参传给 `reportTurnOutcome` 写入 `rec.summary` 随 run JSONL 落盘；失败/interrupted 无摘要时回退填 `stopReason`。
+  - **`tailRuns` 按 `runId` 去重修复**：原实现逐行倒序 push，同一 run 的多次状态快照会让 `limit>1` 结果重复出现；现按倒序首见 `runId` 去重只保留最新状态。
+- **UI 主闭环接线**：
+  - `BotDetailScreen` 统一动作行 `renderChatActions()`（嵌入目录态与二级分区态都显示）：未初始化且未归档显示主按钮「初始化并打开主聊天」（调 `bots.send` 纯初始化 → `detail.refresh()` → `navigation.openAgent`）；已初始化显示「打开主聊天」与「打开例行聊天」（若有 `routineChatId`）。提示文案去掉 `bots.send` RPC 黑话。
+  - 新建 `client/run-history.tsx` 的 `RunHistorySection` 挂在 bot 详情「例行」分区下方（F05 开启时）：routine 选择 chips（多条时）+ `runs.tail` 10s 轮询展示最近 8 次 run 状态色点、本地时间、连败数、`summary`（4 行）、`interrupted` 重试（调既有 `routines.retry`）与「查看对话」（`onOpenAgent` 跳宿主聊天）。纯映射逻辑在 `client/run-history-model.ts`。
+  - 工作台与列表 `BotsScreen` 增加 `routines.status` 30s 轮询，`BotRowCard` 副标题展示 `例行异常 N`（failed/circuit-open/interrupted 计数）警告色提示。

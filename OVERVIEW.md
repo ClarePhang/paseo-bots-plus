@@ -20,10 +20,10 @@ Bots+（插件 id `bots-plus`）是 Paseo 的个人 bot 自治与安全护栏插
 
 ## 工作方式
 
-- **Bot 模型**：每个 bot 一份注册表 JSON（含 `revision` 乐观锁与每 bot 快照历史），一个专属 workspace 与一个主聊天（首次 `bots.send` 或 provision 时建立），另可有独立例行聊天。例行投递不依赖 Paseo App 窗口常开。
+- **Bot 模型与初始化**：每个 bot 一份注册表 JSON（含 `revision` 乐观锁与每 bot 快照历史），一个专属 workspace、一个主聊天与独立例行聊天。初始化幂等（`bots.create` 时自动尝试；UI 提供「初始化并打开主聊天」按钮调 `bots.send` 纯初始化形态（`text` 可选，不传不发消息）；定时例行首次开环前由调度器 `beforeRun` 自动补齐初始化）。例行投递不依赖 Paseo App 窗口常开。
 - **分栏工作台**：左侧栏单行 `Bots+`（带待批数角标与入口设置齿轮）打开主页面；宽屏为左 300px 可折叠列表列（可收成 56px 头像轨）+ 右栏（概览 Dashboard / 嵌入 bot 详情 / 独立团队视图）；窄屏保持单栏跳 `bot-detail` 页面。聊天统一使用 `navigation.openAgent` 跳转宿主原生聊天，不内嵌自绘聊天流。
 - **可逆归档**：bot 和 team 支持归档与恢复（`bots.archive` / `teams.archive` 的 `archived` 参数默认 `true` 向后兼容）。归档不删除文件、审计或宿主聊天记录；team 恢复时重校成员存在性与跨团队唯一性，冲突则 fail-closed 拒绝落盘。当前不提供物理硬删除 RPC。
-- **例行与调度**：daily / interval / once / cron；上轮未完自动跳过（F06）、连败熔断（F07）、权限等待超时转 `interrupted`（仅对有内存占位的本 run 权限等待收敛，不误杀长思考或 reload 后任务）；`permission.before` hook 追踪权限请求。
+- **例行与调度**：daily / interval / once / cron；bot 详情「例行」分区内置「最近运行记录」面板（最近 8 次 run 状态、脱敏截断摘要、interrupted 重试按钮与对话直达，复用 `runs.tail`/`routines.retry` 不增 RPC 法数），工作台左列行显示例行异常计数；`runs.tail` 按 `runId` 去重只保留最新状态快照。上轮未完自动跳过（F06）、连败熔断（F07）、权限等待超时转 `interrupted`（仅对有内存占位的本 run 权限等待收敛，不误杀长思考或 reload 后任务）；`permission.before` hook 追踪权限请求。
 - **记忆与学习**：记忆文件读写、磁盘快照 diff 写 journal（`memory.logs.*` 读取、写入 SHA 乐观锁）、按条目 CAS 撤销（反向 undo 记录）；`/learn` 技能沉淀（F14）与 dream 记忆固化提案（F26，默认关）经审批写回。
 - **审批边界**：Bots+ 审批页管理插件提案卡（`memory-write` 批准后绑定 `dream.apply` 写回；其余类型为确认/关闭，文案如实说明不伪造已执行），与宿主原生工具权限审批相互独立（页面顶部常驻说明）。
 

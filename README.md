@@ -59,7 +59,7 @@ paseo plugin ls   # confirm bots-plus is running
 Then in Paseo (press `Ctrl+R` in the desktop app if the sidebar entry was already cached):
 
 1. Click **`Bots+`** in the left sidebar. On wide screens you get a two-pane workspace: bot list on the left (collapsible to a 56px avatar rail), details or dashboard on the right.
-2. Click **`New bot` / `新建 bot`** at the bottom-left. Pick a name and provider, create it, and open its **main chat** (chats run in a dedicated workspace per bot).
+2. Click **`New bot` / `新建 bot`** at the bottom-left. Pick a name and provider to create it. If its chat was not auto-created yet, click the green **`Initialize & open main chat`** button at the top of the detail pane (runs also auto-initialize on their first trigger). Chats run in a dedicated workspace per bot.
 3. In the bot's **Routines** section add a daily schedule (for example `09:00` with a prompt to summarize a repo). Open **Doctor** (`Doctor 自检`) any time to see an auto-generated summary of flags, circuit state and bridge health.
 
 **Teams and approvals:**

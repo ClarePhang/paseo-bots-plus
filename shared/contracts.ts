@@ -59,7 +59,8 @@ export const botsArchiveRpc = defineRpc({
 /** walking skeleton 专用（v1.4）：建主聊天（幂等）→ 发 prompt。 */
 export const botsSendRpc = defineRpc({
   name: "bots.send",
-  input: z.object({ botId: z.string(), text: z.string().min(1) }),
+  // text 可选：传 text = 初始化并发送首条消息；不传 text = 仅幂等初始化专属工作区与主/例行聊天（供 UI「初始化并打开主聊天」按钮）
+  input: z.object({ botId: z.string(), text: z.string().min(1).optional() }),
   output: z.object({ workspaceId: z.string(), primaryChatId: z.string() }),
 });
 
@@ -129,6 +130,10 @@ const routineStatusSchema = z.object({
   consecutiveFailures: z.number().int(),
   lastFailureSig: z.string().nullable(),
   writeOccurred: z.boolean(),
+  /** 该次运行产出摘要或失败原因（脱敏截断，旧记录默认 null）。 */
+  summary: z.string().nullable().default(null),
+  /** 该例行所属聊天 agent id（用于 UI「查看对话」跳转，默认 null 兼容旧调用）。 */
+  agentId: z.string().nullable().default(null),
 });
 
 export const routinesStatusRpc = defineRpc({
