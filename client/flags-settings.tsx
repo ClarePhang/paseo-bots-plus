@@ -153,12 +153,12 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
                 source: t(`common.source.${f.source}`),
               })}`
         }
-        error={unmet.length > 0 ? fmt(t("flags.requiresUnmet"), { deps: unmet.map(depWithRing).join("、") }) : null}
+        error={unmet.length > 0 ? fmt(t("flags.requiresUnmet"), { deps: unmet.map(depWithRing).join(t("common.listSeparator")) }) : null}
         value={f.requested ?? f.effective}
         disabled={busyIds.has(f.id)}
         onValueChange={(next) => {
           if (next && unmet.length > 0) {
-            toast.show(fmt(t("flags.lockedToast"), { id: f.id, deps: unmet.map(depWithRing).join("、") }), { variant: "info" });
+            toast.show(fmt(t("flags.lockedToast"), { id: f.id, deps: unmet.map(depWithRing).join(t("common.listSeparator")) }), { variant: "info" });
             return;
           }
           toggle(f.id, f.requested ?? f.effective);

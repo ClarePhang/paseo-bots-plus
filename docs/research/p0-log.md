@@ -1420,3 +1420,11 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 ## 开源化第二批（宣传图 + manifest media + 文档归档）（2026-12-30）
 - 产出 `assets/promo/` 与 `assets/promo/zh-CN/` 各 5 张 1600×900 宣传图并写入 manifest `media` 与 `translations["zh-CN"].media`，README 首屏改挂英雄宣传图。归档 `docs/execution.md` → `docs/history/execution.md`（git mv 保留历史），新建 `docs/README.md` 导航并给 `docs/research/README.md` 加档案头注；新增 `.gitattributes`（`third_party` vendored/export-ignore）。零 RPC 变化（仍 46），无运行时逻辑改动。
 - 环境踩坑：本机物理内存 5.8GB、swap 用至 2.7GB 后双 tsconfig `tsc` 因换页卡顿两次触发外层超时（非代码类型错误，无孤儿 `tsc` 残留进程）；改为分步单 tsconfig 串行跑 typecheck 并通过全部 539 tests。另记无头脚本不要用进程内 `setTimeout` 直接 `process.exit` 跳过 finally 清理临时卡（本次已人工核实临时 promo 卡全部清除）；`pkill -f <串>` 会匹配到当前 shell 自身命令行导致自杀（SIGTERM），禁用之。
+
+## 界面语言：跟随 Paseo + 手动覆盖（2026-12-30）
+- 实现：`resolveLocale` + `activeLocale`（`shared/locales.ts`）、`locale-store` 连接 `client.i18n.subscribe`、`LocaleGate` 按语言 `key` 重挂载所有 surface 根、设备设置 `language`（`auto`/`zh-CN`/`en`）+ 常规设置首行下拉；清理 23 处模块顶层 `t()` 快照并加 AST 门禁；`BRIDGE_OFF_SENTINEL` 提升到 `shared/contracts.ts` 服务端/客户端共用，解耦 `doctor.bridge.offState` 字典键；`check-i18n.mjs` 加 `en` 值零 CJK 断言；列表分隔符键 `common.listSeparator`。
+- 验证：全量 **547 tests**、双 tsconfig 0 错、i18n **822 键**（en 值 0 中文）、LD-1..5 PASS（46 RPC）、脱敏 0。`paseo plugin reload bots-plus` 后无头实机（独立临时浏览器 profile，只改该 profile 的浏览器本地 device 设置，未建任何 bot/例行/审批卡、未改真实 daemon 语言配置）：英文宿主 `auto` 自动显示英文；中文宿主 `auto` 自动中文 → 手动选 English 后 Bots+ 设置页立即全英文而 Paseo 侧栏仍中文 → 切回「跟随 Paseo 语言」立即回中文（截图存运行时目录 `plugin-data/bots-plus/ui-review-lang/`）。
+- 踩坑记录（无头环境）：
+  1. **权限弹窗已本地化**：中文/系统中文下按钮文案是 `允许`/`不允许` 而非 `Allow`，只匹配 `"Allow"` 会一个弹窗都没点掉且页面看似正常加载（后台全是遮罩）。点按钮必须精确匹配 `["允许","Allow"]`（不能用 `includes("允许")` 避免误点 `不允许`）。
+  2. **第三方插件延迟弹窗遮挡**：新 profile 加载后约 5–10 秒第三方 `Follow-up` 插件弹出 `What's new in Follow-up`（`role=dialog`）覆盖全屏，导致 `elementFromPoint` 命中遮罩、坐标点击无效。测本插件前应枚举可见 `role=dialog` 关闭非本插件弹窗；或在本插件弹窗内用 DOM `.click()`（实测齿轮按钮与 `SettingsSelect` 值下拉均可靠触发）。
+  3. `SettingsSelect` 的触发目标是右侧当前值按钮（如 `跟随 Paseo 语言`），点左侧 label 文本不会展开选项。

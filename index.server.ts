@@ -6,6 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 import {
   auditTailRpc,
+  BRIDGE_OFF_SENTINEL,
   approvalsPendingRpc,
   approvalsProposeRpc,
   approvalsDecideRpc,
@@ -245,7 +246,7 @@ export default function contribute(server: PluginServerContext) {
   const bridgeHealth = async () => {
     const host = await hostFlags();
     const states = computeFlags({}, host);
-    const on = (id: string) => (states.find((s) => s.id === id)?.effective ? "ready" : "未启用");
+    const on = (id: string) => (states.find((s) => s.id === id)?.effective ? "ready" : BRIDGE_OFF_SENTINEL);
     // B1 评估收口：flag on ≠ 对端插件存在——契约文件 mtime 新鲜度（>24h 未更新 → stale 疑似未消费/未写）。
     const stale = async (file: string): Promise<string> => {
       try {

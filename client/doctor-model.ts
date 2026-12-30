@@ -1,4 +1,7 @@
 /** Doctor 体检页的纯状态分类与汇总（零 React/RN 依赖，可直接单测）。 */
+import { BRIDGE_OFF_SENTINEL } from "../shared/contracts.ts";
+
+export { BRIDGE_OFF_SENTINEL };
 
 export interface DoctorFlagLike {
   id: string;
@@ -18,7 +21,7 @@ export function circuitTone(state: string): "ok" | "active" | "warn" {
   return "warn"; // failed / interrupted / disabled（熔断停用）等
 }
 
-export function bridgeStatusKind(value: string, offSentinel: string): "ok" | "off" | "warn" {
+export function bridgeStatusKind(value: string, offSentinel: string = BRIDGE_OFF_SENTINEL): "ok" | "off" | "warn" {
   if (value === offSentinel) return "off";
   if (value.includes("stale") || value.includes("missing")) return "warn";
   if (value.startsWith("ready")) return "ok";
@@ -29,8 +32,9 @@ export function summarizeDoctor(input: {
   flags: readonly DoctorFlagLike[];
   circuitStates: Record<string, string>;
   bridgeHealth: Record<string, string>;
-  bridgeOffSentinel: string;
+  bridgeOffSentinel?: string;
 }) {
+  const offSentinel = input.bridgeOffSentinel ?? BRIDGE_OFF_SENTINEL;
   const effectiveCount = input.flags.filter((f) => f.effective).length;
   const totalFlags = input.flags.length;
   const flagUnmetCount = input.flags.filter((f) => flagStatusKind(f) === "unmet").length;
@@ -38,8 +42,8 @@ export function summarizeDoctor(input: {
   const circuitWarnCount = circuitEntries.filter(([, s]) => circuitTone(s) === "warn").length;
   const circuitActiveCount = circuitEntries.filter(([, s]) => circuitTone(s) === "active").length;
   const bridgeEntries = Object.entries(input.bridgeHealth);
-  const bridgeWarnCount = bridgeEntries.filter(([, v]) => bridgeStatusKind(v, input.bridgeOffSentinel) === "warn").length;
-  const bridgeOffCount = bridgeEntries.filter(([, v]) => bridgeStatusKind(v, input.bridgeOffSentinel) === "off").length;
+  const bridgeWarnCount = bridgeEntries.filter(([, v]) => bridgeStatusKind(v, offSentinel) === "warn").length;
+  const bridgeOffCount = bridgeEntries.filter(([, v]) => bridgeStatusKind(v, offSentinel) === "off").length;
   const auditBroken = typeof input.bridgeHealth.audit === "string" && input.bridgeHealth.audit.length > 0;
   return {
     effectiveCount,

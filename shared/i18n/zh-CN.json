@@ -167,7 +167,6 @@
   "doctor.collapse.runtime": "桥与例行状态明细",
   "doctor.collapse.audit": "审计日志尾（{count} 行）",
   "doctor.bridge.auditName": "审计哈希链",
-  "doctor.bridge.offState": "未启用",
   "doctor.audit.chainOk": "哈希链完整（未发现损坏）",
   "doctor.action.run": "运行体检",
   "doctor.action.running": "检查中…",
@@ -817,5 +816,9 @@
   "runs.state.circuit-open": "已熔断",
   "runs.state.disabled": "已停用",
   "approvals.gotoRoutines": "去启用例行",
-  "approvals.applyFailedHint": "已批准但写回未完成——卡已保存在服务端，刷新或重启不会丢失。处理后点下方按钮重试。"
+  "approvals.applyFailedHint": "已批准但写回未完成——卡已保存在服务端，刷新或重启不会丢失。处理后点下方按钮重试。",
+  "common.listSeparator": "、",
+  "settings.language.label": "界面语言",
+  "settings.language.auto": "跟随 Paseo 语言",
+  "settings.language.hint": "默认跟随 Paseo 应用语言（未支持的语言回落为 English），也可固定选择简体中文或 English；切换后立即生效。"
 }

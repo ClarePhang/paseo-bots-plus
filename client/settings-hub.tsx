@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon, SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { t } from "../shared/locales.ts";
+import { LOCALE_NATIVE_NAMES, t, type LocalePreference } from "../shared/locales.ts";
 import { Button } from "./controls/index.ts";
 import { nativeTokens } from "./controls/native.ts";
 import { useModelCatalog } from "./bots-screen.tsx";
@@ -60,6 +60,20 @@ function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] })
 
   return (
     <View style={{ gap: 14 }}>
+      <SettingsCard>
+        <SettingsSelect
+          label={t("settings.language.label")}
+          hint={t("settings.language.hint")}
+          value={values?.language ?? "auto"}
+          options={[
+            { label: t("settings.language.auto"), value: "auto" },
+            { label: LOCALE_NATIVE_NAMES["zh-CN"], value: "zh-CN" },
+            { label: LOCALE_NATIVE_NAMES.en, value: "en" },
+          ]}
+          disabled={!values}
+          onValueChange={(v) => void commit((s) => ({ ...s, language: v as LocalePreference }))}
+        />
+      </SettingsCard>
       <View style={{ gap: 6 }}>
         <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{t("settings.general.defaultsTitle")}</Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{t("settings.general.defaultsInfo")}</Text>

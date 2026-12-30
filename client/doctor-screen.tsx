@@ -10,7 +10,7 @@ import { Button } from "./controls/index.ts";
 import { errorText, MONO_FONT, MONO_PROPS } from "./controls/native.ts";
 import { FlagOffNote } from "./bots-screen.tsx";
 import { useRpcPoll } from "./use-rpc-poll.ts";
-import { bridgeStatusKind, circuitTone, flagStatusKind, summarizeDoctor } from "./doctor-model.ts";
+import { BRIDGE_OFF_SENTINEL, bridgeStatusKind, circuitTone, flagStatusKind, summarizeDoctor } from "./doctor-model.ts";
 
 type DoctorReport = RpcOutput<typeof doctorRunRpc>;
 type Colors = PluginScreenProps["theme"]["colors"];
@@ -93,7 +93,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
     return b ? b.title || b.name || botId : botId;
   };
 
-  const bridgeOffSentinel = t("doctor.bridge.offState");
+  const bridgeOffSentinel = BRIDGE_OFF_SENTINEL;
   const summary = report ? summarizeDoctor({ ...report, bridgeOffSentinel }) : null;
   const circuitEntries = Object.entries(report?.circuitStates ?? {});
   const attentionCircuits = circuitEntries.filter(([, s]) => circuitTone(s) === "warn");
@@ -218,7 +218,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
                             {report.unimplementedFlags.includes(f.id) ? t("doctor.flags.unimplementedSuffix") : ""}
                           </Text>
                           <Text style={{ color: kind === "unmet" ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
-                            {f.effective ? t(`common.source.${f.source}`) : kind === "unmet" ? fmt(t("doctor.flags.unmet"), { deps: f.requiresUnmet.join("、") }) : t("doctor.flags.offLabel")}
+                            {f.effective ? t(`common.source.${f.source}`) : kind === "unmet" ? fmt(t("doctor.flags.unmet"), { deps: f.requiresUnmet.join(t("common.listSeparator")) }) : t("doctor.flags.offLabel")}
                           </Text>
                         </View>
                       );

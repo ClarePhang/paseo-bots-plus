@@ -70,7 +70,7 @@ Then in Paseo (press `Ctrl+R` in the desktop app if the sidebar entry was alread
 
 Open **`Bots+ Settings` / `Bots+ 设置`** from the sidebar gear menu, the workspace footer gear, command center (`Ctrl+K`), or host Settings. It has five sections on a left vertical rail:
 
-- **General** — default provider/preset for new bots.
+- **General** — interface language (**Follow Paseo language** by default, or pin Simplified Chinese / English per device; unsupported host languages fall back to English, applies immediately) and default provider/preset for new bots.
 - **Flags** — host-global or per-bot overrides for 34 flags (28 implemented today + 6 roadmap placeholders grouped into a collapsed **Roadmap preview** card). Switch labels show plain-language names first, with the internal `Fxx` code in parentheses. Flags have `requires` dependency closures: you can always turn a flag **off**, and turning one **on** with unmet dependencies explains what is missing instead of failing silently.
 - **Skills & MCP Library** — sub-tabs for Skills and MCP; review gates, per-bot enablement, secret configuration and MCP probes.
 - **Presets** — save a proven bot as a reusable template.

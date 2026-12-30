@@ -167,7 +167,6 @@
   "doctor.collapse.runtime": "Bridge & routine status details",
   "doctor.collapse.audit": "Audit log tail ({count} lines)",
   "doctor.bridge.auditName": "Audit hash chain",
-  "doctor.bridge.offState": "未启用",
   "doctor.audit.chainOk": "Hash chain intact (no corruption found)",
   "doctor.action.run": "Run checkup",
   "doctor.action.running": "Checking…",
@@ -817,5 +816,9 @@
   "runs.state.circuit-open": "Circuit open",
   "runs.state.disabled": "Disabled",
   "approvals.gotoRoutines": "Open routine settings",
-  "approvals.applyFailedHint": "Approved, but writeback did not finish — saved on the server and kept across refreshes/restarts. Retry below after resolving the cause."
+  "approvals.applyFailedHint": "Approved, but writeback did not finish — saved on the server and kept across refreshes/restarts. Retry below after resolving the cause.",
+  "common.listSeparator": ", ",
+  "settings.language.label": "Interface language",
+  "settings.language.auto": "Follow Paseo language",
+  "settings.language.hint": "Follows the Paseo app language by default (falling back to English for unsupported languages), or pin Simplified Chinese / English here. Applies immediately."
 }

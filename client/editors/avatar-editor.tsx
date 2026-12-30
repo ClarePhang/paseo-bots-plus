@@ -21,16 +21,20 @@ const URL_PATTERN = /^https?:\/\/\S+$/i;
 /** 宿主全局：crypto.randomUUID（RN Hermes 无保证，运行时探测）。 */
 const host = globalThis as unknown as { crypto?: { randomUUID?: () => string } };
 
-const PALETTE_OPTIONS: readonly { value: number | null; label: string }[] = [
-  { value: null, label: t("avatar.palette.auto") },
-  ...Array.from({ length: PALETTE_COUNT }, (_, index) => ({ value: index, label: String(index) })),
-];
+function paletteOptions(): readonly { value: number | null; label: string }[] {
+  return [
+    { value: null, label: t("avatar.palette.auto") },
+    ...Array.from({ length: PALETTE_COUNT }, (_, index) => ({ value: index, label: String(index) })),
+  ];
+}
 
-const SHAPE_OPTIONS: readonly { value: "circle" | "rounded" | "square"; label: string }[] = [
-  { value: "circle", label: t("avatar.shape.circle") },
-  { value: "rounded", label: t("avatar.shape.rounded") },
-  { value: "square", label: t("avatar.shape.square") },
-];
+function shapeOptions(): readonly { value: "circle" | "rounded" | "square"; label: string }[] {
+  return [
+    { value: "circle", label: t("avatar.shape.circle") },
+    { value: "rounded", label: t("avatar.shape.rounded") },
+    { value: "square", label: t("avatar.shape.square") },
+  ];
+}
 
 export function AvatarEditor({ bot, onCommit, colors, onError, disabled: externalDisabled }: EditorBaseProps) {
   const { draft, setDraft, reset, remount, formKey, isDirty } = useBotForm(bot, (b) => ({ seed: b.avatar.seed, imageUrl: b.avatar.imageUrl ?? "" }));
@@ -78,7 +82,7 @@ export function AvatarEditor({ bot, onCommit, colors, onError, disabled: externa
         <ChipSelect
           colors={colors}
           value={bot.avatar.palette}
-          options={PALETTE_OPTIONS}
+          options={paletteOptions()}
           disabled={disabled}
           onChange={(palette) => void run((current) => ({ id: current.id, avatar: { ...current.avatar, palette } }))}
         />
@@ -87,7 +91,7 @@ export function AvatarEditor({ bot, onCommit, colors, onError, disabled: externa
         <ChipSelect
           colors={colors}
           value={bot.avatar.shape}
-          options={SHAPE_OPTIONS}
+          options={shapeOptions()}
           disabled={disabled}
           onChange={(shape) => void run((current) => ({ id: current.id, avatar: { ...current.avatar, shape } }))}
         />

@@ -1022,7 +1022,7 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
   const rings = ["core", "guard", "channel", "smart"] as const;
   const q = query.trim().toLowerCase();
   const matches = (f: { id: string }) => q === "" || f.id.toLowerCase().includes(q) || t(`flags.title.${f.id}`).toLowerCase().includes(q) || t(`flags.description.${f.id}`).toLowerCase().includes(q);
-  const unmetNames = (unmet: readonly string[]) => unmet.map((dep) => t(`flags.title.${dep}`)).join("、");
+  const unmetNames = (unmet: readonly string[]) => unmet.map((dep) => t(`flags.title.${dep}`)).join(t("common.listSeparator"));
 
   function renderSwitch(f: (typeof allFlags)[number]) {
     const unmet = f.requiresUnmet;
@@ -1681,7 +1681,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     if (!bot.workspaceId) rows.push(t("bots.problem.noWorkspace"));
     else if (!bot.primaryChatId) rows.push(t("bots.problem.noPrimaryChat"));
     const deps = [...new Set((flags.data?.flags ?? []).flatMap((f) => f.requiresUnmet))].sort();
-    if (deps.length > 0) rows.push(fmt(t("bots.problem.unmetRequires"), { deps: deps.join("、") }));
+    if (deps.length > 0) rows.push(fmt(t("bots.problem.unmetRequires"), { deps: deps.join(t("common.listSeparator")) }));
     const circuit = doctor?.circuitStates?.[botId];
     if (circuit && circuit !== "closed" && circuit !== "ok") rows.push(fmt(t("bots.problem.circuit"), { state: circuit }));
     return rows;

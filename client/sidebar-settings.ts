@@ -19,6 +19,8 @@ export const botsPlusUiSettings = defineSettings({
     defaultPresetId: z.string().default(""),
     /** 双栏工作台左列表是否收起为窄图标轨（仅宽屏分栏态生效）。 */
     workspaceListCollapsed: z.boolean().default(false),
+    /** 界面语言：auto 跟随 Paseo 宿主语言（未支持语言回落英文），zh-CN / en 为固定覆盖。 */
+    language: z.enum(["auto", "zh-CN", "en"]).default("auto").catch("auto"),
   }),
 });
 

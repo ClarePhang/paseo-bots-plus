@@ -12,7 +12,7 @@ import { fmt } from "./editors/form-logic.ts";
 import { errorText, withAlpha } from "./controls/native.ts";
 import { useCrew, useShown, useWake, type Crew } from "./crew-state.ts";
 import {
-  STATE_LABEL,
+  crewStateLabel,
   STATE_ORDER,
   activityAt,
   botOf,
@@ -732,7 +732,7 @@ function OfficeList({
       return (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={fmt(t("office.row.a11y"), { title: displayTitle(node.agent), state: STATE_LABEL[node.state] }) + (node.depth > 0 ? t("office.row.subagent") : "")}
+          accessibilityLabel={fmt(t("office.row.a11y"), { title: displayTitle(node.agent), state: crewStateLabel(node.state) }) + (node.depth > 0 ? t("office.row.subagent") : "")}
           onPress={() => onOpen(node.agent.id)}
           style={({ pressed }) => ({
             minHeight: 44,
@@ -803,17 +803,27 @@ function Empty({ theme, label }: { theme: PluginTheme; label: string }) {
 // P3b 方案 C：房间公告板 + 运行明细卡（02 §3.9.2）
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** run 状态的读面文案（与 crew STATE_LABEL 同法：模块级取词）。 */
-const RUN_STATE_LABEL: Record<RoutineRunState, string> = {
-  queued: t("office.run.state.queued"),
-  running: t("office.run.state.running"),
-  done: t("office.run.state.done"),
-  failed: t("office.run.state.failed"),
-  skipped: t("office.run.state.skipped"),
-  interrupted: t("office.run.state.interrupted"),
-  "circuit-open": t("office.run.state.circuit-open"),
-  disabled: t("office.run.state.disabled"),
-};
+/** run 状态的读面文案（调用时取当前 activeLocale，不写模块级快照）。 */
+function runStateLabel(state: RoutineRunState): string {
+  switch (state) {
+    case "queued":
+      return t("office.run.state.queued");
+    case "running":
+      return t("office.run.state.running");
+    case "done":
+      return t("office.run.state.done");
+    case "failed":
+      return t("office.run.state.failed");
+    case "skipped":
+      return t("office.run.state.skipped");
+    case "interrupted":
+      return t("office.run.state.interrupted");
+    case "circuit-open":
+      return t("office.run.state.circuit-open");
+    case "disabled":
+      return t("office.run.state.disabled");
+  }
+}
 
 /** 点击贴条打开明细卡所需的目标：bot/routine 与读面名。 */
 interface DetailTarget {
@@ -853,7 +863,7 @@ function Board({
           const label = [
             nameOf(entry.botId),
             entry.routineId,
-            RUN_STATE_LABEL[entry.state],
+            runStateLabel(entry.state),
             entry.failures > 0 ? fmt(t("office.board.failures"), { count: entry.failures }) : null,
             entry.endedAt === null ? null : formatAge(entry.endedAt, now),
           ]
@@ -864,7 +874,7 @@ function Board({
               key={entry.key}
               accessibilityRole="button"
               accessibilityLabel={
-                fmt(t("office.board.strip.a11y"), { name: nameOf(entry.botId), state: RUN_STATE_LABEL[entry.state] }) +
+                fmt(t("office.board.strip.a11y"), { name: nameOf(entry.botId), state: runStateLabel(entry.state) }) +
                 (entry.circuit ? t("office.a11y.join") + fmt(t("office.board.circuit"), { count: entry.failures }) : "")
               }
               onPress={() => onOpen({ botId: entry.botId, routineId: entry.routineId, name: `${nameOf(entry.botId)} · ${entry.routineId}` })}
@@ -979,7 +989,7 @@ function RunDetailCard({
           ) : (
             <>
               {row(t("office.board.detail.runId"), run.runId)}
-              {row(t("office.board.detail.state"), RUN_STATE_LABEL[run.state])}
+              {row(t("office.board.detail.state"), runStateLabel(run.state))}
               {row(t("office.board.detail.started"), run.startedAt ?? t("office.board.detail.none"))}
               {row(t("office.board.detail.ended"), run.endedAt ?? t("office.board.detail.none"))}
               {row(t("office.board.detail.stopReason"), run.stopReason ?? t("office.board.detail.none"))}

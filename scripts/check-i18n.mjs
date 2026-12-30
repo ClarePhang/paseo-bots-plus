@@ -38,6 +38,7 @@ function loadKeys(label, file) {
 
 const zhKeys = new Set(loadKeys("zh-CN", files["zh-CN"]));
 const enKeys = new Set(loadKeys("en", files.en));
+const cjkRegex = /[\u4e00-\u9fff]/;
 
 const missingInEn = [...zhKeys].filter((key) => !enKeys.has(key));
 const missingInZh = [...enKeys].filter((key) => !zhKeys.has(key));
@@ -72,6 +73,14 @@ for (const rootFile of ["index.client.tsx"]) {
 const missingUsed = [...used].filter((key) => !zhKeys.has(key) || !enKeys.has(key));
 if (missingUsed.length > 0) {
   for (const key of missingUsed) console.error(`✗ 代码引用键缺字典: ${key}`);
+  process.exit(1);
+}
+
+// en 值不得残留中文（防哨兵值/漏翻混入英文界面；语言本名走代码常量 LOCALE_NATIVE_NAMES 不入字典）。
+const enDict = JSON.parse(readFileSync(files.en, "utf8"));
+const cjkEnValues = Object.entries(enDict).filter(([, value]) => cjkRegex.test(value));
+if (cjkEnValues.length > 0) {
+  for (const [key] of cjkEnValues) console.error(`✗ en 值含未翻译中文: ${key}`);
   process.exit(1);
 }
 

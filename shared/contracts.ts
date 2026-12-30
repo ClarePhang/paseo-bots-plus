@@ -4,6 +4,9 @@ import { z } from "zod";
 import { avatarSchema, botSchema, SAFE_ID } from "./bot-schema.ts";
 import { teamSchema } from "./teams-schema.ts";
 
+/** Doctor bridgeHealth 未启用哨兵值（服务端协议值，客户端按此比对、不随界面语言翻译）。 */
+export const BRIDGE_OFF_SENTINEL = "未启用";
+
 const empty = z.object({}).strict();
 const idInput = z.object({ id: z.string() }).strict();
 

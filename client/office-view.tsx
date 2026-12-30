@@ -11,7 +11,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import type { BotBubble } from "./use-feed.ts";
-import { STATE_LABEL, botOf, botRoleOf, displayTitle, matches, roleOf } from "./model.ts";
+import { crewStateLabel, botOf, botRoleOf, displayTitle, matches, roleOf } from "./model.ts";
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/form-logic.ts";
 import type { CrewNode, CrewState } from "./model.ts";
@@ -412,7 +412,7 @@ export function characterLabel(
 ): string {
   const botRole = botRoleOf(agent);
   const role = botRole === "routine" ? t("office.role.routine") : botRole === "delegated" ? t("office.role.delegated") : botRole === "primary" ? t("office.role.primary") : roleOf(agent);
-  const parts = [visiting ? t("office.role.subagent") : null, displayTitle(agent), role, STATE_LABEL[state]];
+  const parts = [visiting ? t("office.role.subagent") : null, displayTitle(agent), role, crewStateLabel(state)];
   if (saying) parts.push(saying);
   return parts.filter(Boolean).join(t("office.a11y.join"));
 }
@@ -1451,13 +1451,20 @@ export function routinePropColor(theme: PluginTheme, prop: RoutinePropState): st
 }
 
 /** 例行道具档位的读屏文案；与 office.a11y.join 拼在桌位标签后。 */
-const ROUTINE_PROP_A11Y: Readonly<Record<RoutinePropState, string>> = {
-  ok: t("office.routine.prop.ok.a11y"),
-  "soft-failed": t("office.routine.prop.soft.a11y"),
-  "hard-failed": t("office.routine.prop.hard.a11y"),
-  circuit: t("office.routine.prop.circuit.a11y"),
-  off: t("office.routine.prop.off.a11y"),
-};
+function routinePropA11y(state: RoutinePropState): string {
+  switch (state) {
+    case "ok":
+      return t("office.routine.prop.ok.a11y");
+    case "soft-failed":
+      return t("office.routine.prop.soft.a11y");
+    case "hard-failed":
+      return t("office.routine.prop.hard.a11y");
+    case "circuit":
+      return t("office.routine.prop.circuit.a11y");
+    case "off":
+      return t("office.routine.prop.off.a11y");
+  }
+}
 
 /**
  * The desk cell is the large target: two tiles by three, 64 by 96 px at 2×.
@@ -1501,7 +1508,7 @@ const DeskCell = memo(function DeskCell({
           ? (unread
               ? fmt(t("office.desk.vacant.unread.a11y"), { label: characterLabel(agent, state) })
               : fmt(t("office.desk.vacant.a11y"), { label: characterLabel(agent, state) })) +
-            (routineProp === null ? "" : t("office.a11y.join") + ROUTINE_PROP_A11Y[routineProp])
+            (routineProp === null ? "" : t("office.a11y.join") + routinePropA11y(routineProp))
           : undefined
       }
       accessibilityState={{ selected }}
@@ -1631,7 +1638,7 @@ const DeskCell = memo(function DeskCell({
                 lineHeight: Math.min(11, tilePx * 0.3) * 1.3,
               }}
             >
-              {STATE_LABEL[state]}
+              {crewStateLabel(state)}
             </Text>
           </View>
         ) : null}

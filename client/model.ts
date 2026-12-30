@@ -33,14 +33,22 @@ export const STATE_ORDER: readonly CrewState[] = [
   "closed",
 ];
 
-export const STATE_LABEL: Record<CrewState, string> = {
-  "needs-input": t("crew.state.needs-input"),
-  failed: t("crew.state.failed"),
-  working: t("crew.state.working"),
-  ready: t("crew.state.ready"),
-  idle: t("crew.state.idle"),
-  closed: t("crew.state.closed"),
-};
+export function crewStateLabel(state: CrewState): string {
+  switch (state) {
+    case "needs-input":
+      return t("crew.state.needs-input");
+    case "failed":
+      return t("crew.state.failed");
+    case "working":
+      return t("crew.state.working");
+    case "ready":
+      return t("crew.state.ready");
+    case "idle":
+      return t("crew.state.idle");
+    case "closed":
+      return t("crew.state.closed");
+  }
+}
 
 export const PARENT_LABEL = "paseo.parent-agent-id";
 export const ROLE_LABEL = "ghostline/role";

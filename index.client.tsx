@@ -13,6 +13,8 @@ import { BotsPlusSettingsHub } from "./client/settings-hub.tsx";
 import { LogoIcon } from "./client/logo-icon.tsx";
 import { BotsPlusSidebarItem } from "./client/sidebar-item.tsx";
 import { requestNewBotIntent } from "./client/workspace-layout.ts";
+import { LocaleGate, useLocale } from "./client/locale-gate.tsx";
+import { connectHostI18n } from "./client/locale-store.ts";
 
 
 /**
@@ -21,6 +23,7 @@ import { requestNewBotIntent } from "./client/workspace-layout.ts";
  */
 function OfficePanelMount(props: PluginWorkspacePanelProps & { client: PluginClientContext }) {
   const { client, workspaceId } = props;
+  const locale = useLocale();
   useEffect(() => {
     const button = client.addHeaderButton({
       id: "bots-plus-office",
@@ -32,8 +35,12 @@ function OfficePanelMount(props: PluginWorkspacePanelProps & { client: PluginCli
       },
     });
     return () => button.remove();
-  }, [client, workspaceId]);
-  return <OfficePanel {...props} />;
+  }, [client, workspaceId, locale]);
+  return (
+    <LocaleGate>
+      <OfficePanel {...props} />
+    </LocaleGate>
+  );
 }
 
 /**
@@ -63,42 +70,49 @@ const LEGACY_SETTINGS_TABS: readonly [string, string][] = [
 
 /** E 批（UI1–UI4）+ U4 集成：办公室面板注册（F24 门控）、头部按钮、i18n 字典注册。 */
 export default function contribute(client: PluginClientContext) {
+  // 宿主语言变化实时同步 activeLocale（auto 模式下宿主切语言立即生效，无需重载插件）。
+  const disconnectI18n = connectHostI18n(client.i18n);
   const removers = [
     client.addScreen({
       id: "bots",
-      title: t("screen.bots.title"),
+      title: () => t("screen.bots.title"),
       // MenuProvider 在屏幕外层：屏幕本体的行 kebab（useMenu 在组件体）与子行必须读同一个 context，不能由屏幕自己包内层。
+      // LocaleGate 在 MenuProvider 外层：切换语言重挂载整棵子树，同时关掉残留菜单。
       Component: (p) => (
-        <MenuProvider colors={p.theme.colors} compact={p.layout.compact}>
-          <BotsScreen {...p} client={client} />
-        </MenuProvider>
+        <LocaleGate>
+          <MenuProvider colors={p.theme.colors} compact={p.layout.compact}>
+            <BotsScreen {...p} client={client} />
+          </MenuProvider>
+        </LocaleGate>
       ),
     }),
     client.addScreen({
       id: "bot-detail",
       title: (params) => (typeof params.title === "string" && params.title ? params.title : fmt(t("screen.botDetail.title"), { id: params.botId ?? "" })),
       Component: (p) => (
-        <MenuProvider colors={p.theme.colors} compact={p.layout.compact}>
-          <BotDetailScreen {...p} client={client} />
-        </MenuProvider>
+        <LocaleGate>
+          <MenuProvider colors={p.theme.colors} compact={p.layout.compact}>
+            <BotDetailScreen {...p} client={client} />
+          </MenuProvider>
+        </LocaleGate>
       ),
     }),
-    client.addScreen({ id: "approvals", title: t("screen.approvals.title"), Component: (p) => <ApprovalsScreen {...p} client={client} /> }),
-    client.addScreen({ id: "doctor", title: t("screen.doctor.title"), Component: (p) => <DoctorScreen {...p} client={client} /> }),
-    client.addSidebarHeaderItem({ id: "bots", title: "Bots+", Component: (p) => <BotsPlusSidebarItem {...p} client={client} /> }),
+    client.addScreen({ id: "approvals", title: () => t("screen.approvals.title"), Component: (p) => <LocaleGate><ApprovalsScreen {...p} client={client} /></LocaleGate> }),
+    client.addScreen({ id: "doctor", title: () => t("screen.doctor.title"), Component: (p) => <LocaleGate><DoctorScreen {...p} client={client} /></LocaleGate> }),
+    client.addSidebarHeaderItem({ id: "bots", title: "Bots+", Component: (p) => <LocaleGate><BotsPlusSidebarItem {...p} client={client} /></LocaleGate> }),
     // 批 M：宿主 Settings 只挂 1 个 Bots+ 入口；带 Tab 参数跳转走 screen 路由（addSettingsScreen 无 params）。
-    client.addSettingsScreen({ id: "bots-plus-settings", title: t("settings.hub.title"), icon: LogoIcon, Component: (p) => <BotsPlusSettingsHub {...p} client={client} /> }),
+    client.addSettingsScreen({ id: "bots-plus-settings", title: t("settings.hub.title"), icon: LogoIcon, Component: (p) => <LocaleGate><BotsPlusSettingsHub {...p} client={client} /></LocaleGate> }),
     client.addScreen({
       id: "bots-plus-settings-screen",
-      title: t("settings.hub.title"),
-      Component: (p) => <BotsPlusSettingsHub {...p} client={client} screenMode initialTab={typeof p.params.tab === "string" ? p.params.tab : undefined} />,
+      title: () => t("settings.hub.title"),
+      Component: (p) => <LocaleGate><BotsPlusSettingsHub {...p} client={client} screenMode initialTab={typeof p.params.tab === "string" ? p.params.tab : undefined} /></LocaleGate>,
     }),
     // 旧 5 个设置 id 兼容为 screen 重定向壳（不再出现在宿主 Settings 列表；旧 openScreen 跳转直达对应 Tab）。
     ...LEGACY_SETTINGS_TABS.map(([legacyId, tab]) =>
       client.addScreen({
         id: legacyId,
-        title: t("settings.hub.title"),
-        Component: (p) => <BotsPlusSettingsHub {...p} client={client} screenMode initialTab={tab} />,
+        title: () => t("settings.hub.title"),
+        Component: (p) => <LocaleGate><BotsPlusSettingsHub {...p} client={client} screenMode initialTab={tab} /></LocaleGate>,
       }),
     ),
     client.addCommandCenterItem({
@@ -156,5 +170,6 @@ export default function contribute(client: PluginClientContext) {
   ];
   return () => {
     for (const remove of removers) remove();
+    disconnectI18n();
   };
 }
