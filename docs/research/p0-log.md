@@ -1416,3 +1416,7 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - F25 解耦 F24 团队依赖（requires 直连 F33，运行时三态门本就只查 F33/F25）；F29 归入 `UNIMPLEMENTED_FLAGS`（6 项未实现），头像去 F29 常开、voice 分区移出详情列表（字段保留）；F03 名称/矩阵 off 说明改真实语义（锁编辑器非运行回退）；设置一级导航从 6 项收敛为 5 项，用量评审改为 Flags 页底部默认折叠卡并通过 `resolveHubInitial` 兼容旧 usage 深链与命令中心入口（修复入口 `parseHubTab` 提前吞掉 usage 信号的衔接问题）。未做大规模 `index.server.ts` 拆分（避免超范围风险）。
 
 - 验证与门禁：新增 2 个 F3 测试块（F25 仅需 F33+F25 生效断言 + 头像去 F29/无 voice 分区/5 项导航与 usage 折叠源码门禁），全量 **539 tests**、typecheck 0、i18n **819 键**、LD-1..5 PASS（LD-3 仍 32 边、LD-4 **46 RPC**）、脱敏 0。生产插件 reload 后无头只读验收（仅点导航与折叠展开，未拨任何开关）：左竖导航精确为 `["常规","Bots+ Flags","技能与 MCP 库","预设","上游兼容导入导出"]` 5 项；Flags 页底部「用量评审」与「路线图预览」默认收起（用量子组件未挂载），点击「用量评审」成功展开；详情目录有「头像」行、无「语音」行；`pageerror=0`（截图 `92-f3-flags-usage-collapsed.png`）。
+
+## 开源化第二批（宣传图 + manifest media + 文档归档）（2026-12-30）
+- 产出 `assets/promo/` 与 `assets/promo/zh-CN/` 各 5 张 1600×900 宣传图并写入 manifest `media` 与 `translations["zh-CN"].media`，README 首屏改挂英雄宣传图。归档 `docs/execution.md` → `docs/history/execution.md`（git mv 保留历史），新建 `docs/README.md` 导航并给 `docs/research/README.md` 加档案头注；新增 `.gitattributes`（`third_party` vendored/export-ignore）。零 RPC 变化（仍 46），无运行时逻辑改动。
+- 环境踩坑：本机物理内存 5.8GB、swap 用至 2.7GB 后双 tsconfig `tsc` 因换页卡顿两次触发外层超时（非代码类型错误，无孤儿 `tsc` 残留进程）；改为分步单 tsconfig 串行跑 typecheck 并通过全部 539 tests。另记无头脚本不要用进程内 `setTimeout` 直接 `process.exit` 跳过 finally 清理临时卡（本次已人工核实临时 promo 卡全部清除）；`pkill -f <串>` 会匹配到当前 shell 自身命令行导致自杀（SIGTERM），禁用之。

@@ -669,3 +669,9 @@ $BOTS_PLUS_DIR/
 - **F29 语音标未实现、头像去 F29 门控**：`UNIMPLEMENTED_FLAGS` 纳入 `F29`（现为 6 项：F22/F27/F28/F29/F30/F32），F29 title 改「语音配置（未接入运行时）」；详情 `avatar` 分区去掉 F29 `FlagOffNote` 与 disabled 门控（基础外观常开可编辑）；`voice` 分区从详情 `sections` 列表移除（bot schema 字段与已存值保留不丢，UI 不再提供无运行时效果的表单）。主开关列表展示 28 项已实现 flag。
 - **F03 诚实命名对齐**：F03 title 改「per-bot 模型/档位（控制模型编辑权限）」，description 与 `docs/flags.md` off 行为列明确「关闭锁定模型编辑器 UI，已保存模型配置仍按其配置运行」（不假装回退 host 默认模型，也不冒称关闭即运行时失效）。
 - **用量评审收纳一级 Tab**：`HUB_TABS` 收敛为 5 项（`general`/`flags`/`library`/`presets`/`compat`）；`hub-tabs.ts` 新增纯函数 `resolveHubInitial(input)` 返回 `{ tab, openUsage }`（`"usage"` 映射为 `{ tab: "flags", openUsage: true }`）。`BotsPlusSettingsHub` 的 `initialTab` 改为接收原始字符串并在组件内调 `resolveHubInitial`（`index.client.tsx` 直传 `params.tab` 原串，不再提前 `parseHubTab` 丢信号）；Flags Tab 在开关列表下方渲染默认折叠的「用量评审」卡（`usageOpen` 默认 false 懒挂载 `UsageReviewScreen`），命令中心用量评审入口、旧 `tab=usage` 与旧 `bots-plus-usage` screen id 均自动落 Flags 并展开该卡。
+
+### 3.24 商店宣传图与文档归档（2026-12-30，开源化第二批）
+
+- **商店卡片宣传图**：新增 `assets/promo/` 5 张 1600×900（16:9）英文宣传图与 `assets/promo/zh-CN/` 5 张中文对应图（主题依次为双栏工作台、定时例行可见可控、审批真执行不丢单、自动体检与哈希链审计、上游兼容迁移）。视觉为深墨绿网格渐变 + 左侧大标题与青绿高亮副标 + 右侧 macOS 窗口框，内容混用无路径泄露的真实界面截图与严格按真实组件字段/按钮文案绘制的界面卡（不虚构未实现动作）。全部文案与已实现能力一致（不沿用上游“改配置必批”等夸大话术）。
+- **manifest 接入**：`paseo-plugin.json` 的 `media` 填入 5 张英文图，`translations["zh-CN"].media` 填入 5 张中文图（`release-guard.test.ts` 校验全部路径存在）。`README.md` 与 `README.zh-CN.md` 首屏主视觉改用对应语言的英雄宣传图。
+- **文档分层与仓库元数据**：新建 `docs/README.md` 明确区分「用户与发布契约文档」和「历史研发档案」，并在 `docs/research/README.md` 顶部补档案说明；无代码/测试引用的 `docs/execution.md` 用 `git mv` 移至 `docs/history/execution.md`，同步更新 README 引用。新增 `.gitattributes`：标记 `third_party/**` 为 `linguist-vendored` 且 `export-ignore`（不计入 GitHub 语言占比、不进源码归档），`docs/research/**` 标记为 `linguist-documentation`。

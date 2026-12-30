@@ -1,7 +1,7 @@
 # Bots+ for Paseo（中文说明）
 
 <p align="center">
-  <img src="assets/icon.svg" width="128" alt="Bots Plus logo" />
+  <img src="assets/promo/zh-CN/01-workspace.png" width="1000" alt="Bots+ for Paseo" />
 </p>
 
 <p align="center">
@@ -99,7 +99,7 @@ node scripts/check-redaction.mjs  # 脱敏扫描
 paseo plugin install "$PWD" && paseo plugin reload bots-plus
 ```
 
-架构与行为契约见 [`docs/design.md`](docs/design.md)（当前 **46 个 RPC**）。`docs/research/` 与 `docs/execution.md` 是历史研发过程档案，非用户文档。贡献约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`AGENTS.md`](AGENTS.md)。
+架构与行为契约见 [`docs/design.md`](docs/design.md)（当前 **46 个 RPC**）。`docs/research/` 与 `docs/history/execution.md` 是历史研发过程档案，非用户文档。贡献约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`AGENTS.md`](AGENTS.md)。
 
 ## License
 

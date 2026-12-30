@@ -1,0 +1,4 @@
+# Keep vendored upstream snapshots out of language stats and release archives
+third_party/** linguist-vendored=true
+third_party/** export-ignore
+docs/research/** linguist-documentation=true

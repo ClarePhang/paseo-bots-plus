@@ -7,11 +7,24 @@
   },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
   "icon": "assets/icon.png",
-  "media": [],
+  "media": [
+    "assets/promo/01-workspace.png",
+    "assets/promo/02-routines.png",
+    "assets/promo/03-approvals.png",
+    "assets/promo/04-doctor.png",
+    "assets/promo/05-migrate.png"
+  ],
   "translations": {
     "zh-CN": {
       "name": "Bots+",
-      "description": "给 Paseo 的可信自治机器人：定时例行与熔断自愈、写操作人工审批、防篡改技能与 MCP 库、可撤销记忆与哈希链审计。"
+      "description": "给 Paseo 的可信自治机器人：定时例行与熔断自愈、写操作人工审批、防篡改技能与 MCP 库、可撤销记忆与哈希链审计。",
+      "media": [
+        "assets/promo/zh-CN/01-workspace.png",
+        "assets/promo/zh-CN/02-routines.png",
+        "assets/promo/zh-CN/03-approvals.png",
+        "assets/promo/zh-CN/04-doctor.png",
+        "assets/promo/zh-CN/05-migrate.png"
+      ]
     }
   }
 }

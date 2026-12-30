@@ -1,7 +1,7 @@
 # Bots+ for Paseo
 
 <p align="center">
-  <img src="assets/icon.svg" width="128" alt="Bots Plus logo" />
+  <img src="assets/promo/01-workspace.png" width="1000" alt="Bots+ for Paseo" />
 </p>
 
 <p align="center">
@@ -100,7 +100,7 @@ node scripts/check-redaction.mjs  # secret/path/identity redaction scan
 paseo plugin install "$PWD" && paseo plugin reload bots-plus   # local dev loop
 ```
 
-Architecture and behavior contracts are in [`docs/design.md`](docs/design.md) (RPC surface anchored at **46 RPCs** — LD-4). `docs/research/` and `docs/execution.md` are historical R&D records, not user documentation. Agent and contributor rules live in [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Architecture and behavior contracts are in [`docs/design.md`](docs/design.md) (RPC surface anchored at **46 RPCs** — LD-4). `docs/research/` and `docs/history/execution.md` are historical R&D records, not user documentation. Agent and contributor rules live in [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 
