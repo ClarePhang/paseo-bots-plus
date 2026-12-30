@@ -48,7 +48,7 @@ test("L1 文档矩阵同源：flags.md 的默认列与 requires 列 == shared/fl
 });
 
 test("L1 UNIMPLEMENTED_FLAGS 全部默认关且已被文档显式标注（防未实现项被改默认开误导用户）", async () => {
-  assert.deepEqual([...UNIMPLEMENTED_FLAGS].sort(), ["F22", "F27", "F28", "F30", "F32"]);
+  assert.deepEqual([...UNIMPLEMENTED_FLAGS].sort(), ["F22", "F27", "F28", "F29", "F30", "F32"]);
   const md = await fs.readFile(path.join(REPO, "docs", "flags.md"), "utf8");
   const note = md.split("\n").find((l) => l.includes("尚无运行时实现"));
   assert.ok(note, "flags.md 缺未实现标注段");
@@ -72,9 +72,9 @@ test("L1 全开组合：requires 全部满足，34 项 effective 全 true、无 
 test("L1 依赖不级联：仅开子项不自动拉起依赖（fail-closed）", () => {
   const states = computeFlags({}, { ...ALL_OFF, F25: true, F24: true });
   const get = (id: string) => states.find((s) => s.id === id)!;
-  assert.equal(get("F25").effective, false); // F24 requires F33（off）→ F24 不生效 → F25 unmet
+  assert.equal(get("F25").effective, false); // F25 现直接 requires F33（off）→ F25 unmet 与 F24 无关
   assert.equal(get("F24").effective, false);
-  assert.deepEqual(get("F25").requiresUnmet, ["F24"]);
+  assert.deepEqual(get("F25").requiresUnmet, ["F33"]);
   assert.equal(get("F33").effective, false, "未显式开的 F33 保持关");
 });
 

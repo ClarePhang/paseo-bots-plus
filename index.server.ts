@@ -130,7 +130,7 @@ export default function contribute(server: PluginServerContext) {
   };
   const relayListBots = async (): Promise<RelayBotEntry[]> => {
     const rows = await listBots(registryDir, await hostFlags());
-    // F24 team 视图：bot → 所属 team id（未归档 team；proposals §1.2 list_bots 增 team 字段）。
+    // list_bots 附加字段：bot → 所属 team id（仅信息展示，未归档 team；不依赖 F24 开关）。
     // T7：投影读走 safe（teams.json 损坏不拖垮 relay）。
     const teams = await readTeamsSafe(dataRoot);
     return rows.map(({ bot }) => ({ id: bot.id, name: bot.name, title: bot.title, description: bot.description, provider: bot.provider, model: bot.model, archived: bot.archived, team: teamOfBot(teams, bot.id)?.id ?? null }));

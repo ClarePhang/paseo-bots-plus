@@ -16,7 +16,7 @@ import { PresetsSettingsScreen } from "./presets-settings.tsx";
 import { CompatSettingsScreen } from "./compat-settings.tsx";
 import { UsageReviewScreen } from "./usage-review.tsx";
 
-import { HUB_TABS, type HubTab } from "./hub-tabs.ts";
+import { HUB_TABS, resolveHubInitial, type HubTab } from "./hub-tabs.ts";
 import { HUB_NAV_WIDTH, isVerticalHubNav } from "./workspace-layout.ts";
 
 const TAB_LABEL_KEY: Record<HubTab, string> = {
@@ -25,7 +25,6 @@ const TAB_LABEL_KEY: Record<HubTab, string> = {
   library: "library.screen.title",
   presets: "presets.screen.title",
   compat: "compat.screen.title",
-  usage: "usage.screen.title",
 };
 
 const TAB_ICONS: Record<HubTab, string> = {
@@ -34,7 +33,6 @@ const TAB_ICONS: Record<HubTab, string> = {
   library: "Package",
   presets: "Bookmark",
   compat: "Layers",
-  usage: "BarChart3",
 };
 
 const TAB_SUBTITLE_KEY: Record<HubTab, string> = {
@@ -43,7 +41,6 @@ const TAB_SUBTITLE_KEY: Record<HubTab, string> = {
   library: "settings.tabSub.library",
   presets: "settings.tabSub.presets",
   compat: "settings.tabSub.compat",
-  usage: "settings.tabSub.usage",
 };
 
 function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] }) {
@@ -96,18 +93,23 @@ function GeneralSettingsPanel({ theme }: { theme: PluginSurfaceProps["theme"] })
 
 export interface BotsPlusSettingsHubProps extends PluginSurfaceProps {
   client: PluginClientContext;
-  initialTab?: HubTab;
+  initialTab?: string;
   /** true 表示挂在 addScreen 下（无宿主滚动容器），外层补 ScrollView；false 挂在 addSettingsScreen 下交给宿主滚动。 */
   screenMode?: boolean;
 }
 
 export function BotsPlusSettingsHub(props: BotsPlusSettingsHubProps) {
   const { theme, layout, initialTab, screenMode = false } = props;
-  const [tab, setTab] = useState<HubTab>(initialTab ?? "general");
+  const [tab, setTab] = useState<HubTab>(() => resolveHubInitial(initialTab).tab);
+  const [usageOpen, setUsageOpen] = useState(() => resolveHubInitial(initialTab).openUsage);
   const [width, setWidth] = useState(0);
   const vertical = isVerticalHubNav(layout.compact, width);
   useEffect(() => {
-    if (initialTab) setTab(initialTab);
+    if (initialTab !== undefined) {
+      const r = resolveHubInitial(initialTab);
+      setTab(r.tab);
+      if (r.openUsage) setUsageOpen(true);
+    }
   }, [initialTab]);
 
   const pageHeader = (
@@ -121,11 +123,33 @@ export function BotsPlusSettingsHub(props: BotsPlusSettingsHubProps) {
     <>
       {pageHeader}
       {tab === "general" ? <GeneralSettingsPanel theme={theme} /> : null}
-      {tab === "flags" ? <FlagsSettingsScreen {...props} /> : null}
+      {tab === "flags" ? (
+        <>
+          <FlagsSettingsScreen {...props} />
+          <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, overflow: "hidden", marginTop: 4 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: usageOpen }}
+              onPress={() => setUsageOpen((v) => !v)}
+              style={({ pressed }) => ({ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, opacity: pressed ? 0.75 : 1 })}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{t("usage.screen.title")}</Text>
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("settings.tabSub.usage")}</Text>
+              </View>
+              <Icon name={usageOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
+            </Pressable>
+            {usageOpen ? (
+              <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+                <UsageReviewScreen {...props} />
+              </View>
+            ) : null}
+          </View>
+        </>
+      ) : null}
       {tab === "library" ? <LibrarySettingsScreen {...props} /> : null}
       {tab === "presets" ? <PresetsSettingsScreen {...props} /> : null}
       {tab === "compat" ? <CompatSettingsScreen {...props} /> : null}
-      {tab === "usage" ? <UsageReviewScreen {...props} /> : null}
     </>
   );
 

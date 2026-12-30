@@ -492,7 +492,7 @@ export function botTools(port: DelegationPort): RelayTool[] {
       async run(_args, caller) {
         const bots = await caller.listBots();
         const others = bots.filter((b) => b.id !== caller.botId && !b.archived);
-        // F24 team 视图（T3：生产装配的是本组——relay spikeTools 之外的这条才是运行时面）。
+        // 跨 bot 列表（生产装配的运行时工具组；team 为附加信息，不要求开启团队 flag）。
         return JSON.stringify(others.map(({ id, name, title, description, provider, model, team }) => ({ id, name, title, description, provider, model, team })));
       },
     }),

@@ -99,7 +99,7 @@ export interface RelayBotEntry {
   provider: string;
   model: string | null;
   archived: boolean;
-  /** F24 team 视图：所属未归档 team id（无 team=null）。 */
+  /** 所属未归档 team id（附加信息，无 team=null；不依赖 F24）。 */
   team: string | null;
 }
 

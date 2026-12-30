@@ -1411,3 +1411,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：审批决定与记忆写回收拢服务端（`approval-coordinator.ts`），UI 与 IM 代批共用同一原子路径；卡文件持久化 `applyState`/`applyError`，写回失败跨刷新/跨重启留在审批页可幂等重试；`approvals.pending` 加 `includeFailedApplies`（默认 false 向后兼容）；通知卡改「知悉确认」+ `routine-disabled` 直达例行分区按钮；F08 更名「提案审批（记忆写回）」。RPC 法数仍 **46**。
 - 测试与门禁：新增 `tests/approval-f2.test.ts` 4 例（含真实 `applyDream` 一次协调写回磁盘、conflict 失败后新建 `ApprovalService` 实例模拟重启仍在列表、修复后重试成功移除、异常兜底与通知卡不触发执行器）；全量 **537 tests**、typecheck 0、i18n **819 键**、LD-1..5 PASS、脱敏 0。
 - **真实环境无头浏览器 E2E（非 mock）**：向 `bot_test_1` 写入临时测试卡 A（合法 data）与卡 B（故意错 sha）→ 浏览器对卡 A 只点一次「批准并写回」：**磁盘 MEMORY.md 实测已写入新内容**且卡 A 当场从列表消失；对卡 B 点一次批准：页面显示「已批准 · 应用失败」，随后执行 **整页 `page.reload`** 后卡 B 仍在且显示 conflict 原因与重试按钮（截图 `91-f2-persisted-failure-after-reload.png`），`pageerror=0`。脚本 `finally` 完成清理并经 RPC/文件双重核验：**临时卡残留 0，MEMORY.md 字节级恢复原始内容**（审计链仅保留正常测试审计行）。
+
+## 功能诊断 F3 批（语义一致性聚焦）（2026-12-30）
+- F25 解耦 F24 团队依赖（requires 直连 F33，运行时三态门本就只查 F33/F25）；F29 归入 `UNIMPLEMENTED_FLAGS`（6 项未实现），头像去 F29 常开、voice 分区移出详情列表（字段保留）；F03 名称/矩阵 off 说明改真实语义（锁编辑器非运行回退）；设置一级导航从 6 项收敛为 5 项，用量评审改为 Flags 页底部默认折叠卡并通过 `resolveHubInitial` 兼容旧 usage 深链与命令中心入口（修复入口 `parseHubTab` 提前吞掉 usage 信号的衔接问题）。未做大规模 `index.server.ts` 拆分（避免超范围风险）。
+
+- 验证与门禁：新增 2 个 F3 测试块（F25 仅需 F33+F25 生效断言 + 头像去 F29/无 voice 分区/5 项导航与 usage 折叠源码门禁），全量 **539 tests**、typecheck 0、i18n **819 键**、LD-1..5 PASS（LD-3 仍 32 边、LD-4 **46 RPC**）、脱敏 0。生产插件 reload 后无头只读验收（仅点导航与折叠展开，未拨任何开关）：左竖导航精确为 `["常规","Bots+ Flags","技能与 MCP 库","预设","上游兼容导入导出"]` 5 项；Flags 页底部「用量评审」与「路线图预览」默认收起（用量子组件未挂载），点击「用量评审」成功展开；详情目录有「头像」行、无「语音」行；`pageerror=0`（截图 `92-f3-flags-usage-collapsed.png`）。

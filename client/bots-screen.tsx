@@ -58,7 +58,6 @@ import {
   PlaybooksEditor,
   RoutineEditor,
   SoulEditor,
-  VoiceEditor,
   fmt,
   useBotForm,
   useCommitRun,
@@ -1714,7 +1713,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     );
   }
 
-  // 17 分区元数据（Bot 4 / Knowledge 6 / Automation 2 / Agent 3 / Activity 2）：列表页只渲染行，进入分区后才挂载其 content。
+  // 分区元数据（语音未实现已不在主列表挂载，头像去 F29 门控）：列表页只渲染行，进入分区后才挂载其 content。
   const sections: SectionSpec[] = bot
     ? [
         {
@@ -1755,22 +1754,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
           title: t("bots.section.avatar"),
           keywords: "avatar 头像 image seed palette shape",
           content: (
-            <>
-              {!flagOn("F29") ? <FlagOffNote theme={theme} flagId="F29" /> : null}
-              <AvatarEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F29")} />
-            </>
-          ),
-        },
-        {
-          id: "voice",
-          group: "bot",
-          title: t("bots.section.voice"),
-          keywords: "voice 语音 speech readReplies",
-          content: (
-            <>
-              {!flagOn("F29") ? <FlagOffNote theme={theme} flagId="F29" /> : null}
-              <VoiceEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F29")} />
-            </>
+            <AvatarEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={false} />
           ),
         },
         {

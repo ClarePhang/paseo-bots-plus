@@ -17,7 +17,7 @@ export type FlagDef = z.output<typeof flagDefSchema>;
 export const FLAGS: FlagDef[] = [
   { id: "F01", title: "bot 清单/CRUD/导入导出（上游兼容）", ring: "core", default: "on", requires: [], riskLevel: "medium", metrics: ["bot 创建/导入次数"] },
   { id: "F02", title: "专属聊天工作区（label 映射）", ring: "core", default: "on", requires: ["F01"], riskLevel: "medium", metrics: ["会话往返数"] },
-  { id: "F03", title: "per-bot 模型/档位/思考等级（含 providerOptions 透传）", ring: "core", default: "on", requires: ["F01"], riskLevel: "medium", metrics: ["模型/档位调整次数"] },
+  { id: "F03", title: "per-bot 模型/档位（控制模型编辑权限）", ring: "core", default: "on", requires: ["F01"], riskLevel: "medium", metrics: ["模型/档位调整次数"] },
   { id: "F04", title: "记忆+日志+撤销", ring: "core", default: "on", requires: ["F01"], riskLevel: "low", metrics: ["记忆读取次数", "undo 次数"] },
   { id: "F05", title: "routines（daily/interval/once/cron）", ring: "core", default: "on", requires: ["F01"], riskLevel: "medium", metrics: ["准时触发率"] },
   { id: "F06", title: "上轮未完自动跳过", ring: "core", default: "on", requires: ["F05"], riskLevel: "low", metrics: ["skip 率（异常升高即告警）"] },
@@ -39,11 +39,11 @@ export const FLAGS: FlagDef[] = [
   { id: "F22", title: "晨报/proactive 分诊", ring: "channel", default: "off", requires: ["F05", "F17"], riskLevel: "medium", metrics: ["晨报打开率", "信噪比评分"] },
   { id: "F23", title: "出站敏感信息检查（paseo-im 发送侧承载）", ring: "channel", default: "off", requires: ["F20"], riskLevel: "medium", metrics: ["拦截率", "误报率"] },
   { id: "F24", title: "团队/Chief-of-Staff", ring: "smart", default: "off", requires: ["F33"], riskLevel: "medium", metrics: ["分派任务完成率"] },
-  { id: "F25", title: "ask_bot bot 间多轮委派", ring: "smart", default: "off", requires: ["F24"], riskLevel: "medium", metrics: ["委派响应率"] },
+  { id: "F25", title: "ask_bot bot 间多轮委派", ring: "smart", default: "off", requires: ["F33"], riskLevel: "medium", metrics: ["委派响应率"] },
   { id: "F26", title: "dream 记忆固化（4 阶段+90 天）", ring: "smart", default: "off", requires: ["F04"], riskLevel: "medium", metrics: ["MEMORY.md 行数下降比", "重复询问次数"] },
   { id: "F27", title: "主动触发器（变化/阈值/上线）", ring: "smart", default: "off", requires: ["F05"], riskLevel: "medium", metrics: ["命中率", "误触发数"] },
   { id: "F28", title: "小模型路由器", ring: "smart", default: "off", requires: ["F01"], riskLevel: "medium", metrics: ["路由准确率", "手动重@率"] },
-  { id: "F29", title: "语音/头像", ring: "smart", default: "off", requires: [], riskLevel: "medium", metrics: ["语音使用时长"] },
+  { id: "F29", title: "语音配置（未接入运行时）", ring: "smart", default: "off", requires: [], riskLevel: "medium", metrics: ["语音使用时长"] },
   { id: "F30", title: "Composio 互联应用", ring: "smart", default: "off", requires: [], riskLevel: "medium", metrics: ["app 调用成功率"] },
   { id: "F31", title: "团队包单文件导入", ring: "smart", default: "off", requires: ["F12", "F24"], riskLevel: "medium", metrics: ["包导入次数"] },
   { id: "F32", title: "跨 host 分派", ring: "smart", default: "off", requires: [], riskLevel: "medium", metrics: ["跨 host 任务成功率"] },
@@ -53,12 +53,10 @@ export const FLAGS: FlagDef[] = [
 
 export const FLAG_BY_ID = new Map(FLAGS.map((f) => [f.id, f]));
 
-/** M3（2026-11-30 全量审查）：矩阵在册但尚无运行时实现的 flag——doctor/UI 标注"开了没效果"。
- *  F29 头像已实现（client 确定性渲染）故不入列；语音字段仅存储未消费，随 F29 落地注记跟进。 */
+/** 矩阵在册但尚无运行时实现的 flag——doctor/UI 标注并收进「路线图预览」折叠区。
+ *  F29 头像已解耦为基础外观常开可用；F29 仅余语音字段（仅存储未消费）故整体标未实现。 */
 export const UNIMPLEMENTED_FLAGS: readonly string[] = [
-  // 2026-12-09：F12/F13/F14 已接线（library.*）；F19 已接线（routines.retry 显式重试）
-  // 2026-12-09：F31 已接线（teams.import）；F34 已接线（nightmare.run）
-  "F22", "F27", "F28", "F30", "F32",
+  "F22", "F27", "F28", "F29", "F30", "F32",
 ];
 
 /** 生效闭包（v1.3）：effective = requested && 所有 requires 的 effective。未满足 → 不生效（doctor 报 requiresUnmet）。 */

@@ -10,7 +10,6 @@ import { DoctorScreen } from "./client/doctor-screen.tsx";
 import { OfficePanel } from "./client/office-panel.tsx";
 import { fmt } from "./client/editors/index.ts";
 import { BotsPlusSettingsHub } from "./client/settings-hub.tsx";
-import { parseHubTab, type HubTab } from "./client/hub-tabs.ts";
 import { LogoIcon } from "./client/logo-icon.tsx";
 import { BotsPlusSidebarItem } from "./client/sidebar-item.tsx";
 import { requestNewBotIntent } from "./client/workspace-layout.ts";
@@ -54,7 +53,7 @@ function registerOffice(client: PluginClientContext): () => void {
   });
 }
 
-const LEGACY_SETTINGS_TABS: readonly [string, HubTab][] = [
+const LEGACY_SETTINGS_TABS: readonly [string, string][] = [
   ["bots-plus-flags", "flags"],
   ["bots-plus-compat", "compat"],
   ["bots-plus-presets", "presets"],
@@ -92,7 +91,7 @@ export default function contribute(client: PluginClientContext) {
     client.addScreen({
       id: "bots-plus-settings-screen",
       title: t("settings.hub.title"),
-      Component: (p) => <BotsPlusSettingsHub {...p} client={client} screenMode initialTab={parseHubTab(p.params.tab)} />,
+      Component: (p) => <BotsPlusSettingsHub {...p} client={client} screenMode initialTab={typeof p.params.tab === "string" ? p.params.tab : undefined} />,
     }),
     // 旧 5 个设置 id 兼容为 screen 重定向壳（不再出现在宿主 Settings 列表；旧 openScreen 跳转直达对应 Tab）。
     ...LEGACY_SETTINGS_TABS.map(([legacyId, tab]) =>

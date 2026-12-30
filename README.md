@@ -68,14 +68,15 @@ Then in Paseo (press `Ctrl+R` in the desktop app if the sidebar entry was alread
 
 ## Settings & feature flags
 
-Open **`Bots+ Settings` / `Bots+ 设置`** from the sidebar gear menu, the workspace footer gear, command center (`Ctrl+K`), or host Settings. It has six sections on a left vertical rail:
+Open **`Bots+ Settings` / `Bots+ 设置`** from the sidebar gear menu, the workspace footer gear, command center (`Ctrl+K`), or host Settings. It has five sections on a left vertical rail:
 
 - **General** — default provider/preset for new bots.
-- **Flags** — host-global or per-bot overrides for 34 flags (29 implemented today + 5 roadmap placeholders grouped into a collapsed **Roadmap preview** card). Switch labels show plain-language names first, with the internal `Fxx` code in parentheses. Flags have `requires` dependency closures: you can always turn a flag **off**, and turning one **on** with unmet dependencies explains what is missing instead of failing silently.
+- **Flags** — host-global or per-bot overrides for 34 flags (28 implemented today + 6 roadmap placeholders grouped into a collapsed **Roadmap preview** card). Switch labels show plain-language names first, with the internal `Fxx` code in parentheses. Flags have `requires` dependency closures: you can always turn a flag **off**, and turning one **on** with unmet dependencies explains what is missing instead of failing silently.
 - **Skills & MCP Library** — sub-tabs for Skills and MCP; review gates, per-bot enablement, secret configuration and MCP probes.
 - **Presets** — save a proven bot as a reusable template.
 - **Upstream compatibility** — import/export bot JSON compatible with `paseo-bots`.
-- **Usage review** — weekly read-only local stats to decide flag defaults; it never changes flags on its own.
+
+Weekly read-only **Usage review** stats live in a collapsed card at the bottom of the **Flags** tab (deep links with `tab: "usage"` open Flags with that card expanded).
 
 Feature flags are an advanced governance layer, not something you must touch for daily use. Default-on settings already cover routines, memory, approvals, skills/MCP libraries, audit and Doctor. The full matrix lives in [`docs/flags.md`](docs/flags.md).
 
