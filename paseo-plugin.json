@@ -1,13 +1,17 @@
 {
   "id": "bots-plus",
-  "name": "Bots Plus",
-  "description": "Personal bots for Paseo: flags-first features, routines, memory, approvals, skills/MCP library, and bridges to paseo-im and Agent Observatory.",
+  "name": "Bots+",
+  "description": "Safe autonomous bots for Paseo: scheduled routines with circuit breakers, human approvals, tamper-evident audit, and review-gated skills & MCP.",
   "requirements": {
-    "paseo": ">=0.18.0"
+    "paseo": ">=0.23.0"
   },
-  "build": [
-    ["npm", "ci", "--omit=dev", "--ignore-scripts"]
-  ],
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
   "icon": "assets/icon.png",
-  "media": []
+  "media": [],
+  "translations": {
+    "zh-CN": {
+      "name": "Bots+",
+      "description": "给 Paseo 的可信自治机器人：定时例行与熔断自愈、写操作人工审批、防篡改技能与 MCP 库、可撤销记忆与哈希链审计。"
+    }
+  }
 }

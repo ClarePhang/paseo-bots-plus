@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Loading, Modal, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
-import { Text, View } from "react-native";
+import { Icon, Loading, Modal, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
 import { botsListRpc, flagsListRpc, flagsSetRpc } from "../shared/contracts.ts";
 import { FLAG_BY_ID, FLAGS, UNIMPLEMENTED_FLAGS, cascadeIfTurnedOff } from "../shared/flags.ts";
 import type { FlagDef } from "../shared/flags.ts";
@@ -48,6 +48,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const toast = useToast();
   const isHost = scopeKey === "@host";
   const botId = isHost ? null : scopeKey.slice(4);
@@ -132,7 +133,39 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
     { label: t("flags.scope.hostOption"), value: "@host" },
     ...(bots.data?.bots ?? []).filter((b) => !b.archived).map((b) => ({ label: fmt(t("flags.scope.botOption"), { title: b.title || b.name, id: b.id }), value: `@bot:${b.id}` })),
   ];
-  const searchEmpty = query.trim() !== "" && !FLAGS.some(flagMatches);
+  const mainFlags = FLAGS.filter((f) => !UNIMPLEMENTED_FLAGS.includes(f.id));
+  const previewFlags = (flags.data?.flags ?? []).filter((f) => UNIMPLEMENTED_FLAGS.includes(f.id));
+  const searchEmpty = query.trim() !== "" && !mainFlags.some(flagMatches);
+
+  function renderRow(f: NonNullable<typeof flags.data>["flags"][number]) {
+    const def = FLAG_BY_ID.get(f.id);
+    const unmet = f.requiresUnmet;
+    const description = def ? t(NAV_HINT_KEYS[f.id] ?? `flags.description.${def.id}`) : "";
+    return (
+      <SettingsSwitch
+        key={f.id}
+        label={`${t(`flags.title.${f.id}`)}（${f.id}）`}
+        hint={
+          unmet.length > 0
+            ? description
+            : `${description}\n${fmt(t("flags.defaultSourceHint"), {
+                value: t(def?.default === "on" ? "flags.default.on" : "flags.default.off"),
+                source: t(`common.source.${f.source}`),
+              })}`
+        }
+        error={unmet.length > 0 ? fmt(t("flags.requiresUnmet"), { deps: unmet.map(depWithRing).join("、") }) : null}
+        value={f.requested ?? f.effective}
+        disabled={busyIds.has(f.id)}
+        onValueChange={(next) => {
+          if (next && unmet.length > 0) {
+            toast.show(fmt(t("flags.lockedToast"), { id: f.id, deps: unmet.map(depWithRing).join("、") }), { variant: "info" });
+            return;
+          }
+          toggle(f.id, f.requested ?? f.effective);
+        }}
+      />
+    );
+  }
   const noteKey = pendingConfirm
     ? CONFIRM_NOTE_KEYS[pendingConfirm.id] ?? (FLAG_BY_ID.get(pendingConfirm.id)?.riskLevel === "high" ? "flags.confirm.note.generic" : null)
     : null;
@@ -150,44 +183,34 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
       {flags.loading ? <Loading /> : null}
       {searchEmpty ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("flags.search.empty")}</Text> : null}
       {rings.map((ring) => {
-        const defs = FLAGS.filter((f) => f.ring === ring && flagMatches(f));
+        const defs = mainFlags.filter((f) => f.ring === ring && flagMatches(f));
         const rows = (flags.data?.flags ?? []).filter((f) => defs.some((d) => d.id === f.id));
         if (rows.length === 0) return null;
         return (
           <SettingsSection key={ring} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: defs.length })} info={t(`flags.ringInfo.${ring}`)}>
-            {rows.map((f) => {
-              const def = FLAG_BY_ID.get(f.id);
-              const unmet = f.requiresUnmet;
-              const description = def ? t(NAV_HINT_KEYS[f.id] ?? `flags.description.${def.id}`) : "";
-              return (
-                <SettingsSwitch
-                  key={f.id}
-                  label={`${f.id} ${t(`flags.title.${f.id}`)}${UNIMPLEMENTED_FLAGS.includes(f.id) ? t("doctor.flags.unimplementedSuffix") : ""}`}
-                  hint={
-                    unmet.length > 0
-                      ? description
-                      : `${description}\n${fmt(t("flags.defaultSourceHint"), {
-                          value: t(def?.default === "on" ? "flags.default.on" : "flags.default.off"),
-                          source: t(`common.source.${f.source}`),
-                        })}`
-                  }
-                  error={unmet.length > 0 ? fmt(t("flags.requiresUnmet"), { deps: unmet.map(depWithRing).join("、") }) : null}
-                  value={f.requested ?? f.effective}
-                  disabled={busyIds.has(f.id)}
-                  onValueChange={(next) => {
-                    if (next && unmet.length > 0) {
-                      // 只允许向「开」方向拦截未满足依赖；「关」方向永远允许（开关值绑 requested，防已请求态显示成关并关不掉）。
-                      toast.show(fmt(t("flags.lockedToast"), { id: f.id, deps: unmet.map(depWithRing).join("、") }), { variant: "info" });
-                      return;
-                    }
-                    toggle(f.id, f.requested ?? f.effective);
-                  }}
-                />
-              );
-            })}
+            {rows.map((f) => renderRow(f))}
           </SettingsSection>
         );
       })}
+      {previewFlags.length > 0 ? (
+        <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, overflow: "hidden" }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: previewOpen }}
+            onPress={() => setPreviewOpen((v) => !v)}
+            style={({ pressed }) => ({ minHeight: 46, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, opacity: pressed ? 0.75 : 1 })}
+          >
+            <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("flags.preview.title")}</Text>
+            <Icon name={previewOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
+          </Pressable>
+          {previewOpen ? (
+            <View style={{ paddingBottom: 8, gap: 4 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingHorizontal: 14, paddingBottom: 4 }}>{t("flags.preview.info")}</Text>
+              {previewFlags.map((f) => renderRow(f))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       <Modal title={t("flags.confirm.title")} open={pendingConfirm !== null} onOpenChange={(open) => { if (!open) setPendingConfirm(null); }}>
         <Modal.Content>
           <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>

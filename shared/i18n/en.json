@@ -107,7 +107,7 @@
   "bots.section.avatar": "Avatar",
   "bots.section.basic": "Basics",
   "bots.section.chats": "Chats",
-  "bots.section.flags": "Flags",
+  "bots.section.flags": "Advanced flags",
   "bots.section.backToList": "Back to settings",
   "bots.section.identity": "Identity",
   "bots.section.model": "Model",
@@ -794,5 +794,8 @@
   "settings.tabSub.library": "Skill and MCP library: add, review gates, enablement and probes",
   "settings.tabSub.presets": "Save proven bot configurations as templates for new bots",
   "settings.tabSub.compat": "Import and export bot configs compatible with upstream paseo-bots",
-  "settings.tabSub.usage": "Weekly flag usage and sample review; read-only stats never auto-change flags"
+  "settings.tabSub.usage": "Weekly flag usage and sample review; read-only stats never auto-change flags",
+  "flags.preview.title": "Roadmap preview (not wired to runtime)",
+  "flags.preview.info": "These flags are configuration placeholders only and are not implemented at runtime yet. Turning them on has no runtime effect; the main list above shows working features only.",
+  "access.compatFields.toggle": "Upstream-compatible & unwired fields (stored only)"
 }

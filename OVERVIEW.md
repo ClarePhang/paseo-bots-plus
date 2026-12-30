@@ -1,40 +1,53 @@
-# paseo-bots-plus
+# Bots+ — Overview
 
-Bots Plus 是 Paseo 的个人 bot 插件：为每个助理 bot 提供专属 workspace 与聊天，按日程执行例行任务，bot 修改配置需要人审批，动作全部落审计日志。34 项特性组织为可独立开关的 flag：默认开的核心环与守护环覆盖 bot 清单、工作区、记忆、例行、审批与审计；默认关的渠道环与智能环覆盖 IM、webhook、团队协作与记忆固化。插件同时桥接 paseo-im（IM 渠道收发）与 Agent Observatory（停因只读归因与遥测）。
+> 插件发布契约：Bots+ 是什么、如何工作、环境与依赖、读写与运行面、安全边界与已知限制。
+> 用户上手见 [README.md](README.md)（[中文](README.zh-CN.md)）；flag 矩阵见 [docs/flags.md](docs/flags.md)。
 
-## 工作方式
+## 是什么
 
-**flag 体系**：34 项 flag（F01 至 F34）分四环。核心环 16 项与守护环 3 项默认开：bot 清单与导入导出、专属聊天工作区、per-bot 模型与档位、记忆、routines、上轮未完自动跳过、连败熔断、提案卡、工具白名单、读写二分审批、审计日志、技能库与 MCP 库、用量遥测、doctor 自检、observatory 停因桥、失败重试固化与 Interrupted 显式重试。渠道环 4 项与智能环 11 项默认关：IM 渠道、webhook 入站、晨报分诊、出站敏感检查；团队、ask_bot 委派、dream 记忆固化、主动触发器、小模型路由、语音头像、Composio 互联、团队包导入、跨 host 分派、Paseo 工具注入、Nightmare 复盘。flag 带 requires 依赖闭包，依赖未满足不自动级联开启（fail-closed），doctor 与 UI 会标注未满足项。生效值为 host 全局默认叠加 bot 级覆盖，bot 覆盖优先。
+Bots+（插件 id `bots-plus`）是 Paseo 的个人 bot 自治与安全护栏插件。它把「bot 注册表 + 专属 workspace/主聊天 + 定时例行调度 + 记忆与技能沉淀 + 工具权限与提案审批 + 防篡改技能/MCP 库 + 哈希链审计」组合成一套完整的原生插件体验，内置简体中文与英文。
 
-**bot 模型**：一个 bot 对应一个专属 workspace，provision 后生成主聊天；例行投递使用独立例行聊天，未迁移时回落主聊天。插件以 label 将 workspace 与聊天映射回 bot 注册表。per-bot 可覆盖模型、档位与思考等级；providerOptions 仅按 provider 白名单透传，危险值剥离并留审计。
-
-**routine**：daily、interval、once、cron 四态 schedule，由插件自建 tick 驱动，不要求 Paseo App 保持开启。上轮未完自动跳过；routine 连续失败达到阈值即熔断自动停用；run 按 turn 生命周期收敛为完成、中断或跳过，中断与失败分别走显式重试与仅副作用前的自动重试。
-
-**审批**：bot 修改配置必须出提案卡。审批页展示 pending 全量（含正文），按 kind 区分动作：memory-write 卡批准后由服务端绑定 dream.apply 写回记忆，其余 kind 为确认或关闭。批准不等于已应用，写回结果按 reason 如实提示（含记忆已漂移、仅归档、失败可重试）。工具侧为读写二分审批：白名单读类自动放行，写类与 sensitive 分级需人批准。
-
-**审计**：审计行先于动作落盘，按日哈希链，可回放校验。flags.set、compat.import 等写动作全部留痕，越权与 clamp 拒绝同样留痕。
+**单独安装 Bots+ 即可使用全部核心功能。** 两个兄弟插件仅作可选桥接：
+- **`paseo-im`（可选）**：开启 IM 渠道 flag（`F20`/`F23`）后，经本地文件契约交换 bot targets 与审批转发；未安装或未启用时桥状态为 off，Doctor 标注非故障。
+- **Agent Observatory（可选）**：开启 `F17` 后只读读取停因导出文件，用于停因归因与无副作用前自动重试判断（`F18` 依赖 `F05` + `F17`）；未安装 Observatory 时桥显示未就绪，其余例行与审批照常工作。
 
 ## 环境与启用
 
-- Paseo daemon 0.18.0 及以上（0.19.0 以下，见插件 manifest requirements）；Node 22.18 及以上。
-- 在 Paseo 的插件入口加载本仓库并启用；Paseo 按 manifest 的 build 步骤安装生产依赖，reload 后侧边栏出现 Bots+ 入口。
-- 最小实机样例为 scripts/seed-window-bot.ts（窗口 bot）：创建 bot_window_probe，provision 专属 workspace 与主聊天，挂一条 daily 08:50 例行，prompt 只要求回复 OK 加当前时间，不调用任何工具；脚本幂等可重跑。验收窗口内该 bot 每日例行运行，作为 scheduler 到 executor 全链的探针，至 2026-11-17 复盘。
+- **Paseo daemon**：`>=0.23.0`（manifest `requirements.paseo`；已在宿主 `0.23.0` 实测）。
+- **Node.js**：`>=22.18.0`（测试与脚本直接运行 `.ts`，依赖 Node 内置 type stripping）。
+- **生产构建与依赖**：manifest 的 build 为 `npm ci --omit=dev --ignore-scripts`。运行时第三方包中，`zod` 与 `@getpaseo/plugin` 属于宿主 esbuild 编译时的 external 模块（由宿主 `bundle-evaluator` 注入）；除此之外插件仅使用 Node 内置模块（仓库测试 `tests/release-guard.test.ts` 强制守护该约束，新增第三方运行时依赖必须先写入 `package.json` `dependencies`）。
+- **安装方式**：支持 Git 源（`paseo plugin add git:ClarePhang/paseo-bots-plus --ref <tag>`）或本地目录（`paseo plugin install <dir>`）。桌面窗口已有旧前端缓存时按 `Ctrl+R` 刷新。
 
-## 能力与设置
+## 工作方式
 
-- **flag 设置页**：Settings 中的 Bots+ Flags 页。顶部选择作用域（全局 host 默认，或任一 bot 覆盖）；开关按四环分组，显示生效值与来源（默认、全局、bot 覆盖），依赖未满足的开关禁用并提示原因。host 作用域下非 low 风险 flag 改档需二次确认，弹窗明示安全边界影响（关闭 F10 移除全局读写审批网关，开启 F21 创建 webhook 监听端口）。
-- **侧边栏与命令面板**：侧边栏 Bots+ 进入 bot 列表，命令面板（⌘K）可直达面板。列表显示头像（确定性像素渲染）、归档态、开启 flag 数与未满足依赖数；bot 详情含基本信息（id、provider、model、档位、workspace、主聊天、例行聊天、revision）、例行清单（schedule 与熔断阈值）、主与例行聊天入口、per-bot flag 开关。
-- **bot 编辑器族**（bot 详情分区面板）：身份（name/title）、头像（seed 重摇/色板/形状/图片链接）、语音（名称+朗读回复）、灵魂设定（24KB 预算提示、64KiB 禁存）、剧本（触发词+步骤，编辑/删除带确认）、模型级联（provider→model→思考档位与会话模式选项来自 provider 目录，未发现时退回自由文本）、例行（四态 schedule、cron 铁律预检、连败熔断阈值）与访问控制（cwd、alwaysAllow、MCP 服务器、应用）。全部写路径经 per-bot 串行写队列（乐观锁冲突自动重试），服务端 clamp 拒绝就地回显。每个分区受对应 flag 门控（flag-first）：对应 flag 关闭时编辑区禁用并提示（F01 身份/灵魂/剧本、F03 模型、F05 例行、F09 alwaysAllow、F13 MCP、F29 头像/语音、F30 应用）。
-- **审批卡**：Bots 面板顶部常驻待审批入口（带计数）。memory-write 卡支持批准并应用与拒绝；应用失败保留幂等重试入口。
-- **Doctor 自检**：手动触发，报告 flag 生效与依赖、routine 熔断态、桥健康（paseo-im、observatory）与审计尾。
-- **审计红线**：一切写动作先审计后执行；UI 暴露的写路径为 flags.set、approvals.decide 与 bots.update（bot 编辑器族——服务端审计+clamp 后落盘），不提供绕过审计的操作；bot 配置变更另留 update 前快照（每 bot 20 条、60s 合并窗口，恢复=走同样的 bots.update 审计路径）。
-- 已知仅全局生效的 flag：F11 审计（铁律锁死，显式关闭被拒绝）、F15 遥测（off=不写 JSONL）、F17 observatory（off=不读停因桥）、F21 webhook（off=不建端口）；bot 作用域切换这些无运行时效果。F12–F14、F19、F22、F27–F32、F34 在矩阵在册但尚无运行时实现（doctor 标注「未实现」，开启无效果）。
+- **Bot 模型**：每个 bot 一份注册表 JSON（含 `revision` 乐观锁与每 bot 快照历史），一个专属 workspace 与一个主聊天（首次 `bots.send` 或 provision 时建立），另可有独立例行聊天。例行投递不依赖 Paseo App 窗口常开。
+- **分栏工作台**：左侧栏单行 `Bots+`（带待批数角标与入口设置齿轮）打开主页面；宽屏为左 300px 可折叠列表列（可收成 56px 头像轨）+ 右栏（概览 Dashboard / 嵌入 bot 详情 / 独立团队视图）；窄屏保持单栏跳 `bot-detail` 页面。聊天统一使用 `navigation.openAgent` 跳转宿主原生聊天，不内嵌自绘聊天流。
+- **可逆归档**：bot 和 team 支持归档与恢复（`bots.archive` / `teams.archive` 的 `archived` 参数默认 `true` 向后兼容）。归档不删除文件、审计或宿主聊天记录；team 恢复时重校成员存在性与跨团队唯一性，冲突则 fail-closed 拒绝落盘。当前不提供物理硬删除 RPC。
+- **例行与调度**：daily / interval / once / cron；上轮未完自动跳过（F06）、连败熔断（F07）、权限等待超时转 `interrupted`（仅对有内存占位的本 run 权限等待收敛，不误杀长思考或 reload 后任务）；`permission.before` hook 追踪权限请求。
+- **记忆与学习**：记忆文件读写、磁盘快照 diff 写 journal（`memory.logs.*` 读取、写入 SHA 乐观锁）、按条目 CAS 撤销（反向 undo 记录）；`/learn` 技能沉淀（F14）与 dream 记忆固化提案（F26，默认关）经审批写回。
+- **审批边界**：Bots+ 审批页管理插件提案卡（`memory-write` 批准后绑定 `dream.apply` 写回；其余类型为确认/关闭，文案如实说明不伪造已执行），与宿主原生工具权限审批相互独立（页面顶部常驻说明）。
+
+## 能力、Flags 与设置
+
+- **设置中心（`Bots+ 设置`）**：仅 1 个宿主 Settings 入口；内部为常规 / Flags / 技能与 MCP 库 / 预设 / 上游兼容导入导出 / 用量评审 6 个分类（宽屏左竖导航双栏，窄屏顶部 Tab）。设备本地 UI 偏好（侧栏置顶、工作台折叠态、新建默认值）通过宿主 `defineSettings({ scope: "device" })` 存设备本地，不发插件 RPC。
+- **Flag 开关与作用域**：34 项 flag（F01–F34），默认开启 19 项、默认关闭 15 项；支持 host 全局默认与 bot 级覆盖，开关显示 `requested` 值和来源，`requires` 依赖未满足时只允许向「关」操作并给出依赖提示。审计（`F11`）为铁律不可关闭。面向用户的开关列表只展示 **29 项已实现 flag**（名称在前、`Fxx` 编号括注在后）；**5 项未接入运行时的占位 flag（`F22` 晨报分诊、`F27` 主动触发器、`F28` 小模型路由、`F30` Composio 互联、`F32` 跨 host 分派）统一收在底部默认折叠的「路线图预览」卡中**，开启它们不会产生运行时效果。访问控制页的 `apps`（属 F30）与上游 `cwd`（当前仅存储不消费）同样收进默认折叠的「上游兼容与未接入字段」卡。
+- **仅全局生效的 flag**：`F11`（审计，锁定开）、`F15`（本地遥测）、`F17`（Observatory 桥）、`F21`（webhook 监听端口）——bot 作用域覆盖它们无运行时效果。
+- **技能与 MCP 库**：技能条目带 SHA 指纹评审（`F12`），外部改盘后评审失效拒绝挂载；关闭 `F12` 时清理 bot 工作区内失效技能副本。MCP 库（`F13`）支持 stdio/http 条目、命令行严格分词、`headerKeys` 声明与 `secrets/mcp/<id>.json` 只写秘密注入；MCP `mcpServers` 在会话打开时生效（ACP 运行中会话不支持热改 `mcpServers`，新聊天/重开会话生效）。
+- **Doctor 自检**：`F16` 开启时进入页面自动运行一次，输出结论摘要（生效数、依赖未满足项、桥状态、审计哈希链校验）、「需要关注」异常置顶与默认折叠的明细区。
+
+## 读取、写入与运行面（安全审计清单）
+
+- **读取**：宿主 agent/workspace 信息、provider 模型目录、`bots.*`/`approvals.*`/`flags.*` 等自有 RPC 入参；可选读取 `$PASEO_HOME` 下 Observatory 导出文件（F17）；bot 工作区内的记忆/技能文件（`O_NOFOLLOW` 防符号链接读取）。MCP 探测（`library.mcp.probe` 显式触发）会按库条目配置向目标 stdio 子进程或 HTTP endpoint 发起连接。
+- **写入**：全部运行时数据仅写入 `$PASEO_HOME/plugin-data/bots-plus/`（registry、runs、audit 哈希链、journal、logs、usage JSONL、secrets（`0600`）、relay 状态与桥交换 JSON），以及 bot 专属 workspace 内的记忆/技能副本。绝不向插件源码仓库写运行时数据。
+- **网络与子进程**：可选开启 `F21` webhook 监听端口（默认关）或 `F33` 插件工具 relay（默认关，关闭 F33 时同时关闭监听端口）；例行任务通过宿主 agent 会话执行模型调用（消耗对应 provider 配额）；MCP stdio 服务器按用户显式配置的 command/args/env 启动子进程；探测 HTTP MCP 会向配置的 URL 发请求。
+- **审计**：所有写 mutation 先经 `server/audit.ts` 写审计行（哈希链串行化）再执行；审计日志不可在 UI 清除。
 
 ## 已声明限制
 
-- **UI 实机验收缺口**：client 视觉与交互未在 App 实机完整验收（当前环境无 UI 自动化面），已验证到双 tsconfig typecheck、SDK 用法对照、服务注册面与移动端 DOM 审计。审批结果卡、手动 dream.run 入口、44pt 触控目标等随 P4 收口。
-- **语音下拉与试听不提供**（如实降级）：SDK 0.15.2 无 speech 枚举面（无语音设备/音色枚举 RPC），也无试听播放面——语音编辑器只提供自由文本语音名与朗读回复开关，不做假下拉/假试听；待上游补枚举/播放面再收敛。
-- **timeline 路线已关闭**（实测 NO-GO）：daemon 的插件 websocket 身份门控仅接受 daemon 亲自 spawn 的 socket，第二连接以 plugin: 身份握手被拒，SDK PaseoApi 层亦无服务端 append 面。审批卡与结果卡因此维持 RPC + screen 路线，不做 timeline 镜像；重开条件为 SDK 暴露 append 面或 daemon 放宽门控。
-- **单用户分母告示**：flag 留存统计以单用户启用记录为分母，周样本不足 8 时判定 insufficient 不下结论；插件启动快照（value.baseline 为 true 的启用记录）不计入分母。**留存/晋级（promote）仅对显式启用样本成立；失败证据（outcome=fail）独立于样本直接触发降级观察（demote）**。该统计仅用于 flag 默认值取舍，不是产品级指标。
-- **遥测仅本地**：F15 为本地 JSONL 采集，无外发。
-- **外部条件型 flag**：F20、F23 依赖 paseo-im 与外部凭据；F29、F30、F32 依赖 TTS 凭据、Composio key、多 host 注册。这些条件不进 requires 闭包，由 doctor 环境检查与 UI 提示承担。
+1. **未实现 flag**：`F22`、`F27`、`F28`、`F30`、`F32` 仅有配置占位，无运行时执行逻辑（UI 已折叠隔离并明示）。
+2. **物理删除未提供**：归档可逆且永久保留数据与审计链；同名 id 通过恢复复用而非删除重建。
+3. **ACP 会话 MCP 热更新受限**：库内 MCP 配置在创建新聊天或重开 ACP 会话时注入，运行中的 ACP 会话不会因 `setOptions` 变更 MCP（宿主/ACP 限制，服务端 best-effort 尝试并记审计）。
+4. **语音配置无试听与设备枚举**：语音编辑器仅提供自由文本语音名称与朗读回复开关（宿主 SDK 未提供音色枚举/试听 RPC），不做伪下拉。
+5. **聊天 timeline 不镜像提案卡**：审批卡通过插件 RPC + screen 呈现，不写入 agent 聊天 timeline（宿主插件身份门控限制）。
+6. **工具权限审批边界**：Bots+ 审批页只处理插件提案；宿主工具权限请求由 Paseo 自身权限系统处理。
+7. **用量评审统计性质**：用量数据仅用于本地 flag 默认值评估参考（单用户分母、样本不足 8 显示 `insufficient`），不自动晋级或降级任何 flag。

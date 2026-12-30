@@ -1,33 +1,106 @@
-# paseo-bots-plus
+# Bots+ for Paseo
 
 <p align="center">
   <img src="assets/icon.svg" width="128" alt="Bots Plus logo" />
 </p>
 
-Personal bots for Paseo: flags-first features, routines, memory, approvals, skills/MCP library, and bridges to paseo-im (IM channels) and Agent Observatory (stop-reason watchdog & telemetry).
+<p align="center">
+  <a href="https://github.com/ClarePhang/paseo-bots-plus/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ClarePhang/paseo-bots-plus/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" /></a>
+  <img alt="Paseo >=0.23.0" src="https://img.shields.io/badge/Paseo-%3E%3D0.23.0-green.svg" />
+</p>
 
-方案与调研文档：`docs/`（design = 分层架构+设计细节；execution = 批次计划与状态；self-test = 方法论与用例；flags = 特性矩阵运行时权威）与 `docs/research/`（README = 总览+D1–D10 决策；landscape = 调研全景；p0-log = 过程日志；proposals-p3 = 过程稿；sources/ = 证据存档；reference/ = 上游快照索引）。上游 0.2.0 快照：`third_party/paseo-bots@0.2.0/`。
+<p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-## 状态
+**Safe, autonomous personal bots for [Paseo](https://paseo.sh).** Scheduled routines with circuit breakers, human-in-the-loop approvals, tamper-evident audit logs, and review-gated skills & MCP servers — all in one plugin that works on its own.
 
-P0（5 spike + walking skeleton）✅；A-D 修复批 ✅（每批走「实施→自审查→顾问审查→复核」pipeline，顾问驳回复核全量采纳）；E 批插件 UI ✅（commit `30b9fc0`）：Bots 面板/详情、审批卡（memory-write 批准→dream.apply）、Doctor 页、Flags 设置（Settings → Bots+ Flags）、侧边栏 + ⌘K 入口。
+Bots+ is a native Paseo plugin (`paseo-plugin.json` manifest, sidebar screen, native settings pages, background scheduler) with English and Simplified Chinese built in. Companion plugins (`paseo-im` for IM channels, `Agent Observatory` for stop-reason telemetry) are **optional bridges** — core bot management, routines, memory, approvals, skills/MCP libraries and audit work without them.
 
-门禁基线：typecheck 0（双 tsconfig）/ **524 tests** / i18n 796 键（AST 未翻译扫描 0）/ daemon 注册 46 RPC（LD-4 实测）。窗口 bot（`bot_window_probe`）每日例行运行至 2026-11-17 复盘；过程记录：`docs/research/p0-log.md`。
+## Why Bots+
 
-插件发布契约（是什么、怎么工作、环境与启用、能力与设置、已声明限制）：见 OVERVIEW.md。
+- **Routines that survive unattended runs.** Daily / interval / once / cron schedules driven by the daemon-side plugin (the desktop app does not need to stay open). Overlapping runs skip cleanly, consecutive failures trip a circuit breaker and pause the routine, permission waits time out safely, and only pre-side-effect failures retry automatically.
+- **Human approval where it matters.** Read tools pass under whitelist rules; write and sensitive tool calls go through host permissions, and bot-initiated config/memory changes become approval cards you review before applying. Memory writes show the exact entry and can be undone per entry.
+- **Supply-chain guardrails for skills & MCP.** Skills enter per-bot use only after SHA-fingerprint review — editing files on disk after review invalidates the review. MCP servers support per-bot allowlists, connectivity probes and write-only secrets (values never come back over RPC and are masked in probe errors and logs).
+- **Evidence you can verify.** Every mutation writes an audit record *before* acting, chained by SHA-256 hash per day. Files are written atomically with `0600` permissions and `O_NOFOLLOW` against symlink tricks. Runtime data stays only under `<PASEO_HOME>/plugin-data/bots-plus/`.
 
-## 开发
+## How it compares
+
+| | `paseo-bots` / `personal-assistants` | **Bots+** |
+| --- | --- | --- |
+| Primary focus | Multi-chat personal assistants and custom chat surfaces | Autonomous scheduled work with strict safety guardrails |
+| Chat UI | Built-in or custom chat panels | Uses Paseo's native agent chat directly (`Open main chat`) |
+| Routines | Scheduled prompts | 4 schedule types, overlap skip, circuit breaker, permission-wait timeout, circuit & run status in Doctor |
+| Skill / MCP trust | Install and attach | SHA review gate against on-disk tampering; write-only MCP secrets + probe |
+| Audit & recovery | Activity history | Append-only SHA-256 hash-chained audit; per-entry memory undo with optimistic locking |
+| Existing bots | — | One-click **upstream-compatible import/export** (Settings → Upstream compatibility) |
+
+If you already use `paseo-bots`, you can import compatible bot definitions into Bots+ to gain circuit breakers, approval-gated changes and hash-chained audit without starting over.
+
+## Screenshots
+
+| Split workspace | Feature flags with dependency guardrails |
+| --- | --- |
+| ![Workspace](assets/screenshots/workspace.png) | ![Feature flags](assets/screenshots/flags.png) |
+
+## Quick start (60 seconds)
+
+**Requirements:** Paseo **`>=0.23.0`** (verified on host `0.23.0`) and Node.js `>=22.18.0` on the daemon host.
 
 ```sh
-npm install
-npm run typecheck   # server + client 双 tsconfig
-npm test            # node --test tests/
-npm run check:i18n  # 键集一致 + client 代码 t() 引用扫描
-paseo plugin install "$PWD" && paseo plugin ls   # 冒烟
+# Install from Git (use a release tag to pin a version)
+paseo plugin add git:ClarePhang/paseo-bots-plus --ref v0.1.0-rc.2
+
+# Or pin to the default branch
+paseo plugin add git:ClarePhang/paseo-bots-plus
+
+paseo plugin ls   # confirm bots-plus is running
 ```
 
-要求：Paseo daemon ≥0.18.0（<0.19.0，本机 0.18.1）；Node ≥22.18。
+Then in Paseo (press `Ctrl+R` in the desktop app if the sidebar entry was already cached):
+
+1. Click **`Bots+`** in the left sidebar. On wide screens you get a two-pane workspace: bot list on the left (collapsible to a 56px avatar rail), details or dashboard on the right.
+2. Click **`New bot` / `新建 bot`** at the bottom-left. Pick a name and provider, create it, and open its **main chat** (chats run in a dedicated workspace per bot).
+3. In the bot's **Routines** section add a daily schedule (for example `09:00` with a prompt to summarize a repo). Open **Doctor** (`Doctor 自检`) any time to see an auto-generated summary of flags, circuit state and bridge health.
+
+**Teams and approvals:**
+- **Teams**: open `Teams` in the left workspace column. Team features require flag `F24` (plus `F33` tool injection); the view tells you what is off and links to the right settings tab instead of hiding silently.
+- **Approvals**: the `Bots+` sidebar row shows a yellow badge with the pending count. Bots+ approvals govern plugin proposals (such as memory writes); host tool-permission prompts remain part of Paseo's own permission flow.
+
+## Settings & feature flags
+
+Open **`Bots+ Settings` / `Bots+ 设置`** from the sidebar gear menu, the workspace footer gear, command center (`Ctrl+K`), or host Settings. It has six sections on a left vertical rail:
+
+- **General** — default provider/preset for new bots.
+- **Flags** — host-global or per-bot overrides for 34 flags (29 implemented today + 5 roadmap placeholders grouped into a collapsed **Roadmap preview** card). Switch labels show plain-language names first, with the internal `Fxx` code in parentheses. Flags have `requires` dependency closures: you can always turn a flag **off**, and turning one **on** with unmet dependencies explains what is missing instead of failing silently.
+- **Skills & MCP Library** — sub-tabs for Skills and MCP; review gates, per-bot enablement, secret configuration and MCP probes.
+- **Presets** — save a proven bot as a reusable template.
+- **Upstream compatibility** — import/export bot JSON compatible with `paseo-bots`.
+- **Usage review** — weekly read-only local stats to decide flag defaults; it never changes flags on its own.
+
+Feature flags are an advanced governance layer, not something you must touch for daily use. Default-on settings already cover routines, memory, approvals, skills/MCP libraries, audit and Doctor. The full matrix lives in [`docs/flags.md`](docs/flags.md).
+
+## Security & privacy model
+
+- **Audit before action** with per-day SHA-256 hash chains; audit (`F11`) cannot be turned off.
+- **Secrets**: stored as write-only files under `<PASEO_HOME>/plugin-data/bots-plus/secrets/` (`0600`), never returned by list RPCs; logs and probe errors redact token-shaped strings and configured secret values. Runtime data never writes into this repository.
+- **Supply chain**: library skills are reviewed by fingerprint and written into bot workspaces from reviewed copies; closing `F12` cleans up inactive copies.
+- **No external telemetry**: usage counters (`F15`) are local JSONL files only.
+- Details of what the plugin reads, writes and executes are documented in [`OVERVIEW.md`](OVERVIEW.md). To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
+
+## Development
+
+```sh
+npm ci
+npm run typecheck                 # server + client TypeScript checks
+npm test                          # node --test unit & contract tests
+node scripts/check-i18n.mjs       # locale parity + untranslated literal check
+npm run design-check              # LD-1..LD-5 gates (incl. RPC count anchor)
+node scripts/check-redaction.mjs  # secret/path/identity redaction scan
+paseo plugin install "$PWD" && paseo plugin reload bots-plus   # local dev loop
+```
+
+Architecture and behavior contracts are in [`docs/design.md`](docs/design.md) (RPC surface anchored at **46 RPCs** — LD-4). `docs/research/` and `docs/execution.md` are historical R&D records, not user documentation. Agent and contributor rules live in [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)

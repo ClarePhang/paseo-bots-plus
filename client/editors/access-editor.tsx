@@ -1,20 +1,19 @@
 // client/editors/access-editor.tsx
 /**
  * U3 ② → U 批：访问控制编辑器（cwd / alwaysAllow / mcpServerIds / apps）。
- * - cwd：文本（留空=null，上游兼容字段——本插件聊天/例行固定在插件 workspace 内运行，
- *   该值暂不被运行面消费；跨 host 分派（F32）启用后才有运行语义）。
+ * - cwd：文本（留空=null，上游兼容字段——仅存储配置，当前运行面不消费，收纳在折叠区）。
  * - alwaysAllow：列表编辑；`server/tool` 全名形态只做提示（不硬拦——放行语义在服务端
  *   审批网关），缺 server/ 前缀的条目出警告条。
  * - mcpServerIds：逗号（中英文）或逐个添加。
- * - apps：字符串列表。
+ * - apps：字符串列表（F30 尚未接入运行时，收纳在未接入字段折叠区）。
  * - flag-first（U 批 ②，02 §3.9 治理映射）：字段级门——alwaysAllow→F09、mcpServerIds→F13、
  *   apps→F30（cwd 在治理映射中无专属 flag，仅随编辑器整体禁用门控）。flag 关闭的字段禁用
  *   并出提示；写路径经 useCommitRun 早退兜底。列表增删即时提交（fresh current 派生 + 去重），
  *   不丢兄弟条目。
  */
 import { useEffect, useState } from "react";
-import { View } from "react-native";
-import { SettingsCard } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
+import { Icon, SettingsCard } from "@getpaseo/plugin/client/ui";
 import { Alert, InputField } from "../controls/index.ts";
 import type { Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
@@ -54,6 +53,7 @@ export function AccessEditor({ bot, onCommit, colors, onError, disabled: externa
 
   // cwd 草稿化（advisor-2 R6：per-keystroke 提交=每字符一次 bots.update 审计/快照噪声+busy 期丢字）；失焦提交。
   const [cwdDraft, setCwdDraft] = useState(bot.cwd ?? "");
+  const [compatOpen, setCompatOpen] = useState(false);
   const cwdPathInvalid = cwdDraft.trim().length > 0 && !cwdDraft.trim().startsWith("/");
   function commitCwd() {
     if (cwdPathInvalid) return; // 非法路径不落盘（错误已就地显示——advisor-2 收口 1）
@@ -70,33 +70,18 @@ export function AccessEditor({ bot, onCommit, colors, onError, disabled: externa
 
   return (
     <SettingsCard>
-      <InputField
-        key={bot.id}
+      <StringListField
         colors={colors}
-        label={t("access.cwd")}
-        hint={t("access.cwd.hint")}
-        initialValue={bot.cwd ?? ""}
-        onChangeText={setCwdDraft}
-        onEndEditing={commitCwd}
-        error={cwdPathInvalid ? t("access.cwd.invalid") : null}
-        disabled={disabled}
-        autoCapitalize="none"
-        autoCorrect={false}
+        label={t("access.alwaysAllow")}
+        hint={t("access.alwaysAllow.hint")}
+        gateNote={fieldGateNote("F09", alwaysAllowOn)}
+        entries={bot.alwaysAllow}
+        addPlaceholder="server/tool"
+        disabled={disabled || !alwaysAllowOn}
+        onAdd={addAlwaysAllow}
+        onRemove={(entry) => void run((current) => ({ id: current.id, alwaysAllow: current.alwaysAllow.filter((item) => item !== entry) }))}
       />
-      <View>
-        <StringListField
-          colors={colors}
-          label={t("access.alwaysAllow")}
-          hint={t("access.alwaysAllow.hint")}
-          gateNote={fieldGateNote("F09", alwaysAllowOn)}
-          entries={bot.alwaysAllow}
-          addPlaceholder="server/tool"
-          disabled={disabled || !alwaysAllowOn}
-          onAdd={addAlwaysAllow}
-          onRemove={(entry) => void run((current) => ({ id: current.id, alwaysAllow: current.alwaysAllow.filter((item) => item !== entry) }))}
-        />
-        {badShape.length > 0 ? <View style={{ paddingHorizontal: 16 }}><Alert colors={colors} variant="warning" description={fmt(t("access.alwaysAllow.badShape"), { entries: badShape.join(", ") })} /></View> : null}
-      </View>
+      {badShape.length > 0 ? <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}><Alert colors={colors} variant="warning" description={fmt(t("access.alwaysAllow.badShape"), { entries: badShape.join(", ") })} /></View> : null}
       <StringListField
         colors={colors}
         label={t("access.mcpServerIds")}
@@ -108,16 +93,44 @@ export function AccessEditor({ bot, onCommit, colors, onError, disabled: externa
         onAdd={addMcpServerIds}
         onRemove={(entry) => void run((current) => ({ id: current.id, mcpServerIds: current.mcpServerIds.filter((item) => item !== entry) }))}
       />
-      <StringListField
-        colors={colors}
-        label={t("access.apps")}
-        hint={t("access.apps.hint")}
-        gateNote={fieldGateNote("F30", appsOn)}
-        entries={bot.apps}
-        disabled={disabled || !appsOn}
-        onAdd={addApps}
-        onRemove={(entry) => void run((current) => ({ id: current.id, apps: current.apps.filter((item) => item !== entry) }))}
-      />
+      <View style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: compatOpen }}
+          onPress={() => setCompatOpen((v) => !v)}
+          style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 10, opacity: pressed ? 0.7 : 1 })}
+        >
+          <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("access.compatFields.toggle")}</Text>
+          <Icon name={compatOpen ? "ChevronUp" : "ChevronDown"} size={16} color={colors.foregroundMuted} />
+        </Pressable>
+        {compatOpen ? (
+          <View>
+            <InputField
+              key={bot.id}
+              colors={colors}
+              label={t("access.cwd")}
+              hint={t("access.cwd.hint")}
+              initialValue={bot.cwd ?? ""}
+              onChangeText={setCwdDraft}
+              onEndEditing={commitCwd}
+              error={cwdPathInvalid ? t("access.cwd.invalid") : null}
+              disabled={disabled}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <StringListField
+              colors={colors}
+              label={t("access.apps")}
+              hint={t("access.apps.hint")}
+              gateNote={fieldGateNote("F30", appsOn)}
+              entries={bot.apps}
+              disabled={disabled || !appsOn}
+              onAdd={addApps}
+              onRemove={(entry) => void run((current) => ({ id: current.id, apps: current.apps.filter((item) => item !== entry) }))}
+            />
+          </View>
+        ) : null}
+      </View>
       <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
         <CommitError colors={colors} error={error} />
       </View>

@@ -2,7 +2,7 @@
   "name": "paseo-bots-plus",
   "version": "0.1.0-rc.2",
   "type": "module",
-  "description": "Personal bots for Paseo: flags-first features, routines, memory, approvals, skills/MCP library, bridges to paseo-im and Agent Observatory.",
+  "description": "Safe autonomous bots for Paseo: scheduled routines with circuit breakers, human approvals, tamper-evident audit, and review-gated skills & MCP.",
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
     "test": "node --test tests/*.test.ts",
@@ -12,8 +12,8 @@
     "rpc-smoke": "node --experimental-strip-types scripts/rpc-smoke.mts"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.18.1",
-    "@getpaseo/plugin": "0.18.1",
+    "@getpaseo/client": "0.23.0",
+    "@getpaseo/plugin": "0.23.0",
     "@types/node": "24.10.0",
     "@types/react": "~19.2.0",
     "react": "19.1.0",

@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+const root = path.resolve(import.meta.dirname, "..");
+
+function readText(rel: string): string {
+  return readFileSync(path.join(root, rel), "utf8");
+}
+
+function listTsFiles(dirRel: string): string[] {
+  const abs = path.join(root, dirRel);
+  const out: string[] = [];
+  for (const entry of readdirSync(abs, { withFileTypes: true })) {
+    const rel = path.join(dirRel, entry.name);
+    if (entry.isDirectory()) out.push(...listTsFiles(rel));
+    else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) out.push(rel);
+  }
+  return out;
+}
+
+/** 宿主 esbuild 编译插件服务端时 external 并由 bundle-evaluator 注入的包（compiler-esbuild.ts: SERVER_HOST_MODULES）。 */
+const HOST_PROVIDED_PACKAGES = new Set(["zod", "@getpaseo/plugin"]);
+
+function rootPackage(specifier: string): string {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!;
+}
+
+test("生产依赖守卫：服务端/共享代码的非宿主裸包 import 必须声明在 package.json dependencies", () => {
+  const pkg = JSON.parse(readText("package.json")) as { dependencies?: Record<string, string> };
+  const declared = new Set(Object.keys(pkg.dependencies ?? {}));
+  const files = ["index.server.ts", ...listTsFiles("server"), ...listTsFiles("shared")];
+  const importRe = /(?:from\s+|import\s*\(\s*)["']([^"']+)["']/g;
+  const missing: string[] = [];
+  for (const file of files) {
+    const src = readText(file);
+    for (const m of src.matchAll(importRe)) {
+      const spec = m[1]!;
+      if (spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("node:")) continue;
+      const rootPkg = rootPackage(spec);
+      if (HOST_PROVIDED_PACKAGES.has(rootPkg) || declared.has(rootPkg)) continue;
+      missing.push(`${file}: ${spec}`);
+    }
+  }
+  assert.deepEqual(missing, [], `以下包未声明在 dependencies 且非宿主 external（干净安装会解析失败）：${missing.join(", ")}`);
+});
+
+test("发布版本与文档一致：manifest requirements.paseo 在 README/OVERVIEW 同步且不含过期版本上限", () => {
+  const manifest = JSON.parse(readText("paseo-plugin.json")) as {
+    requirements: { paseo: string };
+    icon: string;
+    media?: string[];
+    translations?: Record<string, { media?: string[] }>;
+  };
+  assert.match(manifest.requirements.paseo, /^>=\d+\.\d+\.\d+$/);
+  for (const doc of ["README.md", "README.zh-CN.md", "OVERVIEW.md"]) {
+    const text = readText(doc);
+    assert.ok(text.includes(manifest.requirements.paseo), `${doc} 未声明 manifest 的 Paseo 版本要求 ${manifest.requirements.paseo}`);
+    assert.ok(!text.includes("<0.19.0"), `${doc} 仍残留过期的 <0.19.0 版本上限`);
+  }
+
+  const iconAbs = path.join(root, manifest.icon);
+  assert.ok(existsSync(iconAbs), `manifest icon 不存在: ${manifest.icon}`);
+  const media = [...(manifest.media ?? []), ...Object.values(manifest.translations ?? {}).flatMap((t) => t.media ?? [])];
+  for (const rel of media) {
+    assert.ok(existsSync(path.join(root, rel)), `manifest media 文件不存在: ${rel}`);
+  }
+});
+
+test("开源门面完整：CI workflow 覆盖核心门禁，README 本地相对链接与截图文件存在", () => {
+  const ci = readText(".github/workflows/ci.yml");
+  for (const cmd of ["npm run typecheck", "npm test", "scripts/check-i18n.mjs", "npm run design-check", "scripts/check-redaction.mjs"]) {
+    assert.ok(ci.includes(cmd), `CI workflow 缺少门禁步骤: ${cmd}`);
+  }
+  for (const doc of ["README.md", "README.zh-CN.md"]) {
+    const text = readText(doc);
+    const linkRe = /\]\((?!https?:|#|mailto:)([^)#\s]+)(?:#[^)]*)?\)/g;
+    for (const m of text.matchAll(linkRe)) {
+      const rel = decodeURIComponent(m[1]!);
+      assert.ok(existsSync(path.join(root, rel)), `${doc} 存在失效的本地链接: ${rel}`);
+    }
+  }
+});
+
+test("未实现 flag 隔离：主设置与详情开关默认折叠预览区收纳 UNIMPLEMENTED_FLAGS", () => {
+  const flagsScreen = readText("client/flags-settings.tsx");
+  const botScreen = readText("client/bots-screen.tsx");
+  const accessEditor = readText("client/editors/access-editor.tsx");
+  assert.ok(flagsScreen.includes('!UNIMPLEMENTED_FLAGS.includes(f.id)') && flagsScreen.includes('flags.preview.title'), "全局 Flags 主列表未隔离未实现 flag");
+  assert.ok(botScreen.includes('!UNIMPLEMENTED_FLAGS.includes(f.id)') && botScreen.includes('flags.preview.title'), "详情 Flags 主列表未隔离未实现 flag");
+  assert.ok(accessEditor.includes('access.compatFields.toggle') && accessEditor.includes('useState(false)'), "访问控制未接入字段未默认折叠");
+});

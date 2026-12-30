@@ -107,7 +107,7 @@
   "bots.section.avatar": "头像",
   "bots.section.basic": "基本信息",
   "bots.section.chats": "聊天",
-  "bots.section.flags": "Flags",
+  "bots.section.flags": "高级特性开关",
   "bots.section.backToList": "返回设置列表",
   "bots.section.identity": "身份",
   "bots.section.model": "模型",
@@ -794,5 +794,8 @@
   "settings.tabSub.library": "技能与 MCP 条目库：新增、评审门控、启用授权与连通性探测",
   "settings.tabSub.presets": "把成熟 bot 配置存为模板，新建 bot 时一键起步",
   "settings.tabSub.compat": "与上游 paseo-bots 格式的 bot 配置导入与导出",
-  "settings.tabSub.usage": "每周特性用量与样本评审，只读统计不自动改开关"
+  "settings.tabSub.usage": "每周特性用量与样本评审，只读统计不自动改开关",
+  "flags.preview.title": "路线图预览（未接入运行时）",
+  "flags.preview.info": "以下特性目前只在配置层占位，运行时尚未实现，开启不会产生实际效果。上方主列表只展示已生效的特性。",
+  "access.compatFields.toggle": "上游兼容与未接入字段（仅存储配置）"
 }
