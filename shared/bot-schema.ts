@@ -43,6 +43,8 @@ export const routineSchema = z
     enabled: z.boolean().default(true),
     schedule: scheduleSchema,
     resultsChatId: z.string().nullable().default(null),
+    /** D3：成功完成时发送 Paseo 原生通知（opt-in，默认关；正文用脱敏后的最后回复摘要）。 */
+    notifyOnSuccess: z.boolean().default(false),
     circuitBreaker: circuitBreakerSchema.default({ maxConsecutiveFailures: 10 }),
     lease: leaseSchema.default({ interruptPolicy: "manualRetry" }),
   })

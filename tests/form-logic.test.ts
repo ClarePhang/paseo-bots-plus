@@ -116,6 +116,7 @@ test("blankRoutineDraft：新建默认值", () => {
     onceAt: "",
     cronExpr: "0 9 * * *",
     circuitMax: "10",
+    notifyOnSuccess: false,
     rawSchedule: null,
   });
 });

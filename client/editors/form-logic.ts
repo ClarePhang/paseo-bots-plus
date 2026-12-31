@@ -107,6 +107,7 @@ export interface RoutineDraft {
   onceAt: string;
   cronExpr: string;
   circuitMax: string;
+  notifyOnSuccess: boolean;
   /** webhook 等不可编辑 schedule 的原样保留（编辑时回写）。 */
   rawSchedule: RoutineSchedule | null;
 }
@@ -136,12 +137,13 @@ export function toRoutineDraft(routine: Routine): RoutineDraft {
     onceAt: "once" in schedule ? schedule.once.at : "",
     cronExpr: "cron" in schedule ? schedule.cron.expr : "0 9 * * *",
     circuitMax: String(routine.circuitBreaker.maxConsecutiveFailures),
+    notifyOnSuccess: routine.notifyOnSuccess === true,
     rawSchedule: schedule,
   };
 }
 
 export function blankRoutineDraft(): RoutineDraft {
-  return { id: null, name: "", prompt: "", kind: "daily", dailyTime: "09:00", dailyWeekdays: [...WEEKDAYS_ALL], intervalMinutes: "60", onceAt: "", cronExpr: "0 9 * * *", circuitMax: "10", rawSchedule: null };
+  return { id: null, name: "", prompt: "", kind: "daily", dailyTime: "09:00", dailyWeekdays: [...WEEKDAYS_ALL], intervalMinutes: "60", onceAt: "", cronExpr: "0 9 * * *", circuitMax: "10", notifyOnSuccess: false, rawSchedule: null };
 }
 
 /** 表单校验：返回首个错误文案（null=可存）。cron 铁律预检失败同样返回错误（服务端必拒）。 */

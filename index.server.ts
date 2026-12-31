@@ -69,6 +69,7 @@ import { captureBotSnapshot, historyDir } from "./server/history.ts";
 import { exportUpstream, importUpstream } from "./server/compat.ts";
 import { collectDoctor } from "./server/doctor.ts";
 import { collectDaemonExposure } from "./server/daemon-exposure.ts";
+import { buildRoutineSuccessNotification } from "./server/routine-notify.ts";
 import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
 import { sharedConnection, closeSharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
@@ -1297,6 +1298,7 @@ export default function contribute(server: PluginServerContext) {
                 prompt: rt.prompt,
                 schedule: rt.schedule as unknown,
                 enabled: rt.enabled,
+                notifyOnSuccess: rt.notifyOnSuccess,
                 circuitBreaker: rt.circuitBreaker,
                 lease: rt.lease,
               },
@@ -1316,6 +1318,7 @@ export default function contribute(server: PluginServerContext) {
               prompt: rt.prompt,
               schedule: rt.schedule as unknown,
               enabled: rt.enabled,
+              notifyOnSuccess: rt.notifyOnSuccess,
               circuitBreaker: rt.circuitBreaker,
               lease: rt.lease,
             },
@@ -1375,6 +1378,21 @@ export default function contribute(server: PluginServerContext) {
     notifyRoutineFailure: async ({ botId, routineId, failures }) => {
       const row = await getBot(registryDir, botId, await hostFlags());
       return notifyRoutineFailure(dataRoot, { botId, botName: row?.bot.name ?? botId, routineId, failures });
+    },
+    notifyRoutineSuccess: async ({ botId, routineId, runId, summary }) => {
+      if (typeof server.notifications?.send !== "function") return;
+      const row = await getBot(registryDir, botId, await hostFlags());
+      const routine = row?.bot.routines.find((r) => r.id === routineId);
+      await server.notifications.send(
+        buildRoutineSuccessNotification({
+          botId,
+          routineId,
+          runId,
+          botName: row?.bot.name || botId,
+          routineName: routine?.name || routineId,
+          summary,
+        }),
+      );
     },
     usageCollector: (e) => {
       void usageWrite({ flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});

@@ -76,6 +76,7 @@ export interface RoutineRef {
     prompt: string;
     schedule: unknown;
     enabled: boolean;
+    notifyOnSuccess?: boolean;
     circuitBreaker: { maxConsecutiveFailures: number };
     lease: { interruptPolicy: "manualRetry" };
   };
@@ -104,6 +105,8 @@ export interface SchedulerDeps {
   routineInventory?: () => Promise<Array<{ botId: string; routineId: string; enabled: boolean } | { botId: string; corrupt: true }>>;
   /** P2b 第一步：终态失败 → outbox 通知（频控在通知模块内）；缺省=不通知。 */
   notifyRoutineFailure?: (input: { botId: string; routineId: string; failures: number }) => Promise<boolean | void>;
+  /** D3：例行成功终态 → 原生 Paseo 通知（仅 routine.notifyOnSuccess 显式开启时调用；失败静默不影响终态）。 */
+  notifyRoutineSuccess?: (input: { botId: string; routineId: string; runId: string; summary: string | null }) => Promise<void>;
   /** F04 日志面（可选）：run 终态写 `logs/chats/<day>.md`；缺省=不写。 */
   appendLog?: (botId: string, line: string) => Promise<void>;
   /** 例行等待权限审批的超时（ms）：默认 5min，<=0 禁用。超时转 interrupted 转人工（不自动重试）。 */
@@ -769,6 +772,11 @@ export class Scheduler {
       rec.f18Proposed = false;
       await this.persist(rec, extras, now);
       await this.logRun(rec, now);
+      if (ref.routine.notifyOnSuccess === true && this.deps.notifyRoutineSuccess) {
+        await this.deps
+          .notifyRoutineSuccess({ botId: ref.botId, routineId: ref.routine.id, runId: rec.runId, summary: rec.summary ?? null })
+          .catch(() => {});
+      }
       return true;
     }
     if (outcome.kind === "canceled") {

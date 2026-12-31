@@ -12,7 +12,7 @@
  */
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Modal, SettingsCard } from "@getpaseo/plugin/client/ui";
+import { Modal, SettingsCard, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Button, InputField, KebabButton, PressableRow, SectionMeta, SheetActions, SheetFooter, StatusBadge, TextAreaField, ui, useMenu } from "../controls/index.ts";
 import { confirmDialog, useHover, type Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
@@ -75,8 +75,8 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
       const previous = form.id === null ? null : current.routines.find((r) => r.id === form.id) ?? null;
       // strict 全对象：以 fresh current 的既有 routine 为底合并表单字段；并发删除后回退为补默认新建（id 不变）。
       const built: Routine = previous
-        ? { ...previous, name, prompt, schedule: buildSchedule(form, previous), circuitBreaker: { ...previous.circuitBreaker, maxConsecutiveFailures: Number(form.circuitMax) } }
-        : { id: form.id ?? newEditorId("rt"), name, prompt, enabled: true, schedule: buildSchedule(form, null), resultsChatId: null, circuitBreaker: { maxConsecutiveFailures: Number(form.circuitMax) }, lease: { interruptPolicy: "manualRetry" } };
+        ? { ...previous, name, prompt, schedule: buildSchedule(form, previous), notifyOnSuccess: form.notifyOnSuccess, circuitBreaker: { ...previous.circuitBreaker, maxConsecutiveFailures: Number(form.circuitMax) } }
+        : { id: form.id ?? newEditorId("rt"), name, prompt, enabled: true, schedule: buildSchedule(form, null), resultsChatId: null, notifyOnSuccess: form.notifyOnSuccess, circuitBreaker: { maxConsecutiveFailures: Number(form.circuitMax) }, lease: { interruptPolicy: "manualRetry" } };
       if (previous === null && current.routines.length >= ROUTINES_MAX) throw new Error(t("routine.limitMax"));
       const routines = previous ? current.routines.map((r) => (r.id === form.id ? built : r)) : [...current.routines, built];
       return { id: current.id, routines };
@@ -148,6 +148,15 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
                 onChangeText={(circuitMax) => setForm({ ...form, circuitMax })}
                 keyboardType="number-pad"
               />
+              <View style={{ paddingHorizontal: 16 }}>
+                <SettingsSwitch
+                  label={t("routine.notifyOnSuccess")}
+                  hint={t("routine.notifyOnSuccess.hint")}
+                  value={form.notifyOnSuccess}
+                  disabled={disabled}
+                  onValueChange={(notifyOnSuccess) => setForm({ ...form, notifyOnSuccess })}
+                />
+              </View>
               <View style={{ paddingHorizontal: 16, paddingVertical: 16, gap: 8 }}>
                 <CommitError colors={colors} error={error} />
                 <SheetFooter>
