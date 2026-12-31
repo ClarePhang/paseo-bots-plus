@@ -1,5 +1,6 @@
 /** Doctor 体检页的纯状态分类与汇总（零 React/RN 依赖，可直接单测）。 */
 import { BRIDGE_OFF_SENTINEL } from "../shared/contracts.ts";
+import { daemonExposureWarning } from "../shared/daemon-exposure.ts";
 
 export { BRIDGE_OFF_SENTINEL };
 
@@ -33,8 +34,10 @@ export function summarizeDoctor(input: {
   circuitStates: Record<string, string>;
   bridgeHealth: Record<string, string>;
   bridgeOffSentinel?: string;
+  environment?: { listen?: string | null; passwordConfigured?: boolean | null };
 }) {
   const offSentinel = input.bridgeOffSentinel ?? BRIDGE_OFF_SENTINEL;
+  const daemonExposureWarn = daemonExposureWarning(input.environment?.listen ?? null, input.environment?.passwordConfigured ?? null);
   const effectiveCount = input.flags.filter((f) => f.effective).length;
   const totalFlags = input.flags.length;
   const flagUnmetCount = input.flags.filter((f) => flagStatusKind(f) === "unmet").length;
@@ -54,6 +57,7 @@ export function summarizeDoctor(input: {
     bridgeWarnCount,
     bridgeOffCount,
     auditBroken,
-    hasIssues: circuitWarnCount > 0 || bridgeWarnCount > 0 || auditBroken || flagUnmetCount > 0,
+    daemonExposureWarn,
+    hasIssues: circuitWarnCount > 0 || bridgeWarnCount > 0 || auditBroken || flagUnmetCount > 0 || daemonExposureWarn,
   };
 }

@@ -820,5 +820,6 @@
   "common.listSeparator": ", ",
   "settings.language.label": "Interface language",
   "settings.language.auto": "Follow Paseo language",
-  "settings.language.hint": "Follows the Paseo app language by default (falling back to English for unsupported languages), or pin Simplified Chinese / English here. Applies immediately."
+  "settings.language.hint": "Follows the Paseo app language by default (falling back to English for unsupported languages), or pin Simplified Chinese / English here. Applies immediately.",
+  "doctor.daemon.exposure": "The daemon is listening on a non-loopback address ({listen}) with no access password; other hosts on the network can control this daemon. Set PASEO_PASSWORD or bind to 127.0.0.1 only."
 }

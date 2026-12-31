@@ -190,6 +190,13 @@ export const doctorRunRpc = defineRpc({
     circuitStates: z.record(z.string(), z.string()),
     bridgeHealth: z.record(z.string(), z.string()),
     unimplementedFlags: z.array(z.string()),
+    /** Doctor 环境检查：daemon 监听地址与是否配置访问密码（不含密码内容）。 */
+    environment: z
+      .object({
+        listen: z.string().nullable(),
+        passwordConfigured: z.boolean().nullable(),
+      })
+      .default({ listen: null, passwordConfigured: null }),
   }),
 });
 

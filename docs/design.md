@@ -690,3 +690,9 @@ $BOTS_PLUS_DIR/
 - **安装构建步骤清理**：`package.json` 无运行时 `dependencies`（`zod`/`@getpaseo/plugin` 由宿主编译与运行时注入），按官方「只用宿主库无需 preparation command」移除 `paseo-plugin.json` 的 `build`（`npm ci --omit=dev --ignore-scripts`）；CI 的 `manifest-build` 改为契约校验（有 `build` 则执行；无 `build` 且无运行时依赖通过；有运行时依赖却缺 `build` 失败），`tests/release-guard.test.ts` 增加 overview 契约与 manifest build 契约两条守护测试。
 - **清理与变更记录**：删除未挂载的 `client/editors/voice-editor.tsx` 与 `client/editors/index.ts` 桶导出，修正导入编辑器注释与门控映射中过时的 F29 表述；`CHANGELOG.md` `[Unreleased]` 重写为准确的分类发布条目（去除内部批号/问题编号与被后续推翻的历史描述，保留 `[0.1.0-rc.2]` 及更早历史）。
 
+### 3.27 D4 小防御批：compactSnapshot 兼容与 Doctor daemon 暴露告警（2026-12-30）
+
+- **provider snapshot 紧凑形态兼容**：新增纯函数 `client/provider-snapshot.ts` 的 `expandProviderSnapshotEntries(snapshot)`——仅在完整 `entries` 为空且存在 `compactSnapshot` 时按 `thinkingSets[index]` 展开模型（还原 `provider`、`thinkingOptions`、`defaultThinkingOptionId`，去除 `thinkingSet` 索引；索引越界不崩不加选项），再合并顶层 `fetchedAt[provider]`；两者并存时保留完整 `entries`（不无条件优先 compact，避免丢非 compact 字段）。`client/bots-screen.tsx` 的 `useModelCatalog` 在初始 snapshot、`waitForReady` 刷新与 loading 判定三处统一走该展开函数。
+- **Doctor daemon 暴露检查**：新增 `shared/daemon-exposure.ts`（纯字符串判定 `isLoopbackListen` / `daemonExposureWarning`）与 `server/daemon-exposure.ts`（`collectDaemonExposure` 读 `<PASEO_HOME>/paseo.pid` 的 `listen` 与密码配置状态：仅判定 `PASEO_PASSWORD` 或 `config.json` 的 `daemon.auth.password` 是否存在，不读取/返回密码内容，config 损坏记为 `null` 不误报）。`0.0.0.0` / `[::]` 通配绑定在连接守卫中作为本地目标放行，但在暴露告警里按非回环处理。`doctor.run` 输出新增 `environment: { listen, passwordConfigured }`（带默认值向后兼容）；`summarizeDoctor` 增 `daemonExposureWarn` 并计入 `hasIssues`；Doctor「需要关注」卡渲染 `doctor.daemon.exposure` 提示（含监听地址与 `PASEO_PASSWORD`/127.0.0.1 建议）。双语新增 1 键（现 **823 键**）。
+- **验证**：新增 `tests/d4-defenses.test.ts` 6 例（compact 展开/并存保真/越界/fetchedAt、监听判定与告警真值表、Doctor 汇总、`collectDaemonExposure` 文件与 env 兼容）→ 全量 **555 tests**、双 tsconfig 0 错、i18n 823 键、LD-1..5 PASS（46 RPC）、脱敏 0；生产 reload 后无头实机 Doctor 页在真实 `0.0.0.0:6767` 无密码 daemon 上正确显示暴露告警（`pageerror=0`）。
+

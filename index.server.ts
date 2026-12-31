@@ -68,6 +68,7 @@ import { archiveTeam, createTeam, readTeams, readTeamsSafe, teamOfBot, updateTea
 import { captureBotSnapshot, historyDir } from "./server/history.ts";
 import { exportUpstream, importUpstream } from "./server/compat.ts";
 import { collectDoctor } from "./server/doctor.ts";
+import { collectDaemonExposure } from "./server/daemon-exposure.ts";
 import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
 import { sharedConnection, closeSharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
@@ -1127,6 +1128,7 @@ export default function contribute(server: PluginServerContext) {
       defs: FLAGS,
       circuitStates,
       bridgeHealth: await bridgeHealth(),
+      environment: await collectDaemonExposure(),
     });
     await usageWrite({ flag: "F16", botId: "__doctor__", event: "triggered", outcome: "ok" });
     await usageWrite({ flag: "F11", botId: "__doctor__", event: "metric", outcome: report.bridgeHealth.audit ? "fail" : "ok", value: { chainBrokenAt: report.bridgeHealth.audit ?? null } });
@@ -1136,6 +1138,7 @@ export default function contribute(server: PluginServerContext) {
       circuitStates: report.circuitStates,
       bridgeHealth: report.bridgeHealth,
       unimplementedFlags: report.unimplementedFlags,
+      environment: report.environment,
     };
   });
 

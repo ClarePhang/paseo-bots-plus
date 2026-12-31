@@ -820,5 +820,6 @@
   "common.listSeparator": "、",
   "settings.language.label": "界面语言",
   "settings.language.auto": "跟随 Paseo 语言",
-  "settings.language.hint": "默认跟随 Paseo 应用语言（未支持的语言回落为 English），也可固定选择简体中文或 English；切换后立即生效。"
+  "settings.language.hint": "默认跟随 Paseo 应用语言（未支持的语言回落为 English），也可固定选择简体中文或 English；切换后立即生效。",
+  "doctor.daemon.exposure": "daemon 正在非回环地址（{listen}）监听且未配置访问密码；同一网络内其他主机可控制此 daemon。建议设置 PASEO_PASSWORD 或改为仅监听 127.0.0.1。"
 }

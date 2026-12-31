@@ -10,6 +10,8 @@ export interface DoctorReport {
   bridgeHealth: Record<string, string>;
   /** M3（2026-11-30 全量审查）：矩阵在册但无运行时实现的 flag——doctor 标注，避免"开了没效果"误导。 */
   unimplementedFlags: string[];
+  /** 环境检查：daemon 监听地址与访问密码配置状态（不提供密码内容）。 */
+  environment: { listen: string | null; passwordConfigured: boolean | null };
 }
 
 export async function collectDoctor(input: {
@@ -19,6 +21,7 @@ export async function collectDoctor(input: {
   defs?: FlagDef[];
   circuitStates?: Record<string, string>;
   bridgeHealth?: Record<string, string>;
+  environment?: { listen: string | null; passwordConfigured: boolean | null };
 }): Promise<DoctorReport> {
   const defs = input.defs ?? FLAGS;
   const flags = computeFlags(input.botFlags, input.hostFlags, defs);
@@ -33,6 +36,7 @@ export async function collectDoctor(input: {
       ...input.bridgeHealth,
     },
     unimplementedFlags: UNIMPLEMENTED_FLAGS.filter((id) => defs.some((d) => d.id === id)),
+    environment: input.environment ?? { listen: null, passwordConfigured: null },
   };
 }
 

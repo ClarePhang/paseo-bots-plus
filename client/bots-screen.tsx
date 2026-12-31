@@ -5,6 +5,7 @@ import { Icon, Loading, Modal, SettingsCard, SettingsSection, SettingsSelect, Se
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { PaseoProviderSnapshotResult } from "./host-types.ts";
+import { expandProviderSnapshotEntries } from "./provider-snapshot.ts";
 import {
   approvalsPendingRpc,
   auditTailRpc,
@@ -207,7 +208,7 @@ export function useModelCatalog(): ModelCatalog {
   useEffect(() => {
     let alive = true;
     const toProviders = (snapshot: PaseoProviderSnapshotResult): ModelCatalog["providers"] =>
-      snapshot.entries
+      expandProviderSnapshotEntries(snapshot)
         .filter((entry) => entry.enabled)
         .map((entry) => ({
           id: entry.provider,
@@ -231,7 +232,7 @@ export function useModelCatalog(): ModelCatalog {
         if (!alive) return;
         setCatalog({ loading: false, error: null, providers: toProviders(snapshot) });
         // R 批 ③：懒发现进行中（enabled provider 仍在 loading）→ 等一次再刷新目录。
-        if (!snapshot.entries.some((entry) => entry.enabled && entry.status === "loading")) return;
+        if (!expandProviderSnapshotEntries(snapshot).some((entry) => entry.enabled && entry.status === "loading")) return;
         setCatalog({ loading: true, error: null, providers: toProviders(snapshot) });
         paseo.providers
           .waitForReady({ timeoutMs: CATALOG_WAIT_TIMEOUT_MS })

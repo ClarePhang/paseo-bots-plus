@@ -173,12 +173,17 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
                 </View>
               </SettingsCard>
 
-              {summary.circuitWarnCount > 0 || summary.bridgeWarnCount > 0 || summary.auditBroken ? (
+              {summary.circuitWarnCount > 0 || summary.bridgeWarnCount > 0 || summary.auditBroken || summary.daemonExposureWarn ? (
                 <SettingsCard>
                   <View style={{ padding: 12, gap: 4 }}>
                     <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "700", marginBottom: 4 }}>{t("doctor.section.attention")}</Text>
                     {summary.auditBroken ? (
                       <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{report.bridgeHealth.audit}</Text>
+                    ) : null}
+                    {summary.daemonExposureWarn ? (
+                      <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>
+                        {fmt(t("doctor.daemon.exposure"), { listen: report.environment?.listen ?? "" })}
+                      </Text>
                     ) : null}
                     {attentionCircuits.map(([k, s]) => renderCircuitRow(k, s))}
                     {attentionBridges.map(([k, v]) => renderBridgeRow(k, v))}
