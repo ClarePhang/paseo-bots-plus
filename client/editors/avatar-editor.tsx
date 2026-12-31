@@ -6,7 +6,7 @@
  *   （U 批 ⑦ 渲染器落地后与 PALETTE_COUNT 对齐：0..11 与自动）。
  * - shape：circle/rounded/square 三选，即时提交。
  * - imageUrl：http(s) 正则校验（不合法禁存）+ 清除（置 null，即时提交）。
- * - flag-first（U 批）：F29 关闭时调用方传 disabled=true——run 早退 + Save/全部控件禁用。
+ * - flag-first：调用方传入 disabled=true 时 run 早退 + Save/全部控件禁用。
  */
 import { useState } from "react";
 import { View } from "react-native";

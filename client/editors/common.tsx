@@ -26,7 +26,7 @@ export interface EditorBaseProps {
   colors: Colors;
   /** 错误旁路（U4 接 toast）；未传时错误仅就地显示。 */
   onError?: (message: string) => void;
-  /** 外部整体禁用（U 批：flag-first 门控——如 F29/F01/F03/F05 关闭；归档中的 bot 同用此口）；
+  /** 外部整体禁用（flag-first 门控——如 F01/F03/F05 关闭；归档中的 bot 同用此口）；
    * 写入进行中由 useCommitRun 内部叠加，run() 对 disabled 早退（Save 绕不过）。 */
   disabled?: boolean;
 }
@@ -69,8 +69,8 @@ export function useBotForm<T>(bot: Bot, pick: (bot: Bot) => T): {
 
 /**
  * 统一提交运行器：busy（ref 防同时双击）、错误就地存态 + onError 旁路；成功返回 true。
- * U 批（F29 门控修正）：disabled=true 时 run() 直接早退返回 false（不提交、不置 busy）——
- * flag-first 门控的兜底：输入件 disabled 只挡交互，Save/菜单路径必须在此处再拦一道。
+ * flag-first 门控：disabled=true 时 run() 直接早退返回 false（不提交、不置 busy）——
+ * 兜底：输入件 disabled 只挡交互，Save/菜单路径必须在此处再拦一道。
  */
 export function useCommitRun(onCommit: BotCommit, onError?: (message: string) => void, disabled = false): {
   run: (mutate: (current: Bot) => BotPatch) => Promise<boolean>;

@@ -14,7 +14,6 @@ export type { EditorBaseProps } from "./common.tsx";
 export { fmt, newEditorId, utf8ByteLength, SOUL_WARN_BYTES, SOUL_HARD_BYTES, nameError, parseTriggers, coerceOptionValue, routineFormError, cadenceText, cronErrorText } from "./form-logic.ts";
 export type { Playbook, Routine, RoutineDraft, ScheduleKind } from "./form-logic.ts";
 export { AvatarEditor } from "./avatar-editor.tsx";
-export { VoiceEditor } from "./voice-editor.tsx";
 export { SoulEditor } from "./soul-editor.tsx";
 export { PlaybooksEditor } from "./playbooks-editor.tsx";
 export { ModelEditor } from "./model-editor.tsx";

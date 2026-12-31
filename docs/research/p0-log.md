@@ -1428,3 +1428,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
   1. **权限弹窗已本地化**：中文/系统中文下按钮文案是 `允许`/`不允许` 而非 `Allow`，只匹配 `"Allow"` 会一个弹窗都没点掉且页面看似正常加载（后台全是遮罩）。点按钮必须精确匹配 `["允许","Allow"]`（不能用 `includes("允许")` 避免误点 `不允许`）。
   2. **第三方插件延迟弹窗遮挡**：新 profile 加载后约 5–10 秒第三方 `Follow-up` 插件弹出 `What's new in Follow-up`（`role=dialog`）覆盖全屏，导致 `elementFromPoint` 命中遮罩、坐标点击无效。测本插件前应枚举可见 `role=dialog` 关闭非本插件弹窗；或在本插件弹窗内用 DOM `.click()`（实测齿轮按钮与 `SettingsSelect` 值下拉均可靠触发）。
   3. `SettingsSelect` 的触发目标是右侧当前值按钮（如 `跟随 Paseo 语言`），点左侧 label 文本不会展开选项。
+
+## 上架契约合规与发布卫生（R0 批）（2026-12-30）
+- **官方上架规则核实**：publishing 指南规定 overview（含翻译页）任意位置出现 `paseo plugin add` / `npm install` / `npm i` 即被 publication validator 拒绝；`OVERVIEW.md` 是默认英文页，翻译必须用精确规范语言标签（`OVERVIEW.zh-CN.md`，非法/小写名被忽略）；只用宿主库的插件无需 preparation command（存在运行时依赖时才需 `build: [["npm","ci","--omit=dev","--ignore-scripts"]]`）。官方 registry 通过提交表单生成 GitHub issue → 自动开 review PR → 审查源码/依赖并 pin 版本，npm 源后续自动开更新 PR、Git 源需手动重提（本批未提交上架）。
+- **落地**：英文 `OVERVIEW.md` 重写 + 新建 `OVERVIEW.zh-CN.md`（单条明示 Owner-only RPC `daemon.manage` 边界，修正语音编辑器过时限制）；`CHANGELOG.md` `[Unreleased]` 重写为 Added/Changed/Security/Fixed 准确条目并保留 rc.2 历史；移除 manifest 多余 `build` 并改 CI 为契约校验（有运行时依赖无 build 时失败）；删除未挂载 `VoiceEditor` 与过时 F29 注释；`release-guard.test.ts` 新增 overview 禁用词/文件配对与 manifest build 契约两条测试。
+- **验证**：**549 tests**（+2）、双 tsconfig 0 错、i18n **822 键**、LD-1..5 PASS（46 RPC）、脱敏 0；生产 daemon `paseo plugin reload bots-plus` 在无 build 准备步骤下正常 `running`；只读无头页面冒烟（临时 profile，`pageerror` 0，`Bots+` 侧栏入口可见）。

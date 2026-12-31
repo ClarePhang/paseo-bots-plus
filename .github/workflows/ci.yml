@@ -37,7 +37,7 @@ jobs:
         run: node scripts/check-redaction.mjs
 
   manifest-build:
-    name: Manifest production build
+    name: Manifest production contract
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -46,11 +46,21 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-      - name: Run manifest build command
+      - name: Validate manifest build contract
         run: |
           node --input-type=module -e "
             import { readFileSync } from 'node:fs';
             import { execFileSync } from 'node:child_process';
             const m = JSON.parse(readFileSync('paseo-plugin.json', 'utf8'));
-            for (const cmd of m.build || []) execFileSync(cmd[0], cmd.slice(1), { stdio: 'inherit' });
+            const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+            const build = m.build ?? [];
+            const runtimeDeps = Object.keys(pkg.dependencies ?? {});
+            if (build.length > 0) {
+              for (const cmd of build) execFileSync(cmd[0], cmd.slice(1), { stdio: 'inherit' });
+            } else if (runtimeDeps.length > 0) {
+              console.error('package.json declares runtime dependencies but paseo-plugin.json has no build command');
+              process.exit(1);
+            } else {
+              console.log('No runtime dependencies; no preparation command required.');
+            }
           "

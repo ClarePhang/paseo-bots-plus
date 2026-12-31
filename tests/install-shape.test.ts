@@ -1,7 +1,7 @@
-/** 安装形态门禁：registry/git 安装走 `npm ci --omit=dev`，devDeps（含 @getpaseo/client）不存在，
- * daemon 运行时仅注入 `@getpaseo/plugin` + zod。本文件模拟该形态加载 server 入口，防止
- * 对 `@getpaseo/client` 的运行时静态导入回归——直连必须走宿主加载（server/daemon-client.ts，
- * 沿 paseo-im 先例；版本兼容决策见 docs/research/p0-log.md）。 */
+/** 安装形态门禁：外部安装不安装 devDependencies（manifest 无构建准备命令），devDeps（含
+ * @getpaseo/client）不存在，daemon 运行时仅注入 `@getpaseo/plugin` + zod。本文件模拟该
+ * 最小运行时树加载 server 入口，防止对 `@getpaseo/client` 的运行时静态导入回归——直连必须走
+ * 宿主加载（server/daemon-client.ts，沿 paseo-im 先例；版本兼容决策见 docs/research/p0-log.md）。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";

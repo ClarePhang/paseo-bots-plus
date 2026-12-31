@@ -5,7 +5,6 @@
   "requirements": {
     "paseo": ">=0.23.0"
   },
-  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
   "icon": "assets/icon.png",
   "media": [
     "assets/promo/01-workspace.png",

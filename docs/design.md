@@ -331,7 +331,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 
 ```text
 $BOTS_PLUS_DIR/
-  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.18.0" }, "icon": "assets/icon.png", "build": [["npm","ci","--omit=dev","--ignore-scripts"]] }
+  paseo-plugin.json        # { "id": "bots-plus", "requirements": { "paseo": ">=0.23.0" }, "icon": "assets/icon.png" }
                            # v1.2：>= 加上界（官方 >= 会接受未来 breaking release）；下限对齐 paseo-im 的 >=0.15.2；
                            # 2026-12-05 起去上界（沿 paseo-im 0.19.1 实证：高下载量插件全部只写下界；直连改宿主加载
                            # server/daemon-client.ts——握手永远匹配运行中 daemon，兼容由门禁 tests/install-shape.test.ts 守护）
@@ -683,4 +683,10 @@ $BOTS_PLUS_DIR/
 - **模块顶层快照治理**：`STATE_LABEL`（导出）改为 `crewStateLabel(state)` 函数并迁移 `office-view.tsx`/`office-panel.tsx` 全部调用点；`PALETTE_OPTIONS`/`SHAPE_OPTIONS`/`RUN_STATE_LABEL`/`ROUTINE_PROP_A11Y` 同理改为调用期函数。`tests/locale.test.ts` 加 AST 断言禁止函数体外出现 `t()` 调用。屏幕 `title` 支持函数处统一用 `() => t(...)`。
 - **协议哨兵与字典解耦**：Doctor `bridgeHealth` 的未启用哨兵值 `"未启用"` 是服务端协议字符串（`index.server.ts` 产出、客户端 `bridgeStatusKind` 比对），原先放在字典键 `doctor.bridge.offState` 里导致 `en` 值不得不含中文。现抽出共享常量 `BRIDGE_OFF_SENTINEL`（`shared/contracts.ts`）双侧共用，从两个字典移除该键。`check-i18n.mjs` 新增 `en` 值零 CJK 检查（语言本名固定为 `LOCALE_NATIVE_NAMES` 代码常量，不入字典）。新增 `common.listSeparator`（`"、"` / `", "`）替代本地化标签拼接里的写死顿号。现双语键集 **822 键**。
 - **入口与已知边界**：设置中心「常规」首行新增「界面语言」下拉（`跟随 Paseo 语言` / `简体中文` / `English`），保存后经共享 react-query 缓存即时重渲 `LocaleGate`。服务端报错/Doctor 明细字符串、命令中心静态注册标题与已打开窗口的宿主缓存标题不在本次客户端界面语言范围（窗口标题重开或宿主切语言后刷新）。
+
+### 3.26 上架说明页合规与安装构建清理（2026-12-30，R0 发布卫生批）
+
+- **上架 overview 合规**：按官方 publishing 指南重写 `OVERVIEW.md` 为英文默认说明页并新建 `OVERVIEW.zh-CN.md` 中文翻译（精确规范语言标签命名）；正文任意位置不含 `paseo plugin add` / `npm install` / `npm i` 字面量（官方 publication validator 会直接拒收，安装命令只保留在 README）；按「做什么 → 工作方式 → 环境 → 能力与设置 → 数据/网络/子进程 → 权限与安全边界 → 已知限制」平实句式重排，移除内部批次口径与过时语音编辑器限制，并明示 46 个插件 RPC 均为宿主默认 Owner-only（`daemon.manage`）。
+- **安装构建步骤清理**：`package.json` 无运行时 `dependencies`（`zod`/`@getpaseo/plugin` 由宿主编译与运行时注入），按官方「只用宿主库无需 preparation command」移除 `paseo-plugin.json` 的 `build`（`npm ci --omit=dev --ignore-scripts`）；CI 的 `manifest-build` 改为契约校验（有 `build` 则执行；无 `build` 且无运行时依赖通过；有运行时依赖却缺 `build` 失败），`tests/release-guard.test.ts` 增加 overview 契约与 manifest build 契约两条守护测试。
+- **清理与变更记录**：删除未挂载的 `client/editors/voice-editor.tsx` 与 `client/editors/index.ts` 桶导出，修正导入编辑器注释与门控映射中过时的 F29 表述；`CHANGELOG.md` `[Unreleased]` 重写为准确的分类发布条目（去除内部批号/问题编号与被后续推翻的历史描述，保留 `[0.1.0-rc.2]` 及更早历史）。
 

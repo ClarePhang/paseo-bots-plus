@@ -56,7 +56,7 @@ test("发布版本与文档一致：manifest requirements.paseo 在 README/OVERV
     translations?: Record<string, { media?: string[] }>;
   };
   assert.match(manifest.requirements.paseo, /^>=\d+\.\d+\.\d+$/);
-  for (const doc of ["README.md", "README.zh-CN.md", "OVERVIEW.md"]) {
+  for (const doc of ["README.md", "README.zh-CN.md", "OVERVIEW.md", "OVERVIEW.zh-CN.md"]) {
     const text = readText(doc);
     assert.ok(text.includes(manifest.requirements.paseo), `${doc} 未声明 manifest 的 Paseo 版本要求 ${manifest.requirements.paseo}`);
     assert.ok(!text.includes("<0.19.0"), `${doc} 仍残留过期的 <0.19.0 版本上限`);
@@ -92,6 +92,34 @@ test("开源门面完整：CI workflow YAML 合法且覆盖核心门禁，README
       assert.ok(existsSync(path.join(root, rel)), `${doc} 存在失效的本地链接: ${rel}`);
     }
   }
+});
+
+test("上架 overview 契约：英文 OVERVIEW.md 与中文 OVERVIEW.zh-CN.md 配对且不含官方拒收的安装命令字面量", () => {
+  for (const doc of ["OVERVIEW.md", "OVERVIEW.zh-CN.md"]) {
+    assert.ok(existsSync(path.join(root, doc)), `缺少上架说明文件: ${doc}`);
+    const text = readText(doc);
+    assert.doesNotMatch(
+      text,
+      /\bpaseo plugin add\b|\bnpm install\b|\bnpm i\b/,
+      `${doc} 含官方 publication validator 拒收的安装命令字面量（安装说明只放 README）`,
+    );
+    assert.doesNotMatch(text, /\bQ\d+\b/, `${doc} 含内部问题编号`);
+    assert.ok(text.includes("daemon.manage") || text.includes("Owner"), `${doc} 未声明 Owner-only RPC 权限边界`);
+  }
+});
+
+test("manifest 构建契约：无运行时依赖时不声明多余 build，有运行时依赖时必须声明锁文件安装命令", () => {
+  const manifest = JSON.parse(readText("paseo-plugin.json")) as { build?: string[][] };
+  const pkg = JSON.parse(readText("package.json")) as { dependencies?: Record<string, string> };
+  const runtimeDeps = Object.keys(pkg.dependencies ?? {});
+  const build = manifest.build ?? [];
+  if (runtimeDeps.length === 0) {
+    assert.deepEqual(build, [], "运行时无第三方依赖时不应要求安装期 build（只用宿主库的插件无需 preparation command）");
+  } else {
+    assert.deepEqual(build, [["npm", "ci", "--omit=dev", "--ignore-scripts"]], "存在运行时依赖时必须锁定 npm ci --omit=dev 安装步骤");
+  }
+  const ci = readText(".github/workflows/ci.yml");
+  assert.ok(ci.includes("paseo-plugin.json") && ci.includes("runtime dependencies"), "CI 需校验 manifest build 与运行时依赖的一致性");
 });
 
 test("未实现 flag 隔离：主设置与详情开关默认折叠预览区收纳 UNIMPLEMENTED_FLAGS", () => {

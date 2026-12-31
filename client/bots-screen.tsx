@@ -1602,8 +1602,8 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     };
   }, [client, botId]);
 
-  // flag-first 门控（U 批 ②，02 §3.9 治理映射）：identity/soul/playbooks→F01、model(+cwd)→F03、
-  // routines→F05、alwaysAllow→F09、mcp→F13、avatar/voice→F29、apps→F30；来源=bots.get effectiveFlags。
+  // flag-first 门控（02 §3.9 治理映射）：identity/soul/playbooks→F01、model→F03、routines→F05、
+  // alwaysAllow→F09、mcp→F13、apps→F30；memory/dream/logs/skills/nightmare 分区内各自门控（F04/F26/F14/F34）；来源=bots.get effectiveFlags。
   const effectiveFlags = detail.data?.effectiveFlags ?? {};
   function flagOn(id: string) {
     return effectiveFlags[id] === true;
