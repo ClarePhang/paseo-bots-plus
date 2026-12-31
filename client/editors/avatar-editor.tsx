@@ -38,7 +38,7 @@ function shapeOptions(): readonly { value: "circle" | "rounded" | "square"; labe
 
 export function AvatarEditor({ bot, onCommit, colors, onError, disabled: externalDisabled }: EditorBaseProps) {
   const { draft, setDraft, reset, remount, formKey, isDirty } = useBotForm(bot, (b) => ({ seed: b.avatar.seed, imageUrl: b.avatar.imageUrl ?? "" }));
-  // U 批（F29 门控修正）：disabled 传入 useCommitRun 早退 + EditorFooter 禁用——输入件 disabled
+  // flag-first 门控：disabled 传入 useCommitRun 早退 + EditorFooter 禁用——输入件 disabled
   // 只挡交互，重摇/清除/色板/形状的即时提交与 Save 都要在运行器/按钮层再拦。
   const { run, busy, error } = useCommitRun(onCommit, onError, externalDisabled);
   const disabled = externalDisabled || busy;

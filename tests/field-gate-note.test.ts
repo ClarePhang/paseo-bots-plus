@@ -12,14 +12,10 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..")
 registerLocale("zh-CN", JSON.parse(readFileSync(path.join(root, "shared/i18n/zh-CN.json"), "utf8")));
 const read = (rel: string) => readFileSync(path.join(root, rel), "utf8");
 
-test("fieldGateNote：普通 flag 开时无提示、关时归字段；未实现 flag 开/关都明示无运行时效果", () => {
+test("fieldGateNote：flag 开时无提示、关时归字段（D1-A 后无未实现分支）", () => {
   assert.equal(fieldGateNote("F09", true), null);
   assert.equal(fieldGateNote("F13", true), null);
   assert.match(fieldGateNote("F09", false)!, /F09 未开启/);
-  assert.match(fieldGateNote("F30", false)!, /F30/);
-  assert.match(fieldGateNote("F30", false)!, /尚未接入运行时/);
-  assert.match(fieldGateNote("F30", true)!, /尚未接入运行时/);
-  assert.match(fieldGateNote("F32", true)!, /尚未接入运行时/);
 });
 
 test("flags.list 契约含可选 requested（default 兜底解析通过）且不改变 RPC 法数语义", () => {

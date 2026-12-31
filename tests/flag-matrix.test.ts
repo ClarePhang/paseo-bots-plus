@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { FLAGS, UNIMPLEMENTED_FLAGS, effectiveFlags } from "../shared/flags.ts";
+import { FLAGS, effectiveFlags } from "../shared/flags.ts";
 import { computeFlags } from "../server/flag-engine.ts";
 import { WebhookServer, hookIdOf, type SecretsStore, type WebhookScheduler } from "../server/webhook.ts";
 import { PaseoImBridge, buildBotTargets } from "../server/bridges/paseo-im.ts";
@@ -17,13 +17,13 @@ const ALL_OFF = Object.fromEntries(FLAGS.map((f) => [f.id, false]));
 
 // ── L1：默认基线与矩阵一致性 ──
 
-test("L1 默认基线锁定：core16+guard3 默认开（19），channel4+smart11 默认关（15）", () => {
+test("L1 默认基线锁定：core16+guard3 默认开（19），channel3+smart6 默认关（9）", () => {
   const byRing = (r: string) => FLAGS.filter((f) => f.ring === r);
   assert.deepEqual(byRing("core").map((f) => f.id), FLAGS.slice(0, 16).map((f) => f.id));
   assert.equal(byRing("core").every((f) => f.default === "on"), true);
   assert.equal(byRing("guard").every((f) => f.default === "on"), true);
-  assert.equal(byRing("channel").length, 4);
-  assert.equal(byRing("smart").length, 11);
+  assert.equal(byRing("channel").length, 3);
+  assert.equal(byRing("smart").length, 6);
   assert.equal(byRing("channel").every((f) => f.default === "off"), true);
   assert.equal(byRing("smart").every((f) => f.default === "off"), true);
 });
@@ -47,16 +47,12 @@ test("L1 文档矩阵同源：flags.md 的默认列与 requires 列 == shared/fl
   }
 });
 
-test("L1 UNIMPLEMENTED_FLAGS 全部默认关且已被文档显式标注（防未实现项被改默认开误导用户）", async () => {
-  assert.deepEqual([...UNIMPLEMENTED_FLAGS].sort(), ["F22", "F27", "F28", "F29", "F30", "F32"]);
+test("L1 D1-A 占位 flag 已退役：矩阵 28 项不含已退役 id，flags.md 不再出现", async () => {
+  const retired = ["F22", "F27", "F28", "F29", "F30", "F32"];
+  assert.equal(FLAGS.length, 28);
+  for (const id of retired) assert.equal(FLAGS.some((f) => f.id === id), false, `${id} 仍在矩阵`);
   const md = await fs.readFile(path.join(REPO, "docs", "flags.md"), "utf8");
-  const note = md.split("\n").find((l) => l.includes("尚无运行时实现"));
-  assert.ok(note, "flags.md 缺未实现标注段");
-  for (const id of UNIMPLEMENTED_FLAGS) {
-    const def = FLAGS.find((f) => f.id === id)!;
-    assert.equal(def.default, "off", `${id} 未实现却默认开`);
-    assert.ok(note!.includes(id) || (id === "F32" && note!.includes("F22/F27/F28/F30/F32")), `${id} 未在标注段点名`);
-  }
+  for (const id of retired) assert.ok(!md.includes(id), `flags.md 仍引用已退役 ${id}`);
 });
 
 // ── L1：effective 闭包与全开/单开组合 ──

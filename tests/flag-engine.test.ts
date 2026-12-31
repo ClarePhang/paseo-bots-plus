@@ -48,10 +48,12 @@ test("34 项定义无重复 id 且 requires 均为已知 flag", () => {
 
 test("F3 委派解耦：F25 直接依赖 F33 不依赖团队 F24，不开团队也能开 ask_bot 委派", async () => {
   const { computeFlags } = await import("../server/flag-engine.ts");
-  const { UNIMPLEMENTED_FLAGS } = await import("../shared/flags.ts");
+  const { FLAG_BY_ID } = await import("../shared/flags.ts");
   const onlyF33AndF25 = computeFlags({}, { F33: true, F25: true, F24: false });
   const f25 = onlyF33AndF25.find((f) => f.id === "F25")!;
   assert.equal(f25.effective, true, "F33+F25 开、F24 团队关时 F25 生效");
   assert.deepEqual(f25.requiresUnmet, []);
-  assert.ok(UNIMPLEMENTED_FLAGS.includes("F29"), "F29 语音未接入运行时归入 UNIMPLEMENTED_FLAGS");
+  assert.equal(FLAG_BY_ID.has("F29"), false, "D1-A：占位 flag 已退役出矩阵");
+  const residue = computeFlags({ F22: true }, {});
+  assert.ok(!residue.some((f) => f.id === "F22"), "历史配置中的退役 flag key 被忽略");
 });

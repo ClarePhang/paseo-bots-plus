@@ -29,7 +29,7 @@ import {
   nightmareRunRpc,
   routinesStatusRpc,
 } from "../shared/contracts.ts";
-import { FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
+import { FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
 import { RunHistorySection } from "./run-history.tsx";
 import { summarizeBotRoutineIssues } from "./run-history-model.ts";
@@ -1004,7 +1004,6 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
   // 整组串行：并发 flags.set 会撞服务端乐观锁（getBot→updateBot 同 revision）——写期间禁用全部开关。
   async function toggle(id: string, current: boolean) {
     setBusy(true);
@@ -1018,8 +1017,6 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
     }
   }
   const allFlags = flags.data?.flags ?? [];
-  const mainFlags = allFlags.filter((f) => !UNIMPLEMENTED_FLAGS.includes(f.id));
-  const previewFlags = allFlags.filter((f) => UNIMPLEMENTED_FLAGS.includes(f.id));
   const rings = ["core", "guard", "channel", "smart"] as const;
   const q = query.trim().toLowerCase();
   const matches = (f: { id: string }) => q === "" || f.id.toLowerCase().includes(q) || t(`flags.title.${f.id}`).toLowerCase().includes(q) || t(`flags.description.${f.id}`).toLowerCase().includes(q);
@@ -1046,7 +1043,7 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
     );
   }
 
-  const anyMainMatch = mainFlags.some((f) => matches(f));
+  const anyMainMatch = allFlags.some((f) => matches(f));
   return (
     <View style={{ gap: 12, padding: 12 }}>
       <SearchField colors={theme.colors} value={query} onChangeText={setQuery} placeholder={t("flags.search.placeholder")} clearLabel={t("flags.search.clear")} />
@@ -1054,33 +1051,14 @@ function FlagSwitches({ theme, client, botId, flags }: { theme: PluginScreenProp
       {flags.loading ? <Loading /> : null}
       {flags.data && !anyMainMatch ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", paddingVertical: 16 }}>{t("flags.search.empty")}</Text> : null}
       {rings.map((ring) => {
-        const rows = mainFlags.filter((f) => FLAGS.find((d) => d.id === f.id)?.ring === ring && matches(f));
+        const rows = allFlags.filter((f) => FLAGS.find((d) => d.id === f.id)?.ring === ring && matches(f));
         if (rows.length === 0) return null;
         return (
-          <SettingsSection key={ring} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: mainFlags.filter((f) => FLAGS.find((d) => d.id === f.id)?.ring === ring).length })}>
+          <SettingsSection key={ring} title={fmt(t("flags.ringSection"), { ring: t(`common.ring.${ring}`), count: allFlags.filter((f) => FLAGS.find((d) => d.id === f.id)?.ring === ring).length })}>
             <SettingsCard>{rows.map((f) => renderSwitch(f))}</SettingsCard>
           </SettingsSection>
         );
       })}
-      {previewFlags.length > 0 ? (
-        <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, overflow: "hidden" }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: previewOpen }}
-            onPress={() => setPreviewOpen((v) => !v)}
-            style={({ pressed }) => ({ minHeight: 46, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, opacity: pressed ? 0.75 : 1 })}
-          >
-            <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("flags.preview.title")}</Text>
-            <Icon name={previewOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
-          </Pressable>
-          {previewOpen ? (
-            <View style={{ paddingBottom: 8, gap: 8 }}>
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingHorizontal: 14 }}>{t("flags.preview.info")}</Text>
-              <SettingsCard>{previewFlags.map((f) => renderSwitch(f))}</SettingsCard>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -1604,7 +1582,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
   }, [client, botId]);
 
   // flag-first 门控（02 §3.9 治理映射）：identity/soul/playbooks→F01、model→F03、routines→F05、
-  // alwaysAllow→F09、mcp→F13、apps→F30；memory/dream/logs/skills/nightmare 分区内各自门控（F04/F26/F14/F34）；来源=bots.get effectiveFlags。
+  // alwaysAllow→F09、mcp→F13；memory/dream/logs/skills/nightmare 分区内各自门控（F04/F26/F14/F34）；来源=bots.get effectiveFlags。
   const effectiveFlags = detail.data?.effectiveFlags ?? {};
   function flagOn(id: string) {
     return effectiveFlags[id] === true;
@@ -1714,7 +1692,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     );
   }
 
-  // 分区元数据（语音未实现已不在主列表挂载，头像去 F29 门控）：列表页只渲染行，进入分区后才挂载其 content。
+  // 分区元数据（语音分区不在主列表挂载）：列表页只渲染行，进入分区后才挂载其 content。
   const sections: SectionSpec[] = bot
     ? [
         {
@@ -1868,14 +1846,14 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
           id: "access",
           group: "agent",
           title: t("bots.section.access"),
-          keywords: "access 访问 alwaysAllow 白名单 mcp apps 应用 cwd 工作目录",
+          keywords: "access 访问 alwaysAllow 白名单 mcp",
           content: (
             <AccessEditor
               bot={bot}
               onCommit={onCommit}
               colors={theme.colors}
               onError={onError}
-              fieldFlags={{ alwaysAllow: flagOn("F09"), mcpServerIds: flagOn("F13"), apps: flagOn("F30") }}
+              fieldFlags={{ alwaysAllow: flagOn("F09"), mcpServerIds: flagOn("F13") }}
             />
           ),
         },

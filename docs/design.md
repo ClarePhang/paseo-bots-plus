@@ -1,6 +1,6 @@
 # 02 · 架构与设计细节（design）
 
-> 引用约定：本文保留方案 v1.0 的 §2–§3 原节号；文内 "01/03/04" 指本目录其他编号文档；"sources/" 指原始证据存档。配套：flags.md（34 项矩阵，v1.2）、execution（依赖/工作量/执行）。
+> 引用约定：本文保留方案 v1.0 的 §2–§3 原节号；文内 "01/03/04" 指本目录其他编号文档；"sources/" 指原始证据存档。配套：flags.md（28 项矩阵，v1.2 + D1-A 退役）、execution（依赖/工作量/执行）。
 
 ## 2. 分层架构
 
@@ -709,3 +709,14 @@ $BOTS_PLUS_DIR/
 - **调度器**：`RoutineRef.routine.deliveryMode` 与运行期 `prepareError`；`runCycle` 中 fresh 模式的 `beforeRun` 失败**不得回落到共享例行聊天**，改为带 `prepareError` 的 ref 走同一 `finalizeSendFailure` 失败收尾；`dispatchLoop` 遇 `prepareError` 直接抛错进入失败路径；`agentKey` 用 `ref.agentId || ref.botId`。`RunRecord` 新增可选 `chatId`（fresh 运行专属聊天 id；reuse/旧记录为 null；`toRecord`/persist/state.json 持久化），`runs.tail` 的 `agentId` 优先取该 run 的 `chatId`（旧 run 回落当前例行聊天映射），运行历史「打开聊天」按钮据此直达本次 fresh 会话。终态经 `SchedulerDeps.archiveRunChat` 归档：done / canceled / failed-after-write / 最终 failed / 熔断 disabled / 权限等待超时 interrupted / 孤儿 lease-expired interrupted 各路径均调用 `archiveFreshChat(rec)`（仅 `chatId` 非空时）；F18 自动重试不归档并复用同一 fresh 会话；归档失败吞掉不影响终态；重复/晚到 `turn.after` 因 pending 提前清理不会二次归档。
 - **服务端接线**：`server/executor.ts` 新增 `createFreshRoutineChat`（配置投影与 `provisionPrimaryChat` 同源 `buildBotChatConfig`，注入 `bots-plus.bot` / `bots-plus.role=routine` / `bots-plus.routine-id` 三个 label，`idempotencyKey` 与 `agentId` 断言一致）；`index.server.ts` 的 `beforeRun` 对 fresh 例行每次运行先幂等 `provisionForBot` 再创建独立例行会话（`f25Quiet` 仍写审计 `askbot.auto-allow`）；运行期 `freshChats` Map + `plugin.load` 用 `agents.list` 的 label 重建（跳过已归档）供 permission hook 归属（防止 fresh 会话绕过 F10/F09 策略门）与 `recordTurnChatLogSafe` 的 `scope=routine` 判定；`archiveRunChat` 经 `auditMutation("scheduler.fresh-chat-archive", ...)` 先写审计再调用 `agents.ref(agentId).archive()`，并清理 Map。
 - **验证与边界**：新增 `tests/d2-fresh-routine.test.ts` 9 例（schema/draft、fresh chat 创建与 label/id mismatch/缺 workspace、fresh 成功归档与 chatId、canceled/重复 turn、reuse 不归档、beforeRun 失败回落护栏、归档抛错不影响终态、lease-expired 按 chatId 归档）+ 更新 `form-logic.test.ts` 草稿默认值 → 全量 **571 tests**、双 tsconfig 0 错、i18n 827 键、LD-1..5 PASS（46 RPC）、脱敏 0；生产 reload 后无头只读实机确认新例行弹窗两个开关渲染正常（`pageerror=0`，`bot_test_1.json` sha256 前后一致，截图 `plugin-data/bots-plus/ui-review-d2/`）。未执行真实模型驱动的 fresh 例行端到端运行（涉及真实模型调用需单独授权），宿主 `agents.create`/`archive` 调用形状由 mock API 单测与类型检查覆盖。
+
+### 3.30 D1-A 占位 flag 退役（2026-12-30）
+
+- **矩阵收敛 34→28**：`shared/flags.ts` 移除 `F22`/`F27`/`F28`/`F29`/`F30`/`F32` 六个从未接入运行时的占位 def 与 `UNIMPLEMENTED_FLAGS` 导出；`server/doctor.ts` 的 `unimplementedFlags` 契约字段保留但恒为 `[]`（历史客户端兼容）。历史配置 JSON 中的残留 flag key 由 `computeFlags` 按 def 集合解析时自然忽略。
+- **UI 收口**：全局 Flags 页与详情 Flags 分区移除「路线图预览」折叠卡与确认弹窗的占位提示；访问控制编辑器移除 `cwd`/`apps`（F30 已退役）死字段编辑面（schema/导入导出仍保留存储）；`fieldGateNote` 去掉未实现分支。Doctor 页移除未实现注记。i18n 同步移除 28 个失效键（预览卡/未实现提示/退役 flag title+description/access 兼容字段与 apps 标签），现 **802 键**。
+- **文档承接**：新增 `docs/roadmap.md` 非承诺规划（6 个退役方向的重启前置 + 其他候选方向）；`docs/flags.md` 矩阵 34→28 并清除退役 id 全部引用（LD-2 同源校验通过）；README/OVERVIEW 双语与 `docs/README.md` 导航同步。
+- **门禁更新**：`tests/flag-matrix.test.ts`（环计数 3/6 + 退役守护）、`tests/flag-engine.test.ts`（残留 key 忽略）、`tests/field-gate-note.test.ts`、`tests/ui-polish-gates.test.ts`（负向门禁）、`tests/release-guard.test.ts`（退役守护 + roadmap 承接断言）、`tests/flags-description.test.ts`（28 项）。
+
+### 3.31 验证记录（D1-A）
+
+全量 **571 tests**、双 tsconfig 0 错、i18n **802 键**、LD-1 **28 flags** / LD-2 matrix==code / LD-3 28 edges / LD-4 46 RPC / LD-5 PASS、脱敏 0；生产 `paseo plugin reload bots-plus` running。无头只读实机（见下批记录）确认 Flags 页无「路线图预览」卡、访问控制无死字段卡。

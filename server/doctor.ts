@@ -1,5 +1,5 @@
 import path from "node:path";
-import { type FlagDef, FLAGS, UNIMPLEMENTED_FLAGS } from "../shared/flags.ts";
+import { type FlagDef, FLAGS } from "../shared/flags.ts";
 import { computeFlags } from "./flag-engine.ts";
 import { tailLines, verifyChain } from "./audit.ts";
 
@@ -8,7 +8,7 @@ export interface DoctorReport {
   auditTail: string[];
   circuitStates: Record<string, string>;
   bridgeHealth: Record<string, string>;
-  /** M3（2026-11-30 全量审查）：矩阵在册但无运行时实现的 flag——doctor 标注，避免"开了没效果"误导。 */
+  /** 契约兼容字段：D1-A 退役占位 flag 后恒为空数组（历史客户端仍可解析）。 */
   unimplementedFlags: string[];
   /** 环境检查：daemon 监听地址与访问密码配置状态（不提供密码内容）。 */
   environment: { listen: string | null; passwordConfigured: boolean | null };
@@ -35,7 +35,7 @@ export async function collectDoctor(input: {
       ...(chainBrokenAt === null ? {} : { audit: `哈希链第 ${chainBrokenAt} 行损坏` }),
       ...input.bridgeHealth,
     },
-    unimplementedFlags: UNIMPLEMENTED_FLAGS.filter((id) => defs.some((d) => d.id === id)),
+    unimplementedFlags: [],
     environment: input.environment ?? { listen: null, passwordConfigured: null },
   };
 }

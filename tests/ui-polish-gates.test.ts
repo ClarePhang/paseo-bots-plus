@@ -26,11 +26,9 @@ test("UI 门禁：UI 展示屏的错误 toast/setError 统一走 errorText（不
   }
 });
 
-test("UI 门禁：Flags 设置页渲染未实现徽标并在确认弹窗提示、弹窗正文使用冻结 scopeKey", () => {
+test("UI 门禁：Flags 设置页无占位预览卡（D1-A 退役）、弹窗正文使用冻结 scopeKey", () => {
   const s = read("client/flags-settings.tsx");
-  assert.ok(s.includes("UNIMPLEMENTED_FLAGS.includes(f.id)"), "flag 行未接 UNIMPLEMENTED_FLAGS 徽标");
-  assert.ok(s.includes("UNIMPLEMENTED_FLAGS.includes(pendingConfirm.id)"), "确认弹窗缺未实现提示");
-  assert.ok(s.includes('t("doctor.unimplemented.note")'), "确认弹窗未复用未实现说明文案");
+  assert.ok(!s.includes("UNIMPLEMENTED_FLAGS") && !s.includes("flags.preview.title"), "占位预览卡未随 D1-A 退役清理");
   assert.ok(s.includes('pendingConfirm.scopeKey === "@host"'), "弹窗 scope 文案未使用冻结 pendingConfirm.scopeKey");
 });
 

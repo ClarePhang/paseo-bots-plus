@@ -7,7 +7,7 @@ import { FLAGS } from "../shared/flags.ts";
 const zh = JSON.parse(await readFile(new URL("../shared/i18n/zh-CN.json", import.meta.url), "utf8")) as Record<string, string>;
 const en = JSON.parse(await readFile(new URL("../shared/i18n/en.json", import.meta.url), "utf8")) as Record<string, string>;
 
-test("M2a：34 个 flag 逐一有 flags.description.{id} 描述键（zh+en 双语，非空非键名）", () => {
+test("M2a：28 个 flag 逐一有 flags.description.{id} 描述键（zh+en 双语，非空非键名）", () => {
   for (const def of FLAGS) {
     const key = `flags.description.${def.id}`;
     for (const [lang, dict] of [["zh", zh], ["en", en]] as const) {

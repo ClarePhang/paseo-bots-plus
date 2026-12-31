@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Icon, Loading, Modal, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
-import { Pressable, Text, View } from "react-native";
+import { Loading, Modal, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Text, View } from "react-native";
 import { botsListRpc, flagsListRpc, flagsSetRpc } from "../shared/contracts.ts";
-import { FLAG_BY_ID, FLAGS, UNIMPLEMENTED_FLAGS, cascadeIfTurnedOff } from "../shared/flags.ts";
+import { FLAG_BY_ID, FLAGS, cascadeIfTurnedOff } from "../shared/flags.ts";
 import type { FlagDef } from "../shared/flags.ts";
 import { t } from "../shared/locales.ts";
 import { Button, SearchField } from "./controls/index.ts";
@@ -48,7 +48,6 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const toast = useToast();
   const isHost = scopeKey === "@host";
   const botId = isHost ? null : scopeKey.slice(4);
@@ -133,8 +132,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
     { label: t("flags.scope.hostOption"), value: "@host" },
     ...(bots.data?.bots ?? []).filter((b) => !b.archived).map((b) => ({ label: fmt(t("flags.scope.botOption"), { title: b.title || b.name, id: b.id }), value: `@bot:${b.id}` })),
   ];
-  const mainFlags = FLAGS.filter((f) => !UNIMPLEMENTED_FLAGS.includes(f.id));
-  const previewFlags = (flags.data?.flags ?? []).filter((f) => UNIMPLEMENTED_FLAGS.includes(f.id));
+  const mainFlags = FLAGS;
   const searchEmpty = query.trim() !== "" && !mainFlags.some(flagMatches);
 
   function renderRow(f: NonNullable<typeof flags.data>["flags"][number]) {
@@ -192,25 +190,6 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
           </SettingsSection>
         );
       })}
-      {previewFlags.length > 0 ? (
-        <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, overflow: "hidden" }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: previewOpen }}
-            onPress={() => setPreviewOpen((v) => !v)}
-            style={({ pressed }) => ({ minHeight: 46, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, opacity: pressed ? 0.75 : 1 })}
-          >
-            <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{t("flags.preview.title")}</Text>
-            <Icon name={previewOpen ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
-          </Pressable>
-          {previewOpen ? (
-            <View style={{ paddingBottom: 8, gap: 4 }}>
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingHorizontal: 14, paddingBottom: 4 }}>{t("flags.preview.info")}</Text>
-              {previewFlags.map((f) => renderRow(f))}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
       <Modal title={t("flags.confirm.title")} open={pendingConfirm !== null} onOpenChange={(open) => { if (!open) setPendingConfirm(null); }}>
         <Modal.Content>
           <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>
@@ -230,9 +209,6 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
               <Text style={{ color: theme.colors.statusWarning, fontSize: 12, marginTop: 4 }}>{fmt(t("flags.confirm.cascadeNote"), { list: cascade.join(", ") })}</Text>
             ) : null;
           })() : null}
-          {pendingConfirm && UNIMPLEMENTED_FLAGS.includes(pendingConfirm.id) ? (
-            <Text style={{ color: theme.colors.statusWarning, fontSize: 12, marginTop: 4 }}>{t("doctor.unimplemented.note")}</Text>
-          ) : null}
           <View style={{ flexDirection: "row", gap: 10, marginTop: 16 }}>
             <Button colors={theme.colors} label={t("flags.confirm.confirm")} variant="default" style={{ flex: 1 }} disabled={confirmBusy} loading={confirmBusy} onPress={() => void confirmPending()} />
             <Button colors={theme.colors} label={t("flags.confirm.cancel")} variant="outline" style={{ flex: 1 }} onPress={() => setPendingConfirm(null)} />

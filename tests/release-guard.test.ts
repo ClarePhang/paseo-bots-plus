@@ -122,11 +122,13 @@ test("manifest 构建契约：无运行时依赖时不声明多余 build，有�
   assert.ok(ci.includes("paseo-plugin.json") && ci.includes("runtime dependencies"), "CI 需校验 manifest build 与运行时依赖的一致性");
 });
 
-test("未实现 flag 隔离：主设置与详情开关默认折叠预览区收纳 UNIMPLEMENTED_FLAGS", () => {
-  const flagsScreen = readText("client/flags-settings.tsx");
-  const botScreen = readText("client/bots-screen.tsx");
-  const accessEditor = readText("client/editors/access-editor.tsx");
-  assert.ok(flagsScreen.includes('!UNIMPLEMENTED_FLAGS.includes(f.id)') && flagsScreen.includes('flags.preview.title'), "全局 Flags 主列表未隔离未实现 flag");
-  assert.ok(botScreen.includes('!UNIMPLEMENTED_FLAGS.includes(f.id)') && botScreen.includes('flags.preview.title'), "详情 Flags 主列表未隔离未实现 flag");
-  assert.ok(accessEditor.includes('access.compatFields.toggle') && accessEditor.includes('useState(false)'), "访问控制未接入字段未默认折叠");
+test("D1-A 占位 flag 退役：矩阵与 UI 无残留，roadmap 承接未来方向", () => {
+  const retired = ["F22", "F27", "F28", "F29", "F30", "F32"];
+  const flagsSource = readText("shared/flags.ts");
+  for (const id of retired) assert.ok(!flagsSource.includes(`id: "${id}"`), `${id} 仍在 flag 矩阵`);
+  assert.ok(!readText("client/flags-settings.tsx").includes("flags.preview.title"), "全局 Flags 页仍渲染占位预览卡");
+  assert.ok(!readText("client/bots-screen.tsx").includes("flags.preview.title"), "详情 Flags 分区仍渲染占位预览卡");
+  assert.ok(!readText("client/editors/access-editor.tsx").includes("access.compatFields.toggle"), "访问控制死字段编辑面未清理");
+  const roadmap = readText("docs/roadmap.md");
+  for (const id of retired) assert.ok(roadmap.includes(id), `docs/roadmap.md 缺 ${id} 承接记录`);
 });

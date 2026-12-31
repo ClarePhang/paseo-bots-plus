@@ -30,7 +30,7 @@ Core features work with Bots+ alone. Two companion plugins are optional bridges:
 Open **Bots+ Settings** from the sidebar entry, the workspace footer button, the command center, or the host Settings page. Wide layouts use a left navigation rail with five sections:
 
 - **General** — interface language and the default provider and preset for new bots.
-- **Flags** — 34 flags (`F01`–`F34`) with host-global defaults and per-bot overrides. 28 flags are implemented; 6 placeholders (`F22`, `F27`, `F28`, `F29`, `F30`, `F32`) have no runtime effect and are grouped in a collapsed preview card. Flags have dependency closures: turning a flag off is always allowed; turning it on with unmet dependencies explains what is missing. Audit (`F11`) is always on.
+- **Flags** — 28 implemented flags with host-global defaults and per-bot overrides. Flags have dependency closures: turning a flag off is always allowed; turning it on with unmet dependencies explains what is missing. Audit (`F11`) is always on. Placeholder directions retired on 2026-12-30 are recorded in `docs/roadmap.md`.
 - **Skills & MCP Library** — sub-tabs for skills and MCP entries with review, enablement, secret configuration, and MCP tool probing.
 - **Presets** — save a configured bot as a reusable template.
 - **Upstream compatibility** — import and export bot JSON compatible with `paseo-bots`.
@@ -54,7 +54,7 @@ The sidebar entry is one `Bots+` row with a pending-approval badge. The workspac
 
 ## Known limitations
 
-1. Six flags are placeholders with no runtime effect: `F22` (morning briefing), `F27` (event triggers), `F28` (model router), `F29` (voice runtime; avatar editing is no longer gated), `F30` (Composio apps), and `F32` (cross-host dispatch). `F03` gates model editing only; already saved model settings stay effective. `F25` bot delegation requires `F33`.
+1. Six placeholder flags were retired from the matrix on 2026-12-30 (morning briefing, event triggers, model router, voice runtime, Composio apps, cross-host dispatch); future directions live in `docs/roadmap.md`. `F03` gates model editing only; already saved model settings stay effective. `F25` bot delegation requires `F33`.
 2. There is no physical deletion. Archiving is reversible and preserves data and the audit chain; ids are reused through restore.
 3. ACP sessions do not accept MCP server updates while running. MCP servers are injected when a new chat is created or an ACP session is reopened; live updates through `setOptions` are rejected by the host/protocol and are reported as best-effort with an audit entry.
 4. Voice fields are kept for upstream data compatibility only. No dedicated voice section or text-to-speech runtime is provided.

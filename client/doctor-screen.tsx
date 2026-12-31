@@ -200,12 +200,6 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
               {openFlags ? (
                 <SettingsCard>
                   <View style={{ padding: 12, gap: 6 }}>
-                    {report.unimplementedFlags.length > 0 ? (
-                      <View style={{ paddingBottom: 6, gap: 2 }}>
-                        <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{t("doctor.unimplemented.note")}</Text>
-                        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{report.unimplementedFlags.join("、")}</Text>
-                      </View>
-                    ) : null}
                     {report.flags.map((f) => {
                       const kind = flagStatusKind(f);
                       return (
@@ -220,7 +214,6 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
                           />
                           <Text style={{ color: theme.colors.foreground, fontSize: 13, flex: 1 }} numberOfLines={1}>
                             {f.id} {t(`flags.title.${f.id}`)}
-                            {report.unimplementedFlags.includes(f.id) ? t("doctor.flags.unimplementedSuffix") : ""}
                           </Text>
                           <Text style={{ color: kind === "unmet" ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 11 }}>
                             {f.effective ? t(`common.source.${f.source}`) : kind === "unmet" ? fmt(t("doctor.flags.unmet"), { deps: f.requiresUnmet.join(t("common.listSeparator")) }) : t("doctor.flags.offLabel")}
