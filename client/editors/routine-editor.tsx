@@ -75,8 +75,8 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
       const previous = form.id === null ? null : current.routines.find((r) => r.id === form.id) ?? null;
       // strict 全对象：以 fresh current 的既有 routine 为底合并表单字段；并发删除后回退为补默认新建（id 不变）。
       const built: Routine = previous
-        ? { ...previous, name, prompt, schedule: buildSchedule(form, previous), notifyOnSuccess: form.notifyOnSuccess, circuitBreaker: { ...previous.circuitBreaker, maxConsecutiveFailures: Number(form.circuitMax) } }
-        : { id: form.id ?? newEditorId("rt"), name, prompt, enabled: true, schedule: buildSchedule(form, null), resultsChatId: null, notifyOnSuccess: form.notifyOnSuccess, circuitBreaker: { maxConsecutiveFailures: Number(form.circuitMax) }, lease: { interruptPolicy: "manualRetry" } };
+        ? { ...previous, name, prompt, schedule: buildSchedule(form, previous), notifyOnSuccess: form.notifyOnSuccess, deliveryMode: form.deliveryMode, circuitBreaker: { ...previous.circuitBreaker, maxConsecutiveFailures: Number(form.circuitMax) } }
+        : { id: form.id ?? newEditorId("rt"), name, prompt, enabled: true, schedule: buildSchedule(form, null), resultsChatId: null, notifyOnSuccess: form.notifyOnSuccess, deliveryMode: form.deliveryMode, circuitBreaker: { maxConsecutiveFailures: Number(form.circuitMax) }, lease: { interruptPolicy: "manualRetry" } };
       if (previous === null && current.routines.length >= ROUTINES_MAX) throw new Error(t("routine.limitMax"));
       const routines = previous ? current.routines.map((r) => (r.id === form.id ? built : r)) : [...current.routines, built];
       return { id: current.id, routines };
@@ -149,6 +149,13 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
                 keyboardType="number-pad"
               />
               <View style={{ paddingHorizontal: 16 }}>
+                <SettingsSwitch
+                  label={t("routine.delivery.fresh")}
+                  hint={t("routine.delivery.hint")}
+                  value={form.deliveryMode === "fresh"}
+                  disabled={disabled}
+                  onValueChange={(fresh) => setForm({ ...form, deliveryMode: fresh ? "fresh" : "reuse" })}
+                />
                 <SettingsSwitch
                   label={t("routine.notifyOnSuccess")}
                   hint={t("routine.notifyOnSuccess.hint")}

@@ -59,6 +59,8 @@ export interface RunRecord {
   f18Proposed?: boolean;
   /** 本次运行的产出摘要（脱敏截断）或失败原因（finalize 时写入；旧 JSONL 行缺省）。 */
   summary?: string | null;
+  /** D2：fresh 模式本次运行专属聊天 agentId（终态据此归档；reuse/旧记录为 null）。 */
+  chatId?: string | null;
 }
 
 export interface RoutineRef {
@@ -70,6 +72,8 @@ export interface RoutineRef {
   paused?: boolean;
   /** per-bot F18 生效值（false → 副作用前失败不自动重试，直接 failed 转人工）。 */
   f18?: boolean;
+  /** D2：beforeRun 在 fresh 模式准备新会话失败时的错误（不可回落到共享例行聊天，走同一失败收尾路径）。 */
+  prepareError?: string;
   routine: {
     id: string;
     name: string;
@@ -77,6 +81,7 @@ export interface RoutineRef {
     schedule: unknown;
     enabled: boolean;
     notifyOnSuccess?: boolean;
+    deliveryMode?: "reuse" | "fresh";
     circuitBreaker: { maxConsecutiveFailures: number };
     lease: { interruptPolicy: "manualRetry" };
   };
@@ -107,6 +112,8 @@ export interface SchedulerDeps {
   notifyRoutineFailure?: (input: { botId: string; routineId: string; failures: number }) => Promise<boolean | void>;
   /** D3：例行成功终态 → 原生 Paseo 通知（仅 routine.notifyOnSuccess 显式开启时调用；失败静默不影响终态）。 */
   notifyRoutineSuccess?: (input: { botId: string; routineId: string; runId: string; summary: string | null }) => Promise<void>;
+  /** D2：fresh 模式终态归档本次专属聊天（缺省=不归档；失败由 scheduler 吞掉不影响终态）。 */
+  archiveRunChat?: (input: { botId: string; routineId: string; runId: string; agentId: string }) => Promise<void>;
   /** F04 日志面（可选）：run 终态写 `logs/chats/<day>.md`；缺省=不写。 */
   appendLog?: (botId: string, line: string) => Promise<void>;
   /** 例行等待权限审批的超时（ms）：默认 5min，<=0 禁用。超时转 interrupted 转人工（不自动重试）。 */
@@ -172,6 +179,7 @@ function toRecord(st: PersistedState): RunRecord {
     consecutiveFailures: st.consecutiveFailures,
     lastFailureSig: st.lastFailureSig ?? null,
     f18Proposed: st.f18Proposed,
+    chatId: st.chatId ?? null,
   };
 }
 
@@ -506,8 +514,12 @@ export class Scheduler {
     if (this.deps.beforeRun && !inputRef.paused) {
       try {
         ref = await this.deps.beforeRun(inputRef);
-      } catch {
-        ref = inputRef; // 初始化失败回退原 ref，由 execute 抛出明确错误进入 finalizeSendFailure 正常计失败/熔断
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // fresh 模式准备新会话失败：不得回退到共享例行聊天（隔离语义），改走同一执行失败收尾路径记录 failed
+        ref = inputRef.routine.deliveryMode === "fresh"
+          ? { ...inputRef, agentId: undefined, prepareError: message }
+          : inputRef;
       }
     }
     const extras: Required<Pick<PersistedState, "lastSlotKey" | "scheduleSignature" | "latchCleared">> = {
@@ -528,6 +540,7 @@ export class Scheduler {
       // M2：F18 同因签名与防 spam 闩必须跨槽继承（否则 persist 整体覆盖后恒丢）
       lastFailureSig: prev?.lastFailureSig ?? null,
       f18Proposed: prev?.f18Proposed ?? false,
+      chatId: ref.routine.deliveryMode === "fresh" ? (ref.agentId ?? null) : null,
     };
     await this.persist(rec, extras, now);
     await this.dispatch(ref, rec, extras, now, report, event);
@@ -539,7 +552,7 @@ export class Scheduler {
    * 异常路径 catch 删除。占位滞留 = 该 bot 永久 agent-busy，故三条路径都必须收口。 */
   private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport, event?: WebhookEvent): Promise<"stop"> {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
-    const agentKey = ref.agentId ?? ref.botId;
+    const agentKey = ref.agentId || ref.botId;
     if (this.pendingByAgent.has(agentKey)) {
       // per-agent 单飞：上一 run 的 turn 未 finalize（铁律 1 的 daemon 侧兜底）。
       // H2 守卫：若快照仍属另一个 running run，绝不写 skipped 覆盖它（否则该 run 的 finalize 失效、结果丢失）。
@@ -586,6 +599,7 @@ export class Scheduler {
       await this.persist(rec, extras, now);
       let sendError: string | null = null;
       try {
+        if (ref.prepareError) throw new Error(ref.prepareError);
         await this.deps.execute(ref.botId, ref.routine.id, runPrompt(ref.routine, event), ref.agentId ?? undefined);
       } catch (error) {
         sendError = error instanceof Error ? error.message : String(error);
@@ -627,6 +641,7 @@ export class Scheduler {
       rec.stopReason = `failed-after-write:${sendError.slice(0, 60)}`;
       await this.persist(rec, extras, now);
       await this.logRun(rec, now);
+      await this.archiveFreshChat(rec);
       report.toHuman++;
       return "stop";
     }
@@ -645,6 +660,7 @@ export class Scheduler {
     report.failed++;
     if (rec.consecutiveFailures >= max) {
       await this.openCircuit(ref, rec, extras, now, report);
+      await this.archiveFreshChat(rec);
       return "stop";
     }
     if (rec.consecutiveFailures < 2 && ref.f18 !== false) {
@@ -664,6 +680,7 @@ export class Scheduler {
         .notifyRoutineFailure({ botId: ref.botId, routineId: ref.routine.id, failures: rec.consecutiveFailures })
         .catch(() => {});
     }
+    await this.archiveFreshChat(rec);
     return "stop"; // 已 failed 落盘，等待人工或下个槽位
   }
 
@@ -764,6 +781,7 @@ export class Scheduler {
       lastFailureSig: st.lastFailureSig ?? null,
       f18Proposed: st.f18Proposed,
       summary: summary ?? null,
+      chatId: st.chatId ?? (ref.routine.deliveryMode === "fresh" ? (ref.agentId ?? null) : null),
     };
     if (outcome.kind === "completed") {
       // advisor 1.5：正常结束 + 写 = done（记录 writeOccurred）；只有失败 + 写才 interrupted；成功复位 F18 固化卡
@@ -772,6 +790,7 @@ export class Scheduler {
       rec.f18Proposed = false;
       await this.persist(rec, extras, now);
       await this.logRun(rec, now);
+      await this.archiveFreshChat(rec);
       if (ref.routine.notifyOnSuccess === true && this.deps.notifyRoutineSuccess) {
         await this.deps
           .notifyRoutineSuccess({ botId: ref.botId, routineId: ref.routine.id, runId: rec.runId, summary: rec.summary ?? null })
@@ -786,6 +805,7 @@ export class Scheduler {
       if (rec.summary === null) rec.summary = rec.stopReason;
       await this.persist(rec, extras, now);
       await this.logRun(rec, now);
+      await this.archiveFreshChat(rec);
       return true;
     }
     const reason = outcome.error?.message ?? outcome.reason ?? "未知原因";
@@ -797,6 +817,7 @@ export class Scheduler {
       rec.lastFailureSig = failureSig;
       await this.persist(rec, extras, now);
       await this.logRun(rec, now);
+      await this.archiveFreshChat(rec);
       return true;
     }
     rec.state = "failed";
@@ -816,6 +837,7 @@ export class Scheduler {
     if (rec.consecutiveFailures >= max) {
       await this.openCircuit(ref, rec, extras, now, { ...IDLE_REPORT });
       this.collect("F07", ref.botId, "triggered", "fail", `consecutive-failures>=${max}`);
+      await this.archiveFreshChat(rec);
       return true;
     }
     if (rec.consecutiveFailures < 2 && ref.f18 !== false) {
@@ -846,7 +868,15 @@ export class Scheduler {
         // 提案失败不阻塞 failed 落盘
       }
     }
+    await this.archiveFreshChat(rec);
     return true; // 已 failed 落盘，等待人工或下个槽位
+  }
+
+  /** D2：终态归档 fresh 模式本次专属聊天（缺省/非 fresh/reuse 记录 chatId=null 不动作；失败吞掉不影响终态）。 */
+  private async archiveFreshChat(rec: Pick<PersistedState, "botId" | "routineId" | "runId" | "chatId">): Promise<void> {
+    const agentId = rec.chatId;
+    if (!agentId || !this.deps.archiveRunChat) return;
+    await this.deps.archiveRunChat({ botId: rec.botId, routineId: rec.routineId, runId: rec.runId, agentId }).catch(() => {});
   }
 
   /** F17：取该 agent 最近一条停因；桥缺失/空/异常 → null（降级不阻塞）。ISO ts 先 parse 再比较。 */
@@ -936,6 +966,7 @@ export class Scheduler {
         payload: { botId: st.botId, routineId: st.routineId, runId: st.runId, timeoutMs },
       });
       await this.logRun(next, now);
+      await this.archiveFreshChat(next);
       report.toHuman++;
     }
   }
@@ -958,6 +989,7 @@ export class Scheduler {
         action: "scheduler.lease-expired",
         payload: { botId: st.botId, routineId: st.routineId, runId: st.runId, startedAt: st.startedAt },
       });
+      await this.archiveFreshChat(st);
       report.toHuman++;
     }
   }

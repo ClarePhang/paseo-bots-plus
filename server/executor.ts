@@ -11,6 +11,8 @@ import type { Bot } from "../shared/bot-schema.ts";
 export const BOT_LABEL = "bots-plus.bot";
 /** chats 角色 label（routine/delegated）：provision 例行聊天与 ask_bot delegated chat 共用。 */
 export const BOT_ROLE_LABEL = "bots-plus.role";
+/** D2：fresh 例行 chat 的归属 routineId label（plugin.load 重建归属用）。 */
+export const ROUTINE_ID_LABEL = "bots-plus.routine-id";
 
 /** 上游 supportsToolGrants（shared/bot-tools.ts）：精确 grants 仅这些 provider 接受，
  * 其余 provider 投影 grants 会被整体拒绝（mcpServers 仍可注入）。 */
@@ -182,6 +184,48 @@ export async function provisionPrimaryChat(
   }
   const bot2 = Object.keys(patch).length > 0 ? await persist(bot.id, patch) : bot;
   return { bot: bot2, workspaceId, primaryChatId, routineChatId, f25Quiet };
+}
+
+/** D2：为 fresh 模式每次运行创建独立例行会话（配置投影与 provision 的例行聊天同源=buildBotChatConfig，
+ * 三个归属 label 供运行期 Map / plugin.load 重建 / permission hook 归属解析；不写 registry）。 */
+export async function createFreshRoutineChat(
+  api: PaseoApi,
+  bot: Bot,
+  input: {
+    routineId: string;
+    routineName: string;
+    agentId: string;
+    mcp: McpServerConfig | null;
+    f10: boolean;
+    f33: boolean;
+    f25: boolean;
+    f09: boolean;
+    libraryMcp?: Record<string, ChatMcpServerSpec>;
+  },
+): Promise<{ agentId: string; f25Quiet: boolean }> {
+  if (!bot.workspaceId) throw new Error(`bot ${bot.id} 尚未初始化 workspace，无法创建例行会话`);
+  const chat = buildBotChatConfig(
+    bot,
+    {
+      f10: input.f10,
+      f33: input.f33,
+      f25: input.f25,
+      f09: input.f09,
+      ...(input.libraryMcp ? { libraryMcp: input.libraryMcp } : {}),
+    },
+    input.mcp,
+  );
+  const agent = await api.workspaces.ref(bot.workspaceId).agents.create({
+    agentId: input.agentId,
+    idempotencyKey: `bots-plus-routine-fresh-${input.agentId}`,
+    config: chat.config,
+    labels: { [BOT_LABEL]: bot.id, [BOT_ROLE_LABEL]: "routine", [ROUTINE_ID_LABEL]: input.routineId },
+    title: `${bot.name} · 例行 · ${input.routineName}`.slice(0, 100),
+  });
+  if (agent.id !== input.agentId) {
+    throw new Error(`fresh routine chat id mismatch: daemon assigned ${agent.id}, expected ${input.agentId}`);
+  }
+  return { agentId: agent.id, f25Quiet: chat.f25Quiet };
 }
 
 /** 发送 prompt 到主聊天（steer）。 */

@@ -823,5 +823,7 @@
   "settings.language.hint": "Follows the Paseo app language by default (falling back to English for unsupported languages), or pin Simplified Chinese / English here. Applies immediately.",
   "doctor.daemon.exposure": "The daemon is listening on a non-loopback address ({listen}) with no access password; other hosts on the network can control this daemon. Set PASEO_PASSWORD or bind to 127.0.0.1 only.",
   "routine.notifyOnSuccess": "Notify me on success",
-  "routine.notifyOnSuccess.hint": "Off by default. When enabled, sends one Paseo notification after this routine completes successfully, using the redacted last-reply summary as the body."
+  "routine.notifyOnSuccess.hint": "Off by default. When enabled, sends one Paseo notification after this routine completes successfully, using the redacted last-reply summary as the body.",
+  "routine.delivery.fresh": "Use a fresh chat for each run",
+  "routine.delivery.hint": "Off by default: reuse the routine chat. When enabled, each run opens a fresh routine chat and archives it after the run ends, preventing long-running context growth and token bloat."
 }

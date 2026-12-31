@@ -15,6 +15,7 @@
 - **记忆强化**：bot 直接改盘与 UI 写入统一经磁盘快照 diff 记入 journal，支持按条目 CAS 撤销与 `memory.write` 乐观锁（`expectedSha256`）。
 - **MCP secrets 与工具探测**：`envKeys`/`headerKeys` 秘密值只写本地 `secrets/mcp/<id>.json`（0600，write-only），白名单注入、未配齐 fail-closed；显式 MCP 工具快照探测（完整 description 哈希、错误脱敏、SSRF 防护与进程组清理）。
 - **例行权限等待超时**：非 question 型权限等待超过阈值（默认 5 分钟）自动转 `interrupted` 并释放占位。
+- **例行独立会话投递模式（fresh-per-run）**：例行新增 `deliveryMode`（默认 `reuse` 兼容旧行为；`fresh` 每次运行创建带归属标签的独立例行会话，终态自动归档且失败不回落共享聊天；`runs.tail` 的聊天链接指向本次会话）。
 - **例行成功可选的 Paseo 原生通知**：例行新增 `notifyOnSuccess` 开关（默认关）；开启后成功终态发送一条 Paseo 通知（标题含 bot/例行名，正文为脱敏折叠的最后回复摘要，空摘要用兜底文案，key 按 runId 去重，点击直达 bot 详情例行分区）；失败/取消不发成功通知，通知异常不影响 run 终态。
 - **Provider 模型目录 compactSnapshot 兼容**：宿主仅返回紧凑形态快照时按 `thinkingSets` 展开模型目录，完整与紧凑并存时保留完整 `entries`。
 - **开源门面与自动化**：GitHub Actions CI 双 job（typecheck/测试/i18n/设计门禁/脱敏 + manifest 契约）；双语宣传图接入 manifest `media`；完整中文 README 与文档导航归档。

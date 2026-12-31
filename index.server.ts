@@ -73,7 +73,7 @@ import { buildRoutineSuccessNotification } from "./server/routine-notify.ts";
 import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
 import { sharedConnection, closeSharedConnection } from "./server/daemon-client.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
-import { provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
+import { BOT_LABEL, ROUTINE_ID_LABEL, createFreshRoutineChat, provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
 import { notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure } from "./server/outbox.ts";
 import { consumeDecisions, loadNotified, newDecisionsState, persistNotified, recordNotified } from "./server/decisions.ts";
@@ -96,6 +96,7 @@ import { configuredSecretKeys, maskSecretValues, mcpSecretsStore, type McpSecret
 import { buildLibraryMcpServers, syncBotLibraryMcp, type ChatMcpServerSpec } from "./server/mcp-inject.ts";
 import type { PaseoApi } from "./server/paseo-types.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
+import { randomUUID } from "node:crypto";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
 const libraryDir = path.join(dataRoot, "library");
@@ -128,6 +129,8 @@ export default function contribute(server: PluginServerContext) {
   // ── F25/F33：bots-plus relay 工具面 + delegated chat 归属表（02 §3.10）──
   // Relay 惰性启动（首次 mountTools 才 listen）：F33 off 的部署零端口零 token（kill-switch 语义）。
   const delegatedChats = new DelegatedChats();
+  /** D2：fresh 模式例行 chat 归属（agentId → bot/routine）；plugin.load 由 label 重建，避免权限 hook 漏归属。 */
+  const freshChats = new Map<string, { botId: string; routineId: string }>();
   const auditAskbot = async (action: string, payload: Record<string, unknown>): Promise<void> => {
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "askbot", action, payload });
   };
@@ -356,7 +359,7 @@ export default function contribute(server: PluginServerContext) {
       // 拉不到 timeline 时降级写状态行，不丢 turn 痕迹
     }
     const summary = buildTurnLogSummary({
-      scope: matched.bot.routineChatId === agentId ? "routine" : "chat",
+      scope: matched.bot.routineChatId === agentId || freshChats.has(agentId) ? "routine" : "chat",
       outcomeKind: outcome.kind,
       reply,
       tools,
@@ -605,7 +608,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(runsTailRpc, async ({ botId, routineId, limit }) => {
     const runs = await tailRuns(runsDir, botId, routineId, limit);
     const chatMap = await routineAgentMap(botId);
-    return { runs: runs.map((r) => ({ ...projectRun(r), runId: r.runId, agentId: chatMap.get(botId) ?? null })) };
+    return { runs: runs.map((r) => ({ ...projectRun(r), runId: r.runId, agentId: r.chatId ?? chatMap.get(botId) ?? null })) };
   });
 
   // 幂等初始化专属 workspace 与主/例行聊天：per-bot 串行队列防并发撞 revision；每次重读最新 bot。
@@ -665,16 +668,18 @@ export default function contribute(server: PluginServerContext) {
     const rows = await listBots(registryDir, host);
     // D 批③：例行聊天事件同样归属到 bot（专用 chat 与主聊天都映射）
     const row = rows.find((r) => r.bot.primaryChatId === agent.id || r.bot.routineChatId === agent.id);
+    // D2：fresh 模式例行 chat 归属（运行期 Map；plugin.load 由 labels 重建）
+    const freshRow = row ? null : freshChats.has(agent.id) ? await getBot(registryDir, freshChats.get(agent.id)!.botId, host) : null;
     // P0-1（F25）：delegated chat 归属——hook payload 无 labels、registry 只存 primary/routine。
     // 运行期 Map 未命中 → refresh 回填（每 permission 事件 ≤1 RPC，负结果缓存防重放风暴）。
-    const delegatedOwner = row
+    const delegatedOwner = row || freshRow
       ? null
       : await resolveDelegatedOwner(agent.id, delegatedChats, async (id) => {
           const conn = await sharedConnection();
           const snap = await conn.api.agents.ref(id).refresh().catch(() => null);
           return snap?.agent ? { id, labels: snap.agent.labels ?? {} } : null;
         }, (botId) => getBot(registryDir, botId, host));
-    const bot = row?.bot ?? delegatedOwner;
+    const bot = row?.bot ?? freshRow?.bot ?? delegatedOwner;
     if (!bot) return;
     const f10 = computeFlags(bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
     // C2（P2c）：F33 kill-switch——off=不转发远程批准（本处不发通知；decisions 读方 respondPermission 再查=双查之二）。
@@ -1251,8 +1256,16 @@ export default function contribute(server: PluginServerContext) {
     try {
       const conn = await sharedConnection();
       const page = await conn.api.agents.list({});
-      const rebuilt = delegatedChats.rebuild(page.entries.map((entry) => ({ id: entry.agent.id, labels: entry.agent.labels })));
-      await auditAskbot("askbot.delegated-rebuild", { rebuilt });
+      const entries = page.entries.map((entry) => ({ id: entry.agent.id, labels: entry.agent.labels, archivedAt: (entry.agent as { archivedAt?: string | null }).archivedAt ?? null }));
+      const rebuilt = delegatedChats.rebuild(entries);
+      for (const entry of entries) {
+        const owner = entry.labels?.[BOT_LABEL];
+        const routineId = entry.labels?.[ROUTINE_ID_LABEL];
+        if (!entry.archivedAt && owner && typeof routineId === "string" && routineId.length > 0) {
+          freshChats.set(entry.id, { botId: owner, routineId });
+        }
+      }
+      await auditAskbot("askbot.delegated-rebuild", { rebuilt, freshChats: freshChats.size });
     } catch (error) {
       console.warn("[askbot] delegated 归属重建失败（refresh 回填兜底）：", String(error).slice(0, 120));
     }
@@ -1299,6 +1312,7 @@ export default function contribute(server: PluginServerContext) {
                 schedule: rt.schedule as unknown,
                 enabled: rt.enabled,
                 notifyOnSuccess: rt.notifyOnSuccess,
+              deliveryMode: rt.deliveryMode,
                 circuitBreaker: rt.circuitBreaker,
                 lease: rt.lease,
               },
@@ -1319,6 +1333,7 @@ export default function contribute(server: PluginServerContext) {
               schedule: rt.schedule as unknown,
               enabled: rt.enabled,
               notifyOnSuccess: rt.notifyOnSuccess,
+              deliveryMode: rt.deliveryMode,
               circuitBreaker: rt.circuitBreaker,
               lease: rt.lease,
             },
@@ -1355,10 +1370,38 @@ export default function contribute(server: PluginServerContext) {
   };
   const scheduler = new Scheduler({
     beforeRun: async (ref) => {
-      if (ref.agentId) return ref;
+      const conn = await sharedConnection();
+      const fresh = ref.routine.deliveryMode === "fresh";
+      if (!fresh && ref.agentId) return ref;
       // 未初始化 bot 的例行在到点开环前自动完成初始化（幂等），不再被静默过滤或报无聊天失败
-      const provisioned = await provisionForBot(ref.botId, (await sharedConnection()).api);
-      return { ...ref, agentId: provisioned.routineChatId ?? provisioned.primaryChatId };
+      const provisioned = await provisionForBot(ref.botId, conn.api);
+      if (!fresh) return { ...ref, agentId: provisioned.routineChatId ?? provisioned.primaryChatId };
+      // D2：fresh 模式每次运行创建独立例行会话（配置投影/注入与 provision 同源；归属见 freshChats + labels）
+      const host = await hostFlags();
+      const row = await getBot(registryDir, ref.botId, host);
+      if (!row) throw new Error(`bot 不存在：${ref.botId}`);
+      const botFlags = computeFlags(row.bot.flags, host);
+      const eff = (id: string, fallback: boolean) => botFlags.find((f) => f.id === id)?.effective ?? fallback;
+      const f33 = eff("F33", false);
+      const agentId = randomUUID();
+      const mcp = f33 ? await relay.mountTools(ref.botId, agentId) : null;
+      const libraryMcp = await libraryServersForBot(row.bot).catch(() => ({}));
+      const created = await createFreshRoutineChat(conn.api, row.bot, {
+        routineId: ref.routine.id,
+        routineName: ref.routine.name,
+        agentId,
+        mcp,
+        f10: eff("F10", true),
+        f33,
+        f25: eff("F25", false),
+        f09: eff("F09", true),
+        ...(Object.keys(libraryMcp).length > 0 ? { libraryMcp } : {}),
+      });
+      freshChats.set(created.agentId, { botId: ref.botId, routineId: ref.routine.id });
+      if (created.f25Quiet) {
+        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "askbot.auto-allow", payload: { source: "f25-quiet", botId: ref.botId, chatId: created.agentId } });
+      }
+      return { ...ref, agentId: created.agentId };
     },
     runsDir,
     auditDir,
@@ -1393,6 +1436,17 @@ export default function contribute(server: PluginServerContext) {
           summary,
         }),
       );
+    },
+    archiveRunChat: async ({ botId, routineId, runId, agentId }) => {
+      try {
+        const conn = await sharedConnection();
+        await auditMutation("scheduler.fresh-chat-archive", { botId, routineId, runId, agentId }, async () => {
+          await conn.api.agents.ref(agentId).archive();
+          return { archived: agentId };
+        });
+      } finally {
+        freshChats.delete(agentId);
+      }
     },
     usageCollector: (e) => {
       void usageWrite({ flag: e.flag, botId: e.botId, event: e.event, outcome: e.outcome, value: e.value }).catch(() => {});

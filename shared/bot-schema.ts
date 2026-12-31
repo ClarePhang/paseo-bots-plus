@@ -45,6 +45,8 @@ export const routineSchema = z
     resultsChatId: z.string().nullable().default(null),
     /** D3：成功完成时发送 Paseo 原生通知（opt-in，默认关；正文用脱敏后的最后回复摘要）。 */
     notifyOnSuccess: z.boolean().default(false),
+    /** D2：例行投递模式——reuse=复用例行聊天（默认/兼容旧数据），fresh=每次运行新建独立会话并在终态归档。 */
+    deliveryMode: z.enum(["reuse", "fresh"]).default("reuse"),
     circuitBreaker: circuitBreakerSchema.default({ maxConsecutiveFailures: 10 }),
     lease: leaseSchema.default({ interruptPolicy: "manualRetry" }),
   })
