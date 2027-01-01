@@ -1,7 +1,7 @@
 // server/rpc/routines.ts
 /** A1 领域拆分：routines.status / runs.tail / routines.retry——自 index.server.ts 纯移动。 */
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { routinesRetryRpc, routinesStatusRpc, runsTailRpc } from "../../shared/contracts.ts";
+import { routinesRetryRpc, routinesStatusRpc, routinesTriggerRpc, runsTailRpc } from "../../shared/contracts.ts";
 import { computeFlags } from "../flag-engine.ts";
 import { getBot, listBots } from "../registry.ts";
 import { tailRuns, type RunRecord } from "../scheduler.ts";
@@ -68,6 +68,17 @@ export function registerRoutinesRpc(server: PluginServerContext, deps: RpcHandle
     return auditMutation("routines.retry", { botId, routineId }, async () => {
       const result = await deps.scheduler.retryInterrupted(botId, routineId);
       return { ok: result.ok, reason: result.reason };
+    });
+  });
+
+  // 手动「立即运行一次」：F19 不门控（仅中断重试才用 F19），走 scheduler.triggerManual 同一闭环；先审计后执行。
+  server.handle(routinesTriggerRpc, async ({ botId, routineId }) => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${botId}`, { id: botId });
+    return auditMutation("routines.trigger", { botId, routineId }, async () => {
+      const r = await deps.scheduler.triggerManual(botId, routineId);
+      return { ok: r.ok, triggered: r.triggered, reason: r.reason };
     });
   });
 }

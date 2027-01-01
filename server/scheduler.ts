@@ -98,6 +98,8 @@ export interface SchedulerDeps {
   enabledRoutines(): Promise<RoutineRef[]>;
   /** runCycle 开环前准备 ref（例如补建未初始化 bot 的专属聊天并回填真实 agentId），失败可回退原 ref 走投递错误路径。 */
   beforeRun?(ref: RoutineRef): Promise<RoutineRef>;
+  /** 手动「立即运行一次」查找任意 manifest 内的例行（含 rt.enabled=false 的暂停排程例行；仍需过 paused/F05 门）。 */
+  findRoutine?(botId: string, routineId: string): Promise<RoutineRef | null>;
   /** 真实执行体（send prompt 到例行/主聊天）；返回本轮是否产生副作用（writeOccurred）。
    * agentId（D 批③）：ref 归属的例行/主聊天 id——execute 直接用它投递，避免重新读 registry 造成快照漂移。 */
   execute(botId: string, routineId: string, prompt: string, agentId?: string): Promise<{ writeOccurred: boolean }>;
@@ -289,6 +291,7 @@ export class Scheduler {
   private readonly retryChains = new Map<string, Promise<unknown>>();
   /** H2：并发 webhook 触发串行链（per bot/routine）。 */
   private readonly runNowChains = new Map<string, Promise<unknown>>();
+  private readonly manualTriggerChains = new Map<string, Promise<unknown>>();
 
   /** F04：run 终态落日志（失败不阻塞调度）。 */
   private async logRun(rec: RunRecord, _now: Date): Promise<void> {
@@ -467,6 +470,36 @@ export class Scheduler {
     const report: TickReport = { ...IDLE_REPORT };
     await this.runCycle(ref, now, `webhook:${crypto.randomUUID()}`, st, report, event);
     return report.skipped > 0 ? { ok: true, triggered: false, reason: "agent-busy" } : { ok: true, triggered: true };
+  }
+
+  /** 用户手动「立即运行一次」：允许时间型例行与 rt.enabled=false 的例行试跑，走同一 runCycle/beforeRun/熔断闭环。
+   * 不消费槽位（保留 lastSlotKey），避免覆盖后下一轮 tick 误把当日槽位再跑一遍；F05 关闭(paused)/熔断闩/运行中拒绝。 */
+  async triggerManual(botId: string, routineId: string): Promise<{ ok: boolean; triggered: boolean; reason: string | null }> {
+    const key = `${botId}/${routineId}`;
+    const prev = this.manualTriggerChains.get(key) ?? Promise.resolve();
+    const next = prev.then(() => this.triggerManualOnce(botId, routineId), () => this.triggerManualOnce(botId, routineId));
+    this.manualTriggerChains.set(key, next.then(() => undefined, () => undefined));
+    return next;
+  }
+
+  private async triggerManualOnce(botId: string, routineId: string): Promise<{ ok: boolean; triggered: boolean; reason: string | null }> {
+    const ref = this.deps.findRoutine
+      ? await this.deps.findRoutine(botId, routineId)
+      : (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId) ?? null;
+    if (!ref) return { ok: false, triggered: false, reason: "not-found" };
+    if (ref.paused) return { ok: false, triggered: false, reason: "f05-off" };
+    const now = this.deps.now();
+    const st = await readJson<PersistedState>(this.statePath(botId, routineId));
+    if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) {
+      return { ok: false, triggered: false, reason: "circuit-open" };
+    }
+    if (st?.state === "running" || (await this.deps.isRunning(botId, routineId))) {
+      return { ok: false, triggered: false, reason: "agent-busy" };
+    }
+    const report: TickReport = { ...IDLE_REPORT };
+    const slotKey = st?.lastSlotKey ?? `manual:${crypto.randomUUID()}`;
+    await this.runCycle(ref, now, slotKey, st, report);
+    return report.skipped > 0 ? { ok: true, triggered: false, reason: "agent-busy" } : { ok: true, triggered: true, reason: null };
   }
 
   private async runTick(now: Date): Promise<TickReport> {

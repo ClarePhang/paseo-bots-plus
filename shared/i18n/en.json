@@ -835,5 +835,11 @@
   "srvErr.E_F34_OFF": "Nightmare postmortem (F34) is disabled; enable F34 to run postmortems",
   "srvErr.E_NIGHTMARE_NO_MODEL": "Bot {id} has no model configured, so a postmortem cannot run",
   "srvErr.E_F26_OFF": "Dream (F26) is disabled by default; enable it manually to run memory consolidation",
-  "srvErr.E_F08_OFF": "Approval cards (F08) are disabled; enable F08 to manage approval proposals"
+  "srvErr.E_F08_OFF": "Approval cards (F08) are disabled; enable F08 to manage approval proposals",
+  "runs.trigger.action": "Run now",
+  "runs.trigger.started": "Routine run started",
+  "runs.trigger.busy": "This bot is busy with another task; run skipped",
+  "runs.trigger.notFound": "Routine not found (it may have been removed)",
+  "runs.trigger.f05Off": "Routines (F05) are disabled; enable them to run",
+  "runs.trigger.circuit": "Circuit breaker is open; resolve repeated failures first or try again later"
 }

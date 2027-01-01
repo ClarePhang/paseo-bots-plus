@@ -152,6 +152,12 @@ export const routinesRetryRpc = defineRpc({
   output: z.object({ ok: z.boolean(), reason: z.string().nullable() }),
 });
 
+export const routinesTriggerRpc = defineRpc({
+  name: "routines.trigger",
+  input: z.object({ botId: z.string().regex(SAFE_ID), routineId: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ ok: z.boolean(), triggered: z.boolean(), reason: z.string().nullable() }),
+});
+
 export const runsTailRpc = defineRpc({
   name: "runs.tail",
   input: z.object({ botId: z.string(), routineId: z.string(), limit: z.number().int().min(1).max(100).default(20) }),

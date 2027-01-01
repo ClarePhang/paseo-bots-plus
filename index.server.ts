@@ -798,6 +798,33 @@ export default function contribute(server: PluginServerContext) {
     return out;
   };
   const scheduler = new Scheduler({
+    findRoutine: async (botId, routineId) => {
+      const host = await hostFlags();
+      const row = await getBot(registryDir, botId, host);
+      if (!row || row.bot.archived) return null;
+      const rt = row.bot.routines.find((r) => r.id === routineId);
+      if (!rt) return null;
+      const f05 = computeFlags(row.bot.flags, host).find((f) => f.id === "F05")?.effective ?? true;
+      const f18 = computeFlags(row.bot.flags, host).find((f) => f.id === "F18")?.effective ?? true;
+      return {
+        botId: row.bot.id,
+        botName: row.bot.name,
+        agentId: row.bot.routineChatId ?? row.bot.primaryChatId ?? null,
+        paused: !f05,
+        f18,
+        routine: {
+          id: rt.id,
+          name: rt.name,
+          prompt: rt.prompt,
+          schedule: rt.schedule as unknown,
+          enabled: rt.enabled,
+          notifyOnSuccess: rt.notifyOnSuccess,
+          deliveryMode: rt.deliveryMode,
+          circuitBreaker: rt.circuitBreaker,
+          lease: rt.lease,
+        },
+      };
+    },
     beforeRun: async (ref) => {
       const conn = await sharedConnection();
       const fresh = ref.routine.deliveryMode === "fresh";

@@ -1492,3 +1492,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：技能库从「单文件 SKILL.md」升级为「SKILL.md + 目录内脚本/文档资源」全量入评审门（`skills/<id>/files/` 存储；`resources` 清单 sha + `reviewedResourcesSha` 评审基线；review/enable/materialize/listSkillsDetailed 四处同口径字节级核验；物化 `.bots-plus.json` 支持资源哈希清单，清理只删哈希未变的自写文件并自底向上清 rmdir）。导入采集排除隐藏文件/symlink/node_modules，限 24 文件/单 256KB/总 2MB。单测抓到并修复 `listSkillsDetailed` 只比清单 sha 不比磁盘字节的假阳性 reviewCurrent。
 - 踩坑：汇总 `library.json` 与单条 `meta.json` 双写——测试篡改清单只改 meta.json 不触发 listSkills 路径；测试要改真实读源（本例两者都改）。非 UTF-8 二进制资源哈希必须直接 sha Buffer（不可 toString("utf8") 再 hash）。
 - 验证：589 tests（+4）、paseo-im 双 tsc 0（skillEntrySchema 加 default 字段）、i18n 837 键、LD-4 47 RPC、脱敏 0；reload running；真实拉取 anthropics/skills/pdf 带 11 个附属文件（仅临时目录）。
+
+## 例行手动「立即运行一次」（2026-01-02）
+- 落地：`Scheduler.triggerManual` 复用 runCycle 闭环（新增 `findRoutine` 支持 rt.enabled=false 试跑），**slotKey 保留 lastSlotKey** 防覆盖后 tick 重开槽位；新 RPC `routines.trigger`（48 法，LD-4 行/README/OVERVIEW/paseo-im 双侧同步）；UI 例行行 kebab 菜单首项 + 运行历史头部按钮双入口；reason 码映射本地化 toast。
+- 踩坑：①手动 run 完成后立刻调 `tick()` 时若 turn 未结束 state 仍 `running`，tick 按单飞设计跳过（triggered=0、skipped>=1）——测试需先分清「未结束不并发」与「完成后槽位未被吞」两个阶段断言；②例行行菜单项未写 icon（宿主图标表无 Play 映射时不写 icon 字段即可）。
+- 验证：594 tests（+5）、双 tsc 0、paseo-im 双 tsc 0、i18n 843 键、LD-4 48 RPC、脱敏 0；reload running；实机临时例行只展开菜单未触发（零模型调用），已恢复 `routines=[]`。

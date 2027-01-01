@@ -47,7 +47,7 @@ Bots+（插件 id `bots-plus`）是运行在自有 Paseo 主机上的个人 bot 
 
 ## 权限与安全边界
 
-- 47 个插件 RPC 均沿用 Paseo 默认权限要求（`daemon.manage`），即仅 Owner 可调用。能看到界面的非 Owner 协作者调用 RPC 会被拒绝；审批卡片、修改 bot、触发模型会话均需 Owner 账号。
+- 48 个插件 RPC 均沿用 Paseo 默认权限要求（`daemon.manage`），即仅 Owner 可调用。能看到界面的非 Owner 协作者调用 RPC 会被拒绝；审批卡片、修改 bot、触发模型会话均需 Owner 账号。
 - Bots+ 不会替用户应答 Paseo 宿主工具权限提示，宿主工具权限仍在 Paseo 自身权限流程中处理。
 - 例行与 bot 聊天在 bot 工作区配置的工作目录与工具权限下运行；审批页治理的是插件提案卡，而不是任意宿主工具调用。
 - relay 与 webhook 监听默认关闭，启用属于显式 flag 变更并写入审计。

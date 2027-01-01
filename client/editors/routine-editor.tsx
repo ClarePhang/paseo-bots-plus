@@ -12,10 +12,12 @@
  */
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Modal, SettingsCard, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Modal, SettingsCard, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { Button, InputField, KebabButton, PressableRow, SectionMeta, SheetActions, SheetFooter, StatusBadge, TextAreaField, ui, useMenu } from "../controls/index.ts";
-import { confirmDialog, useHover, type Colors } from "../controls/native.ts";
+import { confirmDialog, errorText, useHover, type Colors } from "../controls/native.ts";
 import { t } from "../../shared/locales.ts";
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { routinesTriggerRpc } from "../../shared/contracts.ts";
 import {
   ROUTINES_MAX,
   blankRoutineDraft,
@@ -35,7 +37,21 @@ import { ChipSelect, CommitError, useCommitRun, type EditorBaseProps } from "./c
 const TIME_PATTERN = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 const WEEKDAYS_ALL = [0, 1, 2, 3, 4, 5, 6];
 
-export function RoutineEditor({ bot, onCommit, colors, onError, disabled: externalDisabled }: EditorBaseProps) {
+export function RoutineEditor({ bot, onCommit, colors, onError, disabled: externalDisabled, client }: EditorBaseProps & { client?: PluginClientContext }) {
+  const toast = useToast();
+  const [runningId, setRunningId] = useState<string | null>(null);
+
+  function runRoutineNow(routine: Routine) {
+    if (!client || runningId || externalDisabled) return;
+    setRunningId(routine.id);
+    client.rpc(routinesTriggerRpc, { botId: bot.id, routineId: routine.id })
+      .then((r) => {
+        if (r.triggered) toast.show(t("runs.trigger.started"), { variant: "success" });
+        else toast.error(t(`runs.trigger.${r.reason === "not-found" ? "notFound" : r.reason === "f05-off" ? "f05Off" : r.reason === "circuit-open" ? "circuit" : "busy"}`));
+      })
+      .catch((e) => toast.error(errorText(e)))
+      .finally(() => setRunningId(null));
+  }
   // U 批（flag-first 门控）：run 早退兜底（F05 由调用方传入）；表单 Save 按钮同步禁用。
   const { run, busy, error, clearError } = useCommitRun(onCommit, onError, externalDisabled);
   const disabled = externalDisabled || busy;
@@ -106,7 +122,7 @@ export function RoutineEditor({ bot, onCommit, colors, onError, disabled: extern
     <SettingsCard>
       {bot.routines.length === 0 ? <View style={{ padding: 16 }}><Text style={{ fontSize: ui(14), color: colors.foregroundMuted }}>{t("routine.empty")}</Text></View> : null}
       {bot.routines.map((routine) => (
-        <RoutineRow key={routine.id} colors={colors} routine={routine} disabled={disabled} onEdit={openEdit} onToggle={toggle} onRemove={remove} />
+        <RoutineRow key={routine.id} colors={colors} routine={routine} disabled={disabled || busy} onEdit={openEdit} onToggle={toggle} onRemove={remove} onRun={client ? runRoutineNow : undefined} />
       ))}
       <View style={{ paddingHorizontal: 16, paddingVertical: 16, gap: 8 }}>
         <CommitError colors={colors} error={error} />
@@ -299,7 +315,7 @@ function WeekdayChip({ colors, option, active, onToggle }: {
 
 // ---------------------------------------------------------------- list row
 
-function RoutineRow({ colors, routine, disabled, onEdit, onToggle, onRemove }: {
+function RoutineRow({ colors, routine, disabled, onEdit, onToggle, onRemove, onRun }: {
   colors: Colors;
   routine: Routine;
   /** flag-first/写入中门控：off 时菜单条目禁用（不出现可点但无响应的项）。 */
@@ -307,6 +323,7 @@ function RoutineRow({ colors, routine, disabled, onEdit, onToggle, onRemove }: {
   onEdit(routine: Routine): void;
   onToggle(routine: Routine): void;
   onRemove(routine: Routine): void;
+  onRun?(routine: Routine): void;
 }) {
   const menu = useMenu();
   return (
@@ -331,6 +348,7 @@ function RoutineRow({ colors, routine, disabled, onEdit, onToggle, onRemove }: {
                 title: t("routine.a11y.menu"),
                 closeLabel: t("editors.menuClose"),
                 entries: [
+                  ...(onRun ? [{ label: t("runs.trigger.action"), disabled: disabled === true, onSelect: () => onRun(routine) }] : []),
                   { label: t("editors.edit"), icon: "Pencil", disabled: disabled === true, onSelect: () => onEdit(routine) },
                   {
                     label: routine.enabled ? t("bots.routine.off") : t("bots.routine.on"),

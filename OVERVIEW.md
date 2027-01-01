@@ -47,7 +47,7 @@ The sidebar entry is one `Bots+` row with a pending-approval badge. The workspac
 
 ## Permissions and safety boundaries
 
-- All 47 plugin RPCs use Paseo's default permission requirement (`daemon.manage`), which is Owner-only. A non-Owner collaborator who can see the plugin interface is denied on RPC calls; approving cards, editing bots, and triggering model sessions require the Owner account.
+- All 48 plugin RPCs use Paseo's default permission requirement (`daemon.manage`), which is Owner-only. A non-Owner collaborator who can see the plugin interface is denied on RPC calls; approving cards, editing bots, and triggering model sessions require the Owner account.
 - Bots+ never answers Paseo host tool-permission prompts on your behalf. Host tool permission stays in Paseo's own permission flow.
 - Routine runs and bot chats execute with the working directory and tool permissions configured for the bot workspace; the approval page governs plugin proposal cards, not arbitrary host tool use.
 - The relay and webhook listener are off by default; enabling them is an explicit flag change recorded in the audit log.

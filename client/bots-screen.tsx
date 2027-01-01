@@ -1815,7 +1815,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
           content: (
             <>
               {!flagOn("F05") ? <FlagOffNote theme={theme} flagId="F05" /> : null}
-              <RoutineEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F05")} />
+              <RoutineEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F05")} client={client} />
               {flagOn("F05") ? (
                 <RunHistorySection theme={theme} client={client} bot={bot} onOpenAgent={canOpenAgent ? (id) => navigation?.openAgent({ agentId: id }) : undefined} />
               ) : null}

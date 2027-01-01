@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Loading, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
-import { routinesRetryRpc, runsTailRpc } from "../shared/contracts.ts";
+import { routinesRetryRpc, routinesTriggerRpc, runsTailRpc } from "../shared/contracts.ts";
 import { t } from "../shared/locales.ts";
 import { Button } from "./controls/index.ts";
 import { errorText } from "./controls/native.ts";
@@ -47,6 +47,7 @@ export function RunHistorySection({ theme, client, bot, onOpenAgent }: {
     routineId !== null ? 10_000 : null,
   );
   const [retrying, setRetrying] = useState(false);
+  const [triggering, setTriggering] = useState(false);
 
   if (bot.routines.length === 0 || !routineId) return null;
   const list = runs.data?.runs ?? [];
@@ -69,10 +70,52 @@ export function RunHistorySection({ theme, client, bot, onOpenAgent }: {
     }
   }
 
+  function reasonText(reason: string | null): string {
+    switch (reason) {
+      case "not-found": return t("runs.trigger.notFound");
+      case "f05-off": return t("runs.trigger.f05Off");
+      case "circuit-open": return t("runs.trigger.circuit");
+      case "agent-busy": return t("runs.trigger.busy");
+      default: return reason ?? t("runs.retry.unavailable");
+    }
+  }
+
+  async function triggerNow() {
+    if (!routineId || triggering || retrying) return;
+    setTriggering(true);
+    try {
+      const r = await client.rpc(routinesTriggerRpc, { botId: bot.id, routineId });
+      if (r.triggered) {
+        toast.show(t("runs.trigger.started"), { variant: "success" });
+        runs.refresh();
+      } else if (r.ok && r.reason === "agent-busy") {
+        toast.error(reasonText("agent-busy"));
+      } else {
+        toast.error(reasonText(r.reason));
+      }
+      runs.refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setTriggering(false);
+    }
+  }
+
   return (
     <SettingsCard>
       <View style={{ padding: 14, gap: 10 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{t("runs.history.title")}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{t("runs.history.title")}</Text>
+          <Button
+            colors={theme.colors}
+            size="xs"
+            variant="outline"
+            label={t("runs.trigger.action")}
+            loading={triggering}
+            disabled={triggering || retrying}
+            onPress={() => void triggerNow()}
+          />
+        </View>
         {bot.routines.length > 1 ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {bot.routines.map((rt) => (

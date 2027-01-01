@@ -835,5 +835,11 @@
   "srvErr.E_F34_OFF": "F34 未启用：nightmare 复盘 fail-closed（开启后重试）",
   "srvErr.E_NIGHTMARE_NO_MODEL": "bot {id} 缺少模型，无法复盘",
   "srvErr.E_F26_OFF": "F26 未启用（dream 默认关，手动开验证）",
-  "srvErr.E_F08_OFF": "F08 未启用：提案卡面 fail-closed（开启后重试）"
+  "srvErr.E_F08_OFF": "F08 未启用：提案卡面 fail-closed（开启后重试）",
+  "runs.trigger.action": "立即运行",
+  "runs.trigger.started": "已开始本次例行运行",
+  "runs.trigger.busy": "该 bot 正在执行其他任务，本次已跳过",
+  "runs.trigger.notFound": "未找到该例行（可能已删除）",
+  "runs.trigger.f05Off": "例行功能（F05）未启用，无法运行",
+  "runs.trigger.circuit": "熔断保护已触发，请先处理连续失败原因或稍后再试"
 }
