@@ -1452,3 +1452,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：`shared/flags.ts` 移除 6 个从未接入运行时的占位 def（F22/F27/F28/F29/F30/F32）与 `UNIMPLEMENTED_FLAGS`（34→28）；`doctor.run` 的 `unimplementedFlags` 恒 `[]`（契约保留）；全局/详情 Flags 页移除「路线图预览」卡与确认弹窗占位提示；访问控制移除 `cwd`/`apps` 死字段编辑面（schema/导入导出保留存储）；`fieldGateNote` 去掉未实现分支；新增 `docs/roadmap.md` 承接 6 个方向的重启前置与其他候选；`docs/flags.md` 矩阵 34→28 并清除退役 id 全部引用（LD-2 同源通过）；README/OVERVIEW 双语、`docs/README.md`、CHANGELOG 同步；i18n 移除 28 个失效键（802 键）。
 - 兼容性：历史 bot/配置 JSON 残留 `flags` key（如 `F22: true`）由 `computeFlags` 按在册 def 解析自然忽略（`tests/flag-engine.test.ts` 断言）；`bots.apps/cwd/voice` 存储字段保留。
 - 验证：全量 **571 tests**、双 tsconfig 0、i18n **802 键**、LD-1 **28 flags**/LD-2 matrix==code/LD-3 28 edges/LD-4 46 RPC/LD-5 PASS、脱敏 0；生产 reload running；无头只读实机验收通过（临时 profile，`bot_test_1.json` sha256 前后一致）：设置中心 Flags 页无「路线图预览」卡且环形分区计数正确、访问控制分区无「上游兼容与未接入字段」卡（`pageerror=0`，截图存 `plugin-data/bots-plus/ui-review-d1a/`）。踩坑：screenMode 设置页下点侧栏 `Bots+` 偶发不切屏，需重试点击回工作台后再进 bot 详情。
+
+## R1 隔离 PASEO_HOME 全新安装演练（2027-01-01）
+- 方法：`$HOME/paseo-r1-drill` 独立 daemon home + `config.json` 仅投影 `$schema`/`version`/`daemon`（listen 改 `127.0.0.1:6799` 与真实 0.0.0.0:6767 隔离）→ `paseo daemon run --home` 前台起 daemon → `paseo plugin add git:ClarePhang/paseo-bots-plus --ref main`（真实 GitHub 安装路径）→ `paseo plugin ls` 验证。
+- 结果：安装 pin 在当次 `origin/main` HEAD、无 build 准备步骤；`pluginsEnabled: true` 缺省时插件全局禁用（STATUS=disabled、reload 报 "Plugins are globally disabled"）——补该键并 `daemon restart` 后 bots-plus **running**；演练后 `daemon stop` + 删除 drill home，真实 `~/.paseo/config.json` sha256 前后一致。
+- 踩坑：全新 home 的 `git` 源安装落盘形态是 `plugins[source]=directory`（checkout 目录），需要 `daemon restart`（非 reload）才能让新插件被 worker 加载；`pgrep -f` 会匹配自身 shell 命令行，判残留进程用 `ps + grep -v grep`。
