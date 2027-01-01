@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -120,24 +120,25 @@ test("本地规则解析跳过 _ 前缀元数据键，识别通用组-only 与�
   }
 });
 
-test(".githooks/commit-msg 子进程：干净文本 0 退出、路径敏感文本非零退出，且不受 cwd 影响", () => {
+test(".githooks/commit-msg 子进程：本地规则缺失 fail-closed、有规则时干净文本 0/敏感非零，且不受 cwd 影响", () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "commit-msg-test-"));
   try {
+    // 复制钩子与脚本到临时伪仓根，使规则文件路径指向 tmp 内，不依赖宿主机是否配置本地规则。
+    mkdirSync(path.join(tmp, ".githooks"), { recursive: true });
+    mkdirSync(path.join(tmp, "scripts"), { recursive: true });
+    copyFileSync(path.join(repoRoot, ".githooks/commit-msg"), path.join(tmp, ".githooks/commit-msg"));
+    copyFileSync(path.join(repoRoot, "scripts/check-redaction.mjs"), path.join(tmp, "scripts/check-redaction.mjs"));
     const cleanFile = path.join(tmp, "clean.txt");
     const badFile = path.join(tmp, "bad.txt");
     writeFileSync(cleanFile, "feat: clean subject\n\nbody details\n");
     writeFileSync(badFile, `fix: leak ${HOME_PATH_SAMPLE}\n`);
-    const hook = path.join(repoRoot, ".githooks/commit-msg");
-    const run = (file: string, cwd: string) => {
-      try {
-        execFileSync(process.execPath, [hook, file], { cwd, stdio: "pipe" });
-        return 0;
-      } catch (err) {
-        return (err as { status?: number }).status ?? 1;
-      }
-    };
-    assert.equal(run(cleanFile, repoRoot), 0);
-    assert.notEqual(run(badFile, repoRoot), 0);
+    const hook = path.join(tmp, ".githooks/commit-msg");
+    const run = (file: string, cwd: string) => spawnSync(process.execPath, [hook, file], { cwd, stdio: "pipe" }).status ?? 1;
+    assert.notEqual(run(cleanFile, tmp), 0, "本地规则文件缺失时 commit-msg 必须 fail-closed（AGENTS §3）");
+
+    writeFileSync(path.join(tmp, ".redaction-identity-rules.json"), readFileSync(path.join(repoRoot, ".redaction-identity-rules.example.json")));
+    assert.equal(run(cleanFile, tmp), 0);
+    assert.notEqual(run(badFile, tmp), 0);
     assert.equal(run(cleanFile, os.tmpdir()), 0, "从其他 cwd 调用仍能定位脚本与本地规则");
     assert.notEqual(run(badFile, os.tmpdir()), 0);
   } finally {
