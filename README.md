@@ -100,7 +100,7 @@ node scripts/check-redaction.mjs  # secret/path/identity redaction scan
 paseo plugin install "$PWD" && paseo plugin reload bots-plus   # local dev loop
 ```
 
-Architecture and behavior contracts are in [`docs/design.md`](docs/design.md) (RPC surface anchored at **46 RPCs** — LD-4). `docs/research/` and `docs/history/execution.md` are historical R&D records, not user documentation. Agent and contributor rules live in [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Architecture and behavior contracts are in [`docs/design.md`](docs/design.md) (RPC surface anchored at **47 RPCs** — LD-4). `docs/research/` and `docs/history/execution.md` are historical R&D records, not user documentation. Agent and contributor rules live in [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 

@@ -444,6 +444,21 @@ export const librarySkillsAddRpc = defineRpc({
   output: z.object({ skill: skillEntrySchema }),
 });
 
+export const librarySkillsImportRpc = defineRpc({
+  name: "library.skills.import",
+  input: z
+    .object({
+      source: z.string().min(1).max(2048),
+      selected: z.array(skillIdSchema).max(30).optional(),
+    })
+    .strict(),
+  output: z.object({
+    imported: z.array(skillEntrySchema),
+    skipped: z.array(z.object({ id: z.string(), reason: z.string() })),
+    revision: z.string().nullable(),
+  }),
+});
+
 export const librarySkillsReviewRpc = defineRpc({
   name: "library.skills.review",
   input: z.object({ id: skillIdSchema }).strict(),

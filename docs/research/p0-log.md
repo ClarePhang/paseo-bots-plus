@@ -1472,3 +1472,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：index.server.ts 1595→1006 行；46 个 handler 迁 server/rpc/ 九模块（bots/teams/routines/flags/library/memory/dream/approvals/system），共享闭包显式化为 `RpcHandlerDeps`（context.ts）；纯移动，契约/审计/调度语义零变更。F3 诊断时缓做的拆分在功能收口（D4/D3/D2/D1-A）后落地。
 - 经验：拆法=「装配面留 index、handler 迁模块」，避免把相互依赖的 relay/scheduler/approvals 构造拆散（它们的顺序耦合是真实语义）；deps 里只需 handler 实际用到的闭包，`void settings` 这类保活引用也走 deps 显式化。两处源码锚测试（flags.set F11 锚、capture 接线锚）随迁并补 index 负向断言。
 - 验证：575 tests（锚测试更新后全绿）、双 tsconfig 0、i18n 805 键、LD-1..5 PASS（46 RPC）、脱敏 0；生产 reload running；npm run e2e 全链路通过。
+
+## C2 技能来源 URL 导入（2027-01-01，Q65 A）
+- 落地：新增 `library.skills.import`（46→47 RPC，LD-4 全集行、README/OVERVIEW 计数与网络披露同步；paseo-im 双 tsconfig 0 错）。`server/skill-import.ts` 严格 URL 白名单（github/skills.sh https）+ 加固 git 浅拉（空 gitconfig/hooks、禁 credential helper/ext/file 协议、超时、finally 删临时目录）+ realpath 包含校验 + O_NOFOLLOW 有界读 + 自写 frontmatter 解析（服务端不引 `yaml`）。导入走 `addSkill(origin:"import")` → pending 未评审草稿 + scanHits，须 review+enable 才注入；重复跳过、审计双行。UI 在技能库加 outline「从 URL 导入」次按钮与默认折叠卡。
+- 边界与踩坑：单文件 SKILL.md 导入不含附带脚本资源（已在 UI/OVERVIEW 明示）；`parseSkillSource` 的 `blob/.../SKILL.md` 路径会去掉文件名取目录；placeholder 不能含中文（check-i18n 未翻译文案门禁），格式示例放 hint。
+- 验证：581 tests（+6）、本仓+paseo-im 双 typecheck、i18n 812 键、LD-1..5（LD-4 47 RPC）、脱敏 0；真实 git 拉取 skills.sh/anthropics/skills/pdf 到临时目录实测成功（未落用户库）；reload running；无头只读 UI 冒烟通过（pageerror=0，截图 `plugin-data/bots-plus/ui-review-c2/`）。

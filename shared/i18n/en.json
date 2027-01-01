@@ -803,5 +803,12 @@
   "routine.delivery.hint": "Off by default: reuse the routine chat. When enabled, each run opens a fresh routine chat and archives it after the run ends, preventing long-running context growth and token bloat.",
   "owner.gate.title": "Owner permission required",
   "owner.gate.body": "All Bots+ capabilities (bots, teams, routines, approvals, memory and diagnostics) go through daemon-management RPCs, which the host restricts to the Owner role by default. This account is a collaborator, so the plugin cannot be used here.",
-  "owner.gate.hint": "Ask the Owner to adjust permissions, or open Bots+ with an Owner account."
+  "owner.gate.hint": "Ask the Owner to adjust permissions, or open Bots+ with an Owner account.",
+  "library.import.toggle": "Import from URL",
+  "library.import.source": "Source URL",
+  "library.import.source.hint": "Supports GitHub repo/tree/blob links or skills.sh/<owner>/<repo>/<name>. Imports land as pending drafts and must be reviewed and enabled before use; only the SKILL.md body is imported, not bundled scripts.",
+  "library.import.action": "Fetch and import",
+  "library.import.done": "Imported {count} skill(s) pending review (review then enable)",
+  "library.import.skipped": "Skipped {count}: {detail}",
+  "library.toast.imported": "Skills imported for review"
 }

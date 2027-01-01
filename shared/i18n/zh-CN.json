@@ -803,5 +803,12 @@
   "routine.delivery.hint": "默认关闭：复用例行聊天。开启后每次运行创建新的例行聊天并在运行结束后归档，避免长期运行上下文累积与 token 膨胀。",
   "owner.gate.title": "需要 Owner 权限",
   "owner.gate.body": "Bots+ 的全部能力（bot、团队、例行、审批、记忆与诊断）都通过 daemon 管理 RPC 提供，宿主默认仅 Owner 角色可调用；当前账号是协作者，无法使用本插件。",
-  "owner.gate.hint": "请联系 Owner 调整权限，或改用 Owner 账号打开 Bots+。"
+  "owner.gate.hint": "请联系 Owner 调整权限，或改用 Owner 账号打开 Bots+。",
+  "library.import.toggle": "从 URL 导入",
+  "library.import.source": "来源 URL",
+  "library.import.source.hint": "支持 GitHub 仓库/tree/blob 链接或 skills.sh/<owner>/<repo>/<name>。导入后为待评审草稿，须评审并启用才生效；仅导入 SKILL.md 正文，不附带脚本资源。",
+  "library.import.action": "拉取并导入",
+  "library.import.done": "已导入 {count} 个待评审技能（请逐条评审后启用）",
+  "library.import.skipped": "跳过 {count} 项：{detail}",
+  "library.toast.imported": "已导入技能（待评审启用）"
 }

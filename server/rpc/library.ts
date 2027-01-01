@@ -9,6 +9,7 @@ import {
   libraryMcpSecretSetRpc,
   libraryMcpReviewRpc,
   librarySkillsAddRpc,
+  librarySkillsImportRpc,
   librarySkillsEnableRpc,
   librarySkillsLearnRpc,
   librarySkillsListRpc,
@@ -19,6 +20,8 @@ import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled, setMcpTool
 import { configuredSecretKeys, maskSecretValues } from "../mcp-secrets.ts";
 import { probeMcpTools } from "../mcp-probe.ts";
 import { listBots } from "../registry.ts";
+import { appendAudit } from "../audit.ts";
+import { fetchSkillSource } from "../skill-import.ts";
 import type { RpcHandlerDeps } from "./context.ts";
 
 const requireFlag = (on: boolean, id: string) => {
@@ -53,6 +56,44 @@ export function registerLibraryRpc(server: PluginServerContext, deps: RpcHandler
       return { skill };
     });
   });
+  // C2：技能来源导入——绝不免审：addSkill 落库即 enabled=false/reviewedSha=null，须 review+enable 后才可注入。
+  server.handle(librarySkillsImportRpc, async ({ source, selected }) => {
+    requireFlag(await deps.f12On(), "F12");
+    await appendAudit(deps.auditDir, { ts: new Date().toISOString(), actor: "user", action: "library.skills.fetch", phase: "intent", payload: { source, selected: selected ?? null } });
+    const fetched = await fetchSkillSource(source);
+    const wanted = selected && selected.length > 0 ? new Set(selected) : null;
+    const skipped = [...fetched.skipped];
+    const imported = [];
+    const existing = new Set((await listSkills(libraryDir)).map((e) => e.id));
+    for (const c of fetched.candidates) {
+      if (wanted && !wanted.has(c.id)) continue;
+      if (existing.has(c.id)) {
+        skipped.push({ id: c.id, reason: "技能 id 已存在，未覆盖" });
+        continue;
+      }
+      try {
+        const entry = await auditMutation("library.skills.import", { id: c.id, source, revision: fetched.revision }, async () =>
+          addSkill(libraryDir, { id: c.id, title: c.id, description: c.description, body: c.body, origin: "import" }));
+        imported.push(entry);
+        existing.add(c.id);
+      } catch (error) {
+        skipped.push({ id: c.id, reason: error instanceof Error ? error.message.slice(0, 160) : "导入失败" });
+      }
+    }
+    if (wanted) {
+      const foundIds = new Set(fetched.candidates.map((c) => c.id));
+      for (const id of wanted) if (!foundIds.has(id)) skipped.push({ id, reason: "来源中未发现该技能" });
+    }
+    await appendAudit(deps.auditDir, {
+      ts: new Date().toISOString(),
+      actor: "user",
+      action: "library.skills.fetch",
+      phase: "result",
+      payload: { source, ok: true, importedCount: imported.length, skippedCount: skipped.length, revision: fetched.revision },
+    });
+    return { imported, skipped, revision: fetched.revision };
+  });
+
   server.handle(librarySkillsLearnRpc, async ({ botId, title, description, body }) => {
     requireFlag(await deps.f14On(), "F14");
     return auditMutation("library.skills.learn", { botId, title }, async () => ({

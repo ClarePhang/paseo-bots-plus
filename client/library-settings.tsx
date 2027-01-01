@@ -14,6 +14,7 @@ import {
   libraryMcpReviewRpc,
   libraryMcpSecretSetRpc,
   librarySkillsEnableRpc,
+  librarySkillsImportRpc,
   librarySkillsAddRpc,
   librarySkillsListRpc,
   librarySkillsReviewRpc,
@@ -187,6 +188,9 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [libTab, setLibTab] = useState<"skills" | "mcp">("skills");
   const [skillFormOpen, setSkillFormOpen] = useState(false);
+  const [skillImportOpen, setSkillImportOpen] = useState(false);
+  const [importUrl, setImportUrl] = useState("");
+  const [importSummary, setImportSummary] = useState<string | null>(null);
   const [mcpFormOpen, setMcpFormOpen] = useState(false);
   const toast = useToast();
 
@@ -222,6 +226,26 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
     if (ok) {
       setSkillDraft({ id: "", title: "", description: "", body: "" }); // 失败保留草稿
       setEpoch((e) => e + 1);
+    }
+  }
+
+  async function importSkillsFromUrl() {
+    const source = importUrl.trim();
+    if (busy || !source) return;
+    setBusy("import-skill");
+    try {
+      const r = await client.rpc(librarySkillsImportRpc, { source });
+      const parts = [fmt(t("library.import.done"), { count: r.imported.length })];
+      if (r.skipped.length > 0) {
+        parts.push(fmt(t("library.import.skipped"), { count: r.skipped.length, detail: r.skipped.slice(0, 4).map((s) => `${s.id}: ${s.reason}`).join("；") }));
+      }
+      setImportSummary(parts.join("\n"));
+      toast.show(t("library.toast.imported"), { variant: "success" });
+      skills.refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -281,7 +305,10 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
 
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 }}>
             <Text style={small}>{`${t("library.tab.skills")} (${(skills.data?.skills ?? []).length})`}</Text>
-            <Button colors={theme.colors} size="sm" variant={skillFormOpen ? "secondary" : "default"} icon="Plus" label={t("library.add.title")} onPress={() => setSkillFormOpen((v) => !v)} />
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              <Button colors={theme.colors} size="sm" variant={skillImportOpen ? "secondary" : "outline"} label={t("library.import.toggle")} onPress={() => setSkillImportOpen((v) => !v)} />
+              <Button colors={theme.colors} size="sm" variant={skillFormOpen ? "secondary" : "default"} icon="Plus" label={t("library.add.title")} onPress={() => setSkillFormOpen((v) => !v)} />
+            </View>
           </View>
           <SettingsCard>
             {skills.loading ? <Loading /> : null}
@@ -380,6 +407,33 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
               </SheetActions>
             </View>
           </SettingsCard>
+          ) : null}
+          {skillImportOpen ? (
+            <SettingsCard>
+              <View style={{ paddingBottom: 12, gap: 8 }}>
+                <InputField
+                  colors={theme.colors}
+                  label={t("library.import.source")}
+                  hint={t("library.import.source.hint")}
+                  placeholder="https://github.com/<owner>/<repo>/tree/main/<dir>"
+                  initialValue={importUrl}
+                  monospace
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChangeText={(v: string) => setImportUrl(v)}
+                />
+                {importSummary ? <Text style={small}>{importSummary}</Text> : null}
+                <SheetActions>
+                  <Button
+                    colors={theme.colors}
+                    label={t("library.import.action")}
+                    loading={busy === "import-skill"}
+                    disabled={busy !== null || importUrl.trim().length === 0}
+                    onPress={() => void importSkillsFromUrl()}
+                  />
+                </SheetActions>
+              </View>
+            </SettingsCard>
           ) : null}
           </View>
         </SettingsSection>
