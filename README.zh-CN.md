@@ -47,7 +47,7 @@
 
 ```sh
 # 从 Git 安装（建议加 --ref 锁定 release tag）
-paseo plugin add git:ClarePhang/paseo-bots-plus --ref v0.1.0-rc.2
+paseo plugin add git:ClarePhang/paseo-bots-plus --ref v0.1.0-rc.3
 
 # 或跟随 main 分支最新代码
 paseo plugin add git:ClarePhang/paseo-bots-plus

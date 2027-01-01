@@ -48,7 +48,7 @@ If you already use `paseo-bots`, you can import compatible bot definitions into 
 
 ```sh
 # Install from Git (use a release tag to pin a version)
-paseo plugin add git:ClarePhang/paseo-bots-plus --ref v0.1.0-rc.2
+paseo plugin add git:ClarePhang/paseo-bots-plus --ref v0.1.0-rc.3
 
 # Or pin to the default branch
 paseo plugin add git:ClarePhang/paseo-bots-plus

@@ -2,7 +2,9 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本遵循语义化版本（预发布阶段）。
 
-## [Unreleased]
+## [0.1.0-rc.3] - 2027-01-01
+
+> 预发布版本（pre-release）：面向早期试用与反馈，API 与配置格式在 0.1.0 正式版前仍可能调整。
 
 ### Added
 
