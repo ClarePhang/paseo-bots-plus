@@ -774,7 +774,7 @@ $BOTS_PLUS_DIR/
 - **物化与清理**：`.bots-plus.json` 清单值升级 `{ sha, resources: { [rel]: sha } }`（读取兼容旧字符串形态）。写入时复制 `SKILL.md` + 全部登记资源；失效/停用技能清理附属文件时只删「磁盘 sha 仍等于上次写入」的文件（用户改过保留），并自底向上 `rmdir` 空目录。
 - **文案与测试**：`library.import.source.hint` 双语更新为多文件+全量评审语义；新增 `tests/skill-resources.test.ts` 4 例（路径安全真值表、全链路字节级物化/篡改撤下/拒审/disable 清理、篡改清单哈希拦截、mock 资源采集+fetchSkillSource+契约解析）→ 全量 **589 tests**、双 tsconfig 0、i18n 837 键、LD-1..5 PASS（47 RPC）、脱敏 0；生产 reload `running`；真实拉取 `skills.sh/anthropics/skills/pdf` 实测返回 11 个附属资源文件（临时目录已清理，未落用户库）。
 
-### 3.38 例行手动「立即运行一次」（2026-01-02）
+### 3.38 例行手动「立即运行一次」（2027-01-01）
 
 - **需求缺口**：此前时间型例行只能等到点或 HTTP webhook，手动入口只有 interrupted 重试（`routines.retry`）；`Scheduler.runNow` 内部已有但被限定仅 webhook schedule。
 - **调度语义（`Scheduler.triggerManual` + `findRoutine`）**：走同一 `runCycle` / `beforeRun`（含 D2 fresh 会话模式与未初始化 provision 补齐）/ `dispatch` 单飞闭环。`findRoutine` 让 `rt.enabled=false`（停用自动排程）的例行也能手动试跑（`rt.enabled=false` 仅停自动排程，不禁试跑）；**不消费槽位**——slotKey 取 `st?.lastSlotKey`（无历史则 `manual:<uuid>` 非时间槽格式），因此不会覆盖吞掉尚未触发的当日槽位，也不会重开已消费槽位（运行中 `tick` 由原有 `running` 单飞跳过）。拒绝情形返回结构化 `reason`：`not-found`（或 bot 不存在走 `E_BOT_NOT_FOUND`）/ `f05-off`（F05 关/ paused）/ `circuit-open`（熔断停用闩未清）/ `agent-busy`（运行中或单飞跳过）。per-key `manualTriggerChains` 串行链防双击并发覆盖；handler 经 `auditMutation("routines.trigger", ...)` 先 intent 后 result 双行审计。
