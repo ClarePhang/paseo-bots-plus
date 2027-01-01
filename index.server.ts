@@ -53,49 +53,52 @@ import {
   teamsUpdateRpc,
   usageWeeklyRpc,
 } from "./shared/contracts.ts";
-import { FLAGS, FLAG_BY_ID } from "./shared/flags.ts";
+import { FLAGS } from "./shared/flags.ts";
 import { auditDir, dataRoot, registryDir, runsDir, journalDir, usageDir, secretsDir, observatoryExportFile, paseoImTargetsFile, workspaceDir, relayStateFile } from "./server/paths.ts";
-import { memoryPaths , syncDiskMemoryJournal, listJournalSummaries, undoMemoryEntry, memorySha256} from "./server/memory.ts";
-import { runDream, applyDream, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "./server/dream.ts";
+import { memoryPaths, syncDiskMemoryJournal } from "./server/memory.ts";
+import { applyDream, dreamMemoryPort } from "./server/dream.ts";
 import { ObservatoryBridge } from "./server/bridges/observatory.ts";
 import { PaseoImBridge } from "./server/bridges/paseo-im.ts";
 import { WebhookServer, fileSecretsStore } from "./server/webhook.ts";
-import { appendAudit, tailLines } from "./server/audit.ts";
+import { appendAudit } from "./server/audit.ts";
 import { readJson } from "./server/storage.ts";
 import { computeFlags, recordUsage } from "./server/flag-engine.ts";
-import { archiveBot, createBot, deleteBotForRollback, getBot, listBots, updateBot } from "./server/registry.ts";
-import { archiveTeam, createTeam, readTeams, readTeamsSafe, teamOfBot, updateTeam } from "./server/teams.ts";
-import { captureBotSnapshot, historyDir } from "./server/history.ts";
-import { exportUpstream, importUpstream } from "./server/compat.ts";
-import { collectDoctor } from "./server/doctor.ts";
-import { collectDaemonExposure } from "./server/daemon-exposure.ts";
+import { getBot, listBots, updateBot } from "./server/registry.ts";
+import { readTeamsSafe, teamOfBot } from "./server/teams.ts";
+import { historyDir } from "./server/history.ts";
 import { buildRoutineSuccessNotification } from "./server/routine-notify.ts";
-import { loadHostFlags, saveHostFlag } from "./server/host-flags.ts";
+import { loadHostFlags } from "./server/host-flags.ts";
 import { sharedConnection, closeSharedConnection } from "./server/daemon-client.ts";
-import { assertModeIdSafe, assertProviderOptionsSafe, knownProvider, resolvePermission } from "./server/policy-gate.ts";
+import { assertModeIdSafe, assertProviderOptionsSafe, resolvePermission } from "./server/policy-gate.ts";
 import { BOT_LABEL, ROUTINE_ID_LABEL, createFreshRoutineChat, provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
 import { notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure } from "./server/outbox.ts";
 import { consumeDecisions, loadNotified, newDecisionsState, persistNotified, recordNotified } from "./server/decisions.ts";
 import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
-import { Scheduler, isWebhookSchedule, tailRuns, type RoutineRef, type RunRecord } from "./server/scheduler.ts";
+import { Scheduler, isWebhookSchedule } from "./server/scheduler.ts";
 import { ApprovalService } from "./server/approvals.ts";
-import { currentWeek, verdict, weeklyStats } from "./server/usage.ts";
-import { addSkill, disableSkill, enableSkill, learnCapture, listSkills, listSkillsDetailed, materializeSkills, reviewSkill } from "./server/library.ts";
-import { parseTeamPack } from "./server/team-pack.ts";
-import { runNightmare } from "./server/nightmare.ts";
-import { listMemoryFiles, readMemoryFile, undoLast, writeMemoryFile } from "./server/memory.ts";
-import { appendChatLog, buildTurnLogSummary, deleteChatLog, listChatLogDays, readChatLog } from "./server/logs.ts";
+import { weeklyStats } from "./server/usage.ts";
+import { materializeSkills } from "./server/library.ts";
+import { appendChatLog, buildTurnLogSummary } from "./server/logs.ts";
 import { redactSecrets } from "./server/logs.ts";
 import { extractLastReplyText, foldRunSummary } from "./server/turn-text.ts";
 import { decideAndApplyApproval } from "./server/approval-coordinator.ts";
-import { addMcp, listMcp, mcpReviewCurrent, reviewMcp, setMcpEnabled, setMcpToolsSnapshot } from "./server/library-mcp.ts";
-import { probeMcpTools } from "./server/mcp-probe.ts";
-import { configuredSecretKeys, maskSecretValues, mcpSecretsStore, type McpSecretNamespaces } from "./server/mcp-secrets.ts";
+import { listMcp } from "./server/library-mcp.ts";
+import { mcpSecretsStore, type McpSecretNamespaces } from "./server/mcp-secrets.ts";
 import { buildLibraryMcpServers, syncBotLibraryMcp, type ChatMcpServerSpec } from "./server/mcp-inject.ts";
 import type { PaseoApi } from "./server/paseo-types.ts";
 import { presetsSettings } from "./shared/settings-presets.ts";
+import { registerBotsRpc } from "./server/rpc/bots.ts";
+import { registerTeamsRpc } from "./server/rpc/teams.ts";
+import { registerRoutinesRpc } from "./server/rpc/routines.ts";
+import { registerFlagsRpc } from "./server/rpc/flags.ts";
+import { registerLibraryRpc } from "./server/rpc/library.ts";
+import { registerMemoryRpc } from "./server/rpc/memory.ts";
+import { registerDreamRpc } from "./server/rpc/dream.ts";
+import { registerApprovalsRpc } from "./server/rpc/approvals.ts";
+import { registerSystemRpc } from "./server/rpc/system.ts";
+import type { RpcHandlerDeps } from "./server/rpc/context.ts";
 import { randomUUID } from "node:crypto";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
@@ -269,34 +272,6 @@ export default function contribute(server: PluginServerContext) {
     } as Record<string, string>;
   };
 
-  server.handle(botsListRpc, async () => {
-    const host = await hostFlags();
-    const rows = await listBots(registryDir, host);
-    const teams = await readTeamsSafe(dataRoot);
-    return {
-      bots: rows.map(({ bot, flags }) => ({
-        id: bot.id,
-        name: bot.name,
-        title: bot.title,
-        archived: bot.archived,
-        avatar: bot.avatar,
-        effectiveFlags: Object.fromEntries(flags.map((f) => [f.id, f.effective])),
-        unmetRequires: Object.fromEntries(flags.filter((f) => f.requiresUnmet.length > 0).map((f) => [f.id, f.requiresUnmet])),
-        source: "registry",
-        team: teamOfBot(teams, bot.id)?.id ?? null,
-      })),
-    };
-  });
-
-  server.handle(botsGetRpc, async ({ id }) => {
-    const host = await hostFlags();
-    const row = await getBot(registryDir, id, host);
-    if (!row) throw new Error(`bot 不存在：${id}`);
-    return {
-      bot: row.bot,
-      effectiveFlags: Object.fromEntries(row.flags.map((f) => [f.id, f.effective])),
-    };
-  });
 
   // ── L2：turn 生命周期——tick 只投递+登记 pending（scheduler 内）；turn.after 转发 scheduler 异步 finalize（advisor 1.4）──
   // turn.before/after 登记（L2 归属：dispatch 记 preTurnId，turn.after 按 turnId 判归属）
@@ -386,101 +361,6 @@ export default function contribute(server: PluginServerContext) {
     );
   });
 
-  server.handle(botsCreateRpc, async ({ bot: input }, context) => {
-    const host = await hostFlags();
-    // server-owned 字段（provision 管辖）不接受客户端写入
-    delete (input as Record<string, unknown>).workspaceId;
-    delete (input as Record<string, unknown>).primaryChatId;
-    delete (input as Record<string, unknown>).routineChatId;
-    const f10 = computeFlags(input.flags ?? {}, host).find((f) => f.id === "F10")?.effective ?? true;
-    // review 复核①：F11 锁死同样约束 bots.create 的 flags 载荷（仅拦显式 false；历史存储值不在此拦）。
-    if ((input.flags ?? {})["F11"] === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
-    const poCheck = assertProviderOptionsSafe(input.provider, input.providerOptions, f10);
-    if (poCheck.strippedKeys.length > 0) {
-      await auditClampRejected({ botId: input.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: input.provider });
-    }
-    try {
-      assertModeIdSafe(input.provider, input.modeId ?? null, f10);
-    } catch (error) {
-      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: input.id, key: "modeId", valueKind: input.modeId ?? "null", provider: input.provider } });
-      throw error;
-    }
-    await auditMutation("bots.create", { botId: input.id }, async () => createBot(registryDir, input));
-    const bot = await getBot(registryDir, input.id, {});
-    if (!bot) throw new Error(`bot 创建后读取失败：${input.id}`);
-    await usageWrite({ flag: "F01", botId: bot.bot.id, event: "metric", value: "create" });
-    // create 即幂等建主聊天（失败不回滚创建，doctor 与详情页「初始化并打开主聊天」可重试）；provision 成败都有审计。
-    try {
-      const provisioned = await provisionForBot(input.id, context.paseo);
-      syncImTargetsSafe("bots.create");
-      return { bot: provisioned.bot, routineChatId: provisioned.routineChatId };
-    } catch (error) {
-      syncImTargetsSafe("bots.create");
-      await appendAudit(auditDir, {
-        ts: new Date().toISOString(),
-        actor: "provision",
-        action: "provision.failed",
-        payload: { botId: input.id, error: String(error) },
-      });
-      return { bot: bot.bot };
-    }
-  });
-
-  server.handle(botsUpdateRpc, async ({ bot: patch, expectedRevision }, context) => {
-    const host = await hostFlags();
-    const current = await getBot(registryDir, patch.id, {});
-    if (!current) throw new Error(`bot 不存在：${patch.id}`);
-    // server-owned 字段不接受客户端写入（provision 管辖）
-    delete (patch as Record<string, unknown>).workspaceId;
-    delete (patch as Record<string, unknown>).primaryChatId;
-    delete (patch as Record<string, unknown>).routineChatId;
-    const mergedFlags = { ...current.bot.flags, ...(patch.flags ?? {}) };
-    // review 复核①：F11 锁死同样约束 bots.update 的 flags patch（仅拦 patch 显式引入的 false；
-    // 历史存储值不拦——否则会让遗留 bot 的所有编辑失败）。
-    if (patch.flags && patch.flags["F11"] === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
-    const f10 = computeFlags(mergedFlags, host).find((f) => f.id === "F10")?.effective ?? true;
-    // M7（2026-11-30 全量审查）：provider 切换时 clamp 基准必须是目标 provider——用旧 provider 校验
-    // 会错误拒绝合法配置（omp→codex 带 approval_policy），也可能放过对旧 provider 危险的值。
-    const targetProvider = patch.provider ?? current.bot.provider;
-    const poCheck = assertProviderOptionsSafe(targetProvider, patch.providerOptions, f10);
-    if (poCheck.strippedKeys.length > 0) {
-      await auditClampRejected({ botId: patch.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: targetProvider });
-    }
-    if ("modeId" in patch) {
-      const mergedModeId = patch.modeId ?? null;
-      try {
-        assertModeIdSafe(targetProvider, mergedModeId, f10);
-      } catch (error) {
-        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: patch.id, key: "modeId", valueKind: mergedModeId ?? "null", provider: targetProvider } });
-        throw error;
-      }
-    }
-    // History 快照（02-design §3.9 ③）：仅 RPC 更新路径计；executor/compat 直调 updateBot 不经过此处。
-    // U 批修正：updateBot **成功之后**才捕获（失败的更新不留快照——快照记录的是 update 前状态，
-    // update 失败则该状态并未被改写，无需版本），且 best-effort——快照故障不得阻断编辑。
-    const bot = await auditMutation("bots.update", { botId: patch.id, revision: expectedRevision }, async () =>
-      updateBot(registryDir, patch, expectedRevision));
-    try {
-      await captureBotSnapshot(historyDir, current.bot, Date.now());
-    } catch (error) {
-      console.warn(`[history] 快照落盘失败（best-effort 跳过）：bot=${patch.id}：${String(error).slice(0, 160)}`);
-    }
-    await usageWrite({ flag: "F01", botId: bot.id, event: "metric", value: "update" });
-    if (patch.mcpServerIds !== undefined) await syncLibraryMcpSafe(context.paseo, bot.id, "bots.update");
-    if (patch.flags && "F12" in patch.flags) {
-      await cleanupF12InactiveSkillsSafe("bot", bot.id, "bots.update.F12").catch((e) =>
-        console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
-      );
-    }
-    syncImTargetsSafe("bots.update");
-    return { bot };
-  });
-
-  server.handle(botsArchiveRpc, async ({ id, archived }) => {
-    const ok = await auditMutation("bots.archive", { botId: id, archived }, async () => archiveBot(registryDir, id, archived));
-    syncImTargetsSafe("bots.archive");
-    return { ok };
-  });
 
   // ── P2b 第二步：decisions 读方 30s 轮询（防线③notified-ref/⑤expiresAt/④去重 → 代批 → receipt）──
   const decisionsTimer = setInterval(() => {
@@ -533,83 +413,8 @@ export default function contribute(server: PluginServerContext) {
   }, 30_000);
   decisionsTimer.unref?.();
 
-  // ── teams.*（F24：团队 CRUD；audit 先于动作；roster 校验在写层 fail-closed）──
-  server.handle(teamsCreateRpc, async ({ team }, context) => {
-    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
-    const created = await auditMutation("teams.create", { teamId: team.id, leadId: team.leadId }, async () => createTeam(dataRoot, team));
-    await usageWrite({ flag: "F24", botId: created.leadId, event: "metric", value: "teams.create" });
-    void context;
-    return { team: created };
-  });
 
-  server.handle(teamsListRpc, async () => {
-    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
-    return { teams: (await readTeams(dataRoot)).teams };
-  });
 
-  server.handle(teamsGetRpc, async ({ id }) => {
-    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
-    const team = (await readTeams(dataRoot)).teams.find((t) => t.id === id);
-    if (!team) throw new Error(`team 不存在：${id}`);
-    return { team };
-  });
-
-  server.handle(teamsUpdateRpc, async ({ team: patch, expectedRevision }) => {
-    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
-    const updated = await auditMutation("teams.update", { teamId: patch.id, revision: expectedRevision }, async () => updateTeam(dataRoot, patch, expectedRevision));
-    return { team: updated };
-  });
-
-  server.handle(teamsArchiveRpc, async ({ id, archived }) => {
-    if (!(await f24On())) throw new Error("F24 未启用：团队面 fail-closed（开启后重试）");
-    const ok = await auditMutation("teams.archive", { teamId: id, archived }, async () => archiveTeam(dataRoot, id, archived));
-    return { ok };
-  });
-
-  // ── routines.status / runs.tail（P3b 前置件：稿二 A/C 数据源；只读零审计面）──
-  // R2 复验补：全字段归一化——runId/state 合法即可保证整包可解析（client output.parseAsync 不再因缺字段 reject）。
-  const projectRun = (s: RunRecord) => ({
-    botId: s.botId,
-    routineId: s.routineId,
-    state: s.state,
-    startedAt: s.startedAt ?? null,
-    endedAt: s.endedAt ?? null,
-    stopReason: s.stopReason ?? null,
-    bridgeStopReason: s.bridgeStopReason ?? null,
-    consecutiveFailures: typeof s.consecutiveFailures === "number" && Number.isFinite(s.consecutiveFailures) ? Math.max(0, Math.floor(s.consecutiveFailures)) : 0,
-    lastFailureSig: s.lastFailureSig ?? null,
-    writeOccurred: s.writeOccurred === true,
-    summary: s.summary ?? null,
-  });
-  const routineAgentMap = async (botId?: string): Promise<Map<string, string | null>> => {
-    const host = await hostFlags();
-    const rows = await listBots(registryDir, host);
-    const map = new Map<string, string | null>();
-    for (const r of rows) {
-      if (botId !== undefined && r.bot.id !== botId) continue;
-      map.set(r.bot.id, r.bot.routineChatId ?? r.bot.primaryChatId ?? null);
-    }
-    return map;
-  };
-
-  server.handle(routinesStatusRpc, async ({ botId }) => {
-    // R3：与 manifest 交集——routine 从 registry 删除后 state 文件仍在，投影面不给已删 routine 永久置顶/盖布。
-    const inventory = await routineInventoryOf();
-    const live = new Set(
-      inventory.flatMap((e) => ("routineId" in e ? [`${e.botId}/${e.routineId}`] : [])),
-    );
-    const rows = (await scheduler.states()).filter(
-      (s) => (botId === null || s.botId === botId) && live.has(`${s.botId}/${s.routineId}`),
-    );
-    const chatMap = await routineAgentMap();
-    return { routines: rows.map((s) => ({ ...projectRun(s), agentId: chatMap.get(s.botId) ?? null })) };
-  });
-
-  server.handle(runsTailRpc, async ({ botId, routineId, limit }) => {
-    const runs = await tailRuns(runsDir, botId, routineId, limit);
-    const chatMap = await routineAgentMap(botId);
-    return { runs: runs.map((r) => ({ ...projectRun(r), runId: r.runId, agentId: r.chatId ?? chatMap.get(botId) ?? null })) };
-  });
 
   // 幂等初始化专属 workspace 与主/例行聊天：per-bot 串行队列防并发撞 revision；每次重读最新 bot。
   const provisionChains = new Map<string, Promise<unknown>>();
@@ -645,22 +450,6 @@ export default function contribute(server: PluginServerContext) {
     });
   };
 
-  // walking skeleton：幂等建主聊天（text 可选：不传 text 仅初始化不发消息）→ 发 prompt。
-  server.handle(botsSendRpc, async ({ botId, text }, context) => {
-    const provisioned = await provisionForBot(botId, context.paseo);
-    if (!text || text.trim().length === 0) {
-      return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
-    }
-    await appendAudit(auditDir, {
-      ts: new Date().toISOString(),
-      actor: "user",
-      action: "bots.send",
-      payload: { botId, primaryChatId: provisioned.primaryChatId },
-    });
-    await sendPrompt(context.paseo, provisioned.primaryChatId, text);
-    await usageWrite({ flag: "F02", botId, event: "triggered", outcome: "ok" });
-    return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
-  });
 
   // F10/F08/F09 执行点：permission.before → resolvePermission（纯函数，policy-gate）→ 审计（先于应答）→ 仅 server 限定白名单命中才自动 allow。
   server.addHook("agent.permission.before", async ({ agent, request }) => {
@@ -798,20 +587,6 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
-  server.handle(flagsListRpc, async ({ botId }) => {
-    const host = await hostFlags();
-    const botFlags = botId ? (await getBot(registryDir, botId, host))?.bot.flags ?? {} : {};
-    return {
-      flags: computeFlags(botFlags, host, FLAGS).map((s) => ({
-        id: s.id,
-        // requested 为解析序 bot ?? host ?? 默认的真实请求态（不叠 requires 闭包），避免 UI 开关把未生效误显示成已关闭。
-        requested: botFlags[s.id] ?? host[s.id] ?? (FLAGS.find((d) => d.id === s.id)?.default === "on"),
-        effective: s.effective,
-        source: s.source,
-        requiresUnmet: s.requiresUnmet,
-      })),
-    };
-  });
 
   /** F12 kill-switch 补全：F12 双生效（host∧bot）不再成立的 bot，清理先前物化进 workspace 的技能副本。 */
   const cleanupF12InactiveSkillsSafe = async (scope: "host" | "bot", botId: string | null, trigger: string): Promise<void> => {
@@ -831,362 +606,15 @@ export default function contribute(server: PluginServerContext) {
       await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "provision", action: "library.skills.cleanup", payload: { trigger, scope, botId, removed } });
     }
   };
-  server.handle(flagsSetRpc, async ({ scope, botId, id, value }) => {
-    if (!FLAG_BY_ID.has(id)) throw new Error(`未知 flag：${id}`);
-    // M2（2026-11-30 全量审查）：F11 锁死——审计先于动作是铁律 5，允许显式 off 等于给绕过面留门
-    // （flags.md off 语义改为"不允许关闭"；value=null 清覆盖回落默认 on 仍允许）。
-    if (id === "F11" && value === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
-    const previous = scope === "host"
-      ? (await loadHostFlags(hostFlagsFile))[id] ?? null
-      : (await getBot(registryDir, botId ?? "", {}))?.bot.flags[id] ?? null;
-    const result = await auditMutation("flags.set", { scope, botId: botId ?? null, id, value, previous }, async () => {
-      if (scope === "host") {
-        const updated = await saveHostFlag(hostFlagsFile, id, value);
-        return { ok: value === null ? !(id in updated) : updated[id] === value };
-      }
-      if (!botId) throw new Error("scope=bot 需要 botId");
-      const current = await getBot(registryDir, botId, {});
-      if (!current) throw new Error(`bot 不存在：${botId}`);
-      const flags = { ...current.bot.flags };
-      if (value === null) delete flags[id];
-      else flags[id] = value;
-      const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
-      return { ok: value === null ? !(id in bot.flags) : bot.flags[id] === value };
-    });
-    await usageWrite({ flag: id, botId: scope === "host" ? "__host__" : botId ?? "__host__", event: value === true ? "enabled" : value === false ? "disabled" : "cleared", value: { scope, previous } });
-    // F21 运行时 kill-switch：OFF → 关监听器；ON → 签发+启动（§3.2 OFF=不建端口/不注册桥）。
-    if (scope === "host" && id === "F21") {
-      if (value === true) {
-        await startWebhook().catch((error) => console.warn("[webhook] 重启失败：", String(error).slice(0, 120)));
-      } else {
-        await stopWebhook();
-      }
-    }
-    // F33 运行时 kill-switch：host F33 不再生效 → 收掉 relay 监听端口（否则可见工具虽空但端口常驻）。
-    if (scope === "host" && id === "F33") {
-      const hostF33 = computeFlags({}, await hostFlags()).find((f) => f.id === "F33")?.effective ?? false;
-      if (!hostF33) await relay.close().catch((error) => console.warn("[relay] 关闭失败：", String(error).slice(0, 120)));
-    }
-    if (id === "F12") {
-      await cleanupF12InactiveSkillsSafe(scope === "host" ? "host" : "bot", botId, "flags.set.F12").catch((e) =>
-        console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
-      );
-    }
-    syncImTargetsSafe(`flags.set.${scope}`);
-    return result;
-  });
 
-  // ── library.skills.*（F12/F14 接线批，2026-12-09）：评审门 + 注入扫描 + 审计双行 ──
-  const requireFlag = (on: boolean, id: string) => {
-    if (!on) throw new Error(`${id} 未启用：library 面 fail-closed（开启后重试）`);
-  };
-  server.handle(librarySkillsListRpc, async () => {
-    requireFlag(await f12On(), "F12");
-    return { skills: await listSkillsDetailed(libraryDir) };
-  });
-  server.handle(librarySkillsAddRpc, async (input) => {
-    requireFlag(await f12On(), "F12");
-    return auditMutation("library.skills.add", { id: input.id, origin: input.origin }, async () => ({
-      skill: await addSkill(libraryDir, input),
-    }));
-  });
-  server.handle(librarySkillsReviewRpc, async ({ id }) => {
-    requireFlag(await f12On(), "F12");
-    return auditMutation("library.skills.review", { id }, async () => reviewSkill(libraryDir, id));
-  });
-  server.handle(librarySkillsEnableRpc, async ({ id, enabled }) => {
-    requireFlag(await f12On(), "F12");
-    return auditMutation("library.skills.enable", { id, enabled }, async () => {
-      if (enabled) await enableSkill(libraryDir, id);
-      else await disableSkill(libraryDir, id);
-      const skill = (await listSkills(libraryDir)).find((e) => e.id === id);
-      if (!skill) throw new Error(`skill 不存在：${id}`);
-      return { skill };
-    });
-  });
-  server.handle(librarySkillsLearnRpc, async ({ botId, title, description, body }) => {
-    requireFlag(await f14On(), "F14");
-    return auditMutation("library.skills.learn", { botId, title }, async () => ({
-      skill: await learnCapture(libraryDir, { botId, title, description, body }),
-    }));
-  });
 
-  // ── library.mcp.*（F13）：pin/工具描述快照/变更重审；v1 不联网探测 ──
-  server.handle(libraryMcpListRpc, async () => {
-    requireFlag(await f13On(), "F13");
-    const list = await listMcp(libraryDir);
-    const servers = [];
-    for (const srv of list) {
-      const doc = await mcpSecrets.get(srv.id);
-      servers.push({ ...srv, reviewCurrent: mcpReviewCurrent(srv), secretConfigured: configuredSecretKeys(srv, doc) });
-    }
-    return { servers };
-  });
-  server.handle(libraryMcpAddRpc, async (input) => {
-    requireFlag(await f13On(), "F13");
-    return auditMutation("library.mcp.add", { id: input.id, transport: input.transport }, async () => ({
-      server: await addMcp(libraryDir, input),
-    }));
-  });
-  /** 库条目评审/启停后，把引用了该 id 的 bot 主聊天热同步（一次 listBots）。 */
-  const resyncBotsUsingMcp = async (api: PaseoApi, mcpId: string, trigger: string): Promise<void> => {
-    const rows = await listBots(registryDir, await hostFlags());
-    for (const r of rows) {
-      if (r.bot.mcpServerIds.includes(mcpId)) await syncLibraryMcpSafe(api, r.bot.id, trigger);
-    }
-  };
-  server.handle(libraryMcpReviewRpc, async ({ id }, context) => {
-    requireFlag(await f13On(), "F13");
-    const out = await auditMutation("library.mcp.review", { id }, async () => reviewMcp(libraryDir, id));
-    await resyncBotsUsingMcp(context.paseo, id, "library.mcp.review");
-    return out;
-  });
-  server.handle(libraryMcpProbeRpc, async ({ id }) => {
-    requireFlag(await f13On(), "F13");
-    const entry = (await listMcp(libraryDir)).find((srv) => srv.id === id);
-    if (!entry) throw new Error(`MCP 不存在：${id}`);
-    const doc = await mcpSecrets.get(id);
-    const missingEnv = entry.envKeys.filter((k) => !doc.env[k]);
-    const missingHdr = (entry.headerKeys ?? []).filter((k) => !doc.headers[k]);
-    if (missingEnv.length > 0 || missingHdr.length > 0) {
-      throw new Error(`秘密值未配置齐（缺 env: ${missingEnv.join(",") || "无"}；header: ${missingHdr.join(",") || "无"}）——请先在「密钥」中填写`);
-    }
-    const env = Object.fromEntries(entry.envKeys.map((k) => [k, doc.env[k]]));
-    const headers = Object.fromEntries((entry.headerKeys ?? []).map((k) => [k, doc.headers[k]]));
-    // 审计先于动作：intent 先落盘再 spawn/联网探测；错误信息先过 maskSecretValues 再进审计与抛出
-    return auditMutation("library.mcp.probe", { id, transport: entry.transport }, async () => {
-      try {
-        const tools = await probeMcpTools({
-          transport: entry.transport,
-          command: entry.command,
-          url: entry.url,
-          env,
-          headers,
-        });
-        const server = await setMcpToolsSnapshot(libraryDir, id, tools);
-        return { server, toolCount: tools.length };
-      } catch (error) {
-        throw new Error(maskSecretValues(error instanceof Error ? error.message : String(error), { ...env, ...headers }));
-      }
-    });
-  });
-  server.handle(libraryMcpEnableRpc, async ({ id, enabled }, context) => {
-    requireFlag(await f13On(), "F13");
-    const out = await auditMutation("library.mcp.enable", { id, enabled }, async () => ({
-      server: await setMcpEnabled(libraryDir, id, enabled),
-    }));
-    await resyncBotsUsingMcp(context.paseo, id, "library.mcp.enable");
-    return out;
-  });
 
-  server.handle(libraryMcpSecretSetRpc, async ({ id, env, headers }, context) => {
-    requireFlag(await f13On(), "F13");
-    // auditMutation 包内做白名单校验与值校验：intent/result 只记键名，绝不记录密钥值
-    const out = await auditMutation(
-      "library.mcp.secret.set",
-      { id, envKeys: Object.keys(env ?? {}).sort(), headerKeys: Object.keys(headers ?? {}).sort() },
-      async () => {
-        const entry = (await listMcp(libraryDir)).find((srv) => srv.id === id);
-        if (!entry) throw new Error(`MCP 不存在：${id}`);
-        const badEnv = Object.keys(env ?? {}).filter((k) => !entry.envKeys.includes(k));
-        const badHdr = Object.keys(headers ?? {}).filter((k) => !(entry.headerKeys ?? []).includes(k));
-        if (badEnv.length > 0 || badHdr.length > 0) {
-          throw new Error(`密钥键不在条目白名单（envKeys/headerKeys）内，已拒绝：${[...badEnv, ...badHdr].join(", ")}`);
-        }
-        const saved = await mcpSecrets.set(id, { ...(env !== undefined ? { env } : {}), ...(headers !== undefined ? { headers } : {}) });
-        return { ok: true as const, configured: configuredSecretKeys(entry, saved) };
-      },
-    );
-    await resyncBotsUsingMcp(context.paseo, id, "library.mcp.secret.set");
-    return out;
-  });
 
-  // ── memory.*（F04）：bot 生效值门控；写路径 journal 先于写 + 审计双行 ──
-  const memoryGate = async (botId: string) => {
-    const host = await hostFlags();
-    const row = await getBot(registryDir, botId, host);
-    if (!row) throw new Error(`bot 不存在：${botId}`);
-    const f04 = computeFlags(row.bot.flags, host).find((f) => f.id === "F04")?.effective ?? true;
-    if (!f04) throw new Error("F04 未启用：记忆面 fail-closed（开启后重试）");
-    return memoryPaths(botId, dataRoot);
-  };
-  server.handle(memoryListRpc, async ({ botId }) => {
-    const mp = await memoryGate(botId);
-    return { files: await listMemoryFiles(mp), journal: await listJournalSummaries(mp, 12) };
-  });
-  server.handle(memoryReadRpc, async ({ botId, name }) => {
-    const text = await readMemoryFile(await memoryGate(botId), name);
-    return { text, revision: memorySha256(text) };
-  });
-  server.handle(memoryWriteRpc, async ({ botId, name, text, expectedSha256 }) => {
-    const mp = await memoryGate(botId);
-    return auditMutation("memory.write", { botId, name, cas: expectedSha256 !== undefined }, async () => {
-      await writeMemoryFile(mp, name, text, expectedSha256 !== undefined ? { expectedSha256 } : undefined);
-      return { ok: true };
-    });
-  });
-  server.handle(memoryLogsListRpc, async ({ botId }) => ({ days: await listChatLogDays(await memoryGate(botId)) }));
-  server.handle(memoryLogsReadRpc, async ({ botId, day }) => ({ text: await readChatLog(await memoryGate(botId), day) }));
-  server.handle(memoryLogsDeleteRpc, async ({ botId, day }) => {
-    const mp = await memoryGate(botId);
-    return auditMutation("memory.logs.delete", { botId, day }, async () => ({ ok: await deleteChatLog(mp, day) }));
-  });
 
-  server.handle(memoryUndoRpc, async ({ botId, n, entryId }) => {
-    const mp = await memoryGate(botId);
-    if (entryId) {
-      return auditMutation("memory.undo", { botId, entryId }, () => undoMemoryEntry(mp, entryId));
-    }
-    return auditMutation("memory.undo", { botId, n }, async () => ({ ok: await undoLast(mp, n) }));
-  });
 
-  // ── nightmare.run（F34 失败复盘）：手动触发；requires F04+F17 由 flag 闭包保证 ──
-  server.handle(nightmareRunRpc, async ({ botId }) => {
-    const host = await hostFlags();
-    const row = await getBot(registryDir, botId, host);
-    if (!row) throw new Error(`bot 不存在：${botId}`);
-    const f34 = computeFlags(row.bot.flags, host).find((f) => f.id === "F34")?.effective ?? false;
-    if (!f34) throw new Error("F34 未启用：nightmare 复盘 fail-closed（开启后重试）");
-    const model = row.bot.dreamModel ?? row.bot.model;
-    if (!model) throw new Error(`bot ${botId} 缺少模型，无法复盘`);
-    const conn = await sharedConnection();
-    const modelPort = daemonDreamModel(conn, { provider: row.bot.provider, model, cwd: workspaceDir(botId) });
-    const pitfallDir = path.join(memoryPaths(botId, dataRoot).workspaceDir, "memory", "pitfalls");
-    const memory = {
-      writePitfall: async (id: string, text: string) => {
-        await fs.mkdir(pitfallDir, { recursive: true });
-        await fs.writeFile(path.join(pitfallDir, `${id}.md`), text, "utf8");
-      },
-      listPitfalls: async () => {
-        try {
-          return (await fs.readdir(pitfallDir)).filter((f) => f.endsWith(".md"));
-        } catch {
-          return [];
-        }
-      },
-    };
-    const runs: RunRecord[] = [];
-    for (const routine of row.bot.routines) {
-      runs.push(...(await tailRuns(runsDir, botId, routine.id, 10)));
-    }
-    return auditMutation("nightmare.run", { botId }, async () => {
-      const result = await runNightmare({ botId, runs, memory, model: modelPort });
-      await usageWrite({ flag: "F34", botId, event: "triggered", outcome: result.ok ? "ok" : "fail", latencyMs: result.latencyMs, value: result.reason ?? "pitfall" });
-      return result;
-    });
-  });
 
-  // ── teams.import（F31 团队包）：全量预校验后一次性创建；flags={} + channels={} 强制 ──
-  server.handle(teamsImportPackRpc, async ({ json }) => {
-    const host = await hostFlags();
-    const f31 = computeFlags({}, host).find((f) => f.id === "F31")?.effective ?? false;
-    if (!f31) throw new Error("F31 未启用：团队包导入 fail-closed（开启后重试）");
-    const now = new Date().toISOString();
-    const pack = parseTeamPack(json, now);
-    // 预校验：全部 id 不得与现有 bot/team 冲突（整体拒绝，不留半成品）
-    for (const bot of pack.bots) {
-      if (await getBot(registryDir, bot.id, host)) throw new Error(`bot 已存在：${bot.id}`);
-    }
-    // 含归档 team 一并拒绝：createTeam 的 findTeam 不看归档，预检漏归档会在 bot 已建后失败（半成品）
-    if ((await readTeamsSafe(dataRoot)).teams.some((team) => team.id === pack.team.id)) {
-      throw new Error(`team 已存在（含归档）：${pack.team.id}`);
-    }
-    return auditMutation("teams.import", { teamId: pack.team.id, botIds: pack.bots.map((b) => b.id) }, async () => {
-      const created: string[] = [];
-      try {
-        for (const bot of pack.bots) {
-          await createBot(registryDir, bot);
-          created.push(bot.id);
-        }
-        await createTeam(dataRoot, pack.team);
-      } catch (error) {
-        // M12：失败回滚本次新建的 bot 文件，避免半成品与重试「已存在」死锁
-        for (const id of created) await deleteBotForRollback(registryDir, id).catch(() => {});
-        throw error;
-      }
-      return { teamId: pack.team.id, botIds: pack.bots.map((b) => b.id) };
-    });
-  });
 
-  // ── routines.retry（F19 显式重试）：仅 interrupted；bot 生效值门控 + 审计双行 ──
-  server.handle(routinesRetryRpc, async ({ botId, routineId }) => {
-    const host = await hostFlags();
-    const row = await getBot(registryDir, botId, host);
-    if (!row) throw new Error(`bot 不存在：${botId}`);
-    const f19 = computeFlags(row.bot.flags, host).find((f) => f.id === "F19")?.effective ?? true;
-    if (!f19) throw new Error("F19 未启用：Interrupted 显式重试 fail-closed（开启后重试）");
-    return auditMutation("routines.retry", { botId, routineId }, async () => {
-      const result = await scheduler.retryInterrupted(botId, routineId);
-      return { ok: result.ok, reason: result.reason };
-    });
-  });
 
-  server.handle(doctorRunRpc, async () => {
-    const host = await hostFlags();
-    const circuitStates: Record<string, string> = {};
-    for (const s of await scheduler.states()) {
-      circuitStates[`${s.botId}/${s.routineId}`] = s.state;
-    }
-    const report = await collectDoctor({
-      auditDir,
-      botFlags: {},
-      hostFlags: host,
-      defs: FLAGS,
-      circuitStates,
-      bridgeHealth: await bridgeHealth(),
-      environment: await collectDaemonExposure(),
-    });
-    await usageWrite({ flag: "F16", botId: "__doctor__", event: "triggered", outcome: "ok" });
-    await usageWrite({ flag: "F11", botId: "__doctor__", event: "metric", outcome: report.bridgeHealth.audit ? "fail" : "ok", value: { chainBrokenAt: report.bridgeHealth.audit ?? null } });
-    return {
-      flags: report.flags,
-      auditTail: report.auditTail,
-      circuitStates: report.circuitStates,
-      bridgeHealth: report.bridgeHealth,
-      unimplementedFlags: report.unimplementedFlags,
-      environment: report.environment,
-    };
-  });
-
-  server.handle(compatImportUpstreamRpc, async ({ json }, context) => {
-    const bot = await importUpstream(json);
-    const host = await hostFlags();
-    const f10 = computeFlags({}, host).find((f) => f.id === "F10")?.effective ?? true;
-    try {
-      assertModeIdSafe(bot.provider, bot.modeId, f10);
-    } catch {
-      // 上游危险 modeId：归一化为 null（provision 走 provider 安全兜底），拒绝理由入审计
-      bot.modeId = null;
-      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "clamp", action: "clamp.rejected", payload: { botId: bot.id, key: "modeId(import)", valueKind: "上游导入档位", provider: bot.provider } });
-    }
-    // L8（2026-11-30 全量审查）：compat.import 与其他变更类动作同走 intent+result 双行审计（§3.4 口径）。
-    const created = await auditMutation("compat.import", { botId: bot.id }, () => createBot(registryDir, bot));
-    void settings;
-    syncImTargetsSafe("compat.import");
-    return { botId: created.id };
-  });
-
-  server.handle(compatExportUpstreamRpc, async ({ id }) => {
-    const row = await getBot(registryDir, id, {});
-    if (!row) throw new Error(`bot 不存在：${id}`);
-    // 单次编码：exportUpstream 返回对象（C·复核 ⑨.1 双重编码修复）
-    return { json: JSON.stringify(exportUpstream(row.bot), null, 2) };
-  });
-
-  server.handle(auditTailRpc, async ({ n }) => {
-    return { lines: await tailLines(auditDir, n) };
-  });
-
-  // P4·F15 周评审：宿主级只读聚合（无审计/无写路径）；week 缺省=当前 ISO 周。
-  server.handle(usageWeeklyRpc, async ({ week }) => {
-    const target = week ?? currentWeek();
-    const stats = await weeklyStats(usageDir, target);
-    return {
-      week: target,
-      stats,
-      verdicts: verdict(stats).map(({ flag, verdict: v, code }) => ({ flag, verdict: v, code })),
-    };
-  });
 
   // ── P1 集成：scheduler（铁律 5：不依赖 App；自建 tick）+ approvals ──
   // ── P2b 第二步：decisions 读方状态（notifiedRefs=防线③数据源；30s 轮询在 approvals 构造后启动）──
@@ -1515,68 +943,51 @@ export default function contribute(server: PluginServerContext) {
     }
   })();
 
-  // ── P2：/dream 手动 MVP（F26 默认关；开才可手动触发；确认前零写盘，写回走 undo journal） ──
-  const f26On = async (botId: string): Promise<boolean> => {
-    const host = await hostFlags();
-    const row = await getBot(registryDir, botId, {});
-    const botFlags = row?.bot.flags ?? {};
-    return computeFlags(botFlags, host).find((f) => f.id === "F26")?.effective ?? false;
-  };
-  const dreamDepsFor = async (botId: string): Promise<DreamDeps> => {
-    const row = await getBot(registryDir, botId, {});
-    if (!row) throw new Error(`bot 不存在：${botId}`);
-    const conn = await sharedConnection();
-    return {
-      botId,
-      memory: dreamMemoryPort(memoryPaths(botId, dataRoot)),
-      model: daemonDreamModel(conn, { provider: row.bot.provider, model: row.bot.dreamModel ?? row.bot.model ?? "", cwd: workspaceDir(botId) }),
-      proposals: { createProposal: (input) => approvals.propose(input) },
-      approvals: { loadCard: (cardId) => readJson(path.join(dataRoot, "approvals", botId, `${cardId}.json`)) },
-      record: (e) => usageWrite({ flag: "F15", botId, event: "triggered", outcome: e.outcome, latencyMs: e.latencyMs, value: "dream.run" }),
-    };
-  };
-  server.handle(dreamRunRpc, async ({ botId }) => {
-    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
-    return runDream(await dreamDepsFor(botId));
-  });
-  server.handle(dreamApplyRpc, async ({ botId, cardId }) => {
-    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
-    // M5（11-19 全量审查 P2-3）：applyDream 执行 MEMORY.md 重写+归档搬移（真实破坏性写）——
-    // intent 先于动作入审计链（哈希链与 teams/flags 同构；result 由 usage F15 run 面另记）。
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "dream", action: "dream.apply", payload: { botId, cardId } });
-    const r = await applyDream(await dreamDepsFor(botId), { cardId });
-    await approvals.recordApplyResult(cardId, r.applied, r.reason);
-    return r;
-  });
 
-  // ── C⑦：approvals.pending/decide（F08 审批表面；SDK PaseoApi 层无 server 端 timeline append 面（pluginTimelineItems 为 client capability）；DaemonClient.appendAgentTimelineItem API 存在但受 plugin session 身份门控（clientId 需 plugin: 前缀）——P4 go/no-go spike，02 §3.9）──
-  server.handle(approvalsPendingRpc, async ({ includeFailedApplies }) => {
-    const cards = includeFailedApplies ? await approvals.pendingWithRetryableApplies() : await approvals.pending();
-    return {
-      cards: cards.map((c) => ({
-        botId: c.input.botId,
-        cardId: c.cardId,
-        kind: c.input.kind,
-        title: c.input.title,
-        body: c.input.body,
-        createdAt: c.createdAt,
-        status: c.status,
-        applyError: c.applyState === "failed" ? (c.applyError ?? "failed") : null,
-      })),
-    };
-  });
-  server.handle(approvalsProposeRpc, async ({ botId, kind, title, body }) => {
-    if (!(await f08On())) throw new Error("F08 未启用：提案卡面 fail-closed（开启后重试）");
-    const card = await approvals.propose({ botId, kind, title, body });
-    return { cardId: card.cardId, createdAt: card.createdAt };
-  });
 
-  server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
-    if (!(await f08On())) throw new Error("F08 未启用：提案卡面 fail-closed（开启后重试）");
-    const result = await decideAndApplyApproval({ approvals, applyMemory: applyMemoryForCard }, { cardId, approve, note });
-    await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.applyState === "failed" ? "fail" : result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status, applyState: result.applyState, applyReason: result.applyReason } });
-    return result;
-  });
+  // ── A1 领域拆分：46 个 handler 迁 server/rpc/*（纯移动；deps=共享闭包显式契约）──
+  const rpcDeps: RpcHandlerDeps = {
+    registryDir,
+    dataRoot,
+    auditDir,
+    usageDir,
+    runsDir,
+    libraryDir,
+    hostFlagsFile,
+    historyDir,
+    scheduler,
+    approvals,
+    relay,
+    mcpSecrets,
+    settings,
+    hostFlags,
+    auditMutation,
+    usageWrite,
+    auditClampRejected,
+    provisionForBot,
+    syncImTargetsSafe,
+    syncLibraryMcpSafe,
+    cleanupF12InactiveSkillsSafe,
+    bridgeHealth,
+    routineInventoryOf,
+    applyMemoryForCard,
+    f08On,
+    f12On,
+    f13On,
+    f14On,
+    f24On,
+    startWebhook,
+    stopWebhook,
+  };
+  registerBotsRpc(server, rpcDeps);
+  registerTeamsRpc(server, rpcDeps);
+  registerRoutinesRpc(server, rpcDeps);
+  registerFlagsRpc(server, rpcDeps);
+  registerLibraryRpc(server, rpcDeps);
+  registerMemoryRpc(server, rpcDeps);
+  registerDreamRpc(server, rpcDeps);
+  registerApprovalsRpc(server, rpcDeps);
+  registerSystemRpc(server, rpcDeps);
 
   scheduler.start();
 

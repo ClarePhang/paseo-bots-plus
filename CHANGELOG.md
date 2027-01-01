@@ -21,6 +21,7 @@
 - **例行独立会话投递模式（fresh-per-run）**：例行新增 `deliveryMode`（默认 `reuse` 兼容旧行为；`fresh` 每次运行创建带归属标签的独立例行会话，终态自动归档且失败不回落共享聊天；`runs.tail` 的聊天链接指向本次会话）。
 - **例行成功可选的 Paseo 原生通知**：例行新增 `notifyOnSuccess` 开关（默认关）；开启后成功终态发送一条 Paseo 通知（标题含 bot/例行名，正文为脱敏折叠的最后回复摘要，空摘要用兜底文案，key 按 runId 去重，点击直达 bot 详情例行分区）；失败/取消不发成功通知，通知异常不影响 run 终态。
 - **Provider 模型目录 compactSnapshot 兼容**：宿主仅返回紧凑形态快照时按 `thinkingSets` 展开模型目录，完整与紧凑并存时保留完整 `entries`。
+- **服务端领域拆分**：46 个 RPC handler 从单文件入口（约 1600 行）按领域迁至 `server/rpc/` 九模块（bots/teams/routines/flags/library/memory/dream/approvals/system），共享依赖显式化为 `RpcHandlerDeps` 契约；纯移动重构，契约与审计/调度不变量不变。
 - **可重复隔离 E2E 回归集**：`npm run e2e`（不进默认测试与 CI）——daemon 层在独立 home + 随机端口从本仓目录真实安装并断言插件运行（任何机器可跑），浏览器层可选地对本机 daemon 做只读冒烟（弹窗清理、工作台渲染、权限门卡无误判、页面零 JS 错误），历次无头验收踩坑规则全部内置。
 - **开源门面与自动化**：GitHub Actions CI 双 job（typecheck/测试/i18n/设计门禁/脱敏 + manifest 契约）；双语宣传图接入 manifest `media`；完整中文 README 与文档导航归档。
 

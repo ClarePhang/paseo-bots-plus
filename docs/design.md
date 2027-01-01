@@ -736,3 +736,10 @@ $BOTS_PLUS_DIR/
 - **隔离边界（如实）**：daemon 层完全隔离（独立 home+端口，零真实数据）；浏览器层无法对隔离 daemon 做（全新 home 的 Web UI 无配对会话，页面空白），故沿历次验收脚本形态对本机 daemon 只读断言、零改动。
 - **排障记录**：隔离 daemon UI 空白是配对会话缺失，不是插件问题；`paseo daemon run` 以 spawn 起跑时 stdio 全 ignore 会立即退出（需可写管道落日志）；子进程 kill 只杀 CLI 包装，worker 由 supervisor 托管须 `daemon stop` 兜底。
 - **验证**：本机全链路通过（daemon 层 running + 浏览器层四断言 + 清理，退出码 0）；无浏览器环境降级为 daemon 层并通过。
+
+### 3.34 A1 服务端领域拆分（2027-01-01）
+
+- **形态**：`index.server.ts` 1595→1006 行（纯装配面：settings 注册、relay/scheduler/approvals/webhook/bridges/decisions 定时器/turn 与 permission hooks/共享闭包/生命周期清理）；46 个 `server.handle` 按领域迁至 `server/rpc/` 九模块——`bots.ts`（6：list/get/create/update/archive/send）、`teams.ts`（6：CRUD + F31 导入包）、`routines.ts`（3：status/tail/retry + `projectRun`/`routineAgentMap` 随迁）、`flags.ts`（2：list/set + F21/F33/F12 kill-switch 联动）、`library.ts`（11：skills 5 + mcp 6 + `resyncBotsUsingMcp`）、`memory.ts`（7 + `memoryGate` 随迁）、`dream.ts`（3：dream 2 + nightmare 1 + `dreamDepsFor`/`f26On` 随迁）、`approvals.ts`（3）、`system.ts`（5：doctor/compat×2/auditTail/usageWeekly）。共享依赖收敛为 `server/rpc/context.ts` 的显式 `RpcHandlerDeps` 契约（路径/服务/闭包/flag 门/webhook 开关），各模块 `registerXxxRpc(server, deps)` 纯函数注册。
+- **不变量**：契约（46 RPC 法不变）、审计先于动作、per-bot provision 串行链、decisions 30s 轮询与 unload 清理顺序、hooks 归属语义全部原样保持；handler 体逐字搬运（仅 `context` 形参经 `deps` 取共享闭包）。
+- **门禁更新**：两处源码锚测试随代码迁移——`flag-matrix` 的 flags.set 锚改读 `server/rpc/flags.ts`；`history` 的 capture 接线锚改读 `server/rpc/bots.ts` 并新增「index.server.ts 不再含 captureBotSnapshot」负向断言。
+- **验证**：全量 **575 tests**、双 tsconfig 0 错、i18n 805 键、LD-1..5 PASS（46 RPC 不变）、脱敏 0；生产 reload `running`；`npm run e2e` 全链路通过（隔离安装 + 工作台渲染 + pageerror 0）。

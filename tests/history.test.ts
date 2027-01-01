@@ -120,10 +120,12 @@ test("多 bot 隔离：各自子目录独立计数与合并", async (t) => {
 });
 
 test("provision 路径不捕获：capture 接线点唯一且仅在 botsUpdateRpc handler 内、updateBot 成功之后（best-effort try/catch）", async () => {
-  const serverSrc = await fs.readFile(fileURLToPath(new URL("../index.server.ts", import.meta.url)), "utf8");
+  const serverSrc = await fs.readFile(fileURLToPath(new URL("../server/rpc/bots.ts", import.meta.url)), "utf8");
+  const indexSrc = await fs.readFile(fileURLToPath(new URL("../index.server.ts", import.meta.url)), "utf8");
+  assert.equal(indexSrc.match(/captureBotSnapshot/g)?.length ?? 0, 0, "A1 拆分后 index.server.ts 不再含 capture 接线点");
 
   const refs = serverSrc.match(/captureBotSnapshot/g)?.length ?? 0;
-  assert.equal(refs, 2, "index.server.ts 仅 import + 一处调用");
+  assert.equal(refs, 2, "server/rpc/bots.ts 仅 import + 一处调用");
 
   const handlerAt = serverSrc.indexOf("server.handle(botsUpdateRpc");
   const captureAt = serverSrc.indexOf("await captureBotSnapshot(");

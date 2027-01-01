@@ -1,0 +1,90 @@
+// server/rpc/dream.ts
+/** A1 领域拆分：dream.run/apply（F26）与 nightmare.run（F34）——两个模型驱动面，自 index.server.ts 纯移动。 */
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { dreamApplyRpc, dreamRunRpc, nightmareRunRpc } from "../../shared/contracts.ts";
+import { computeFlags } from "../flag-engine.ts";
+import { getBot } from "../registry.ts";
+import { tailRuns, type RunRecord } from "../scheduler.ts";
+import { runDream, applyDream, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "../dream.ts";
+import { runNightmare } from "../nightmare.ts";
+import { memoryPaths } from "../memory.ts";
+import { readJson } from "../storage.ts";
+import { sharedConnection } from "../daemon-client.ts";
+import { workspaceDir } from "../paths.ts";
+import { appendAudit } from "../audit.ts";
+import type { RpcHandlerDeps } from "./context.ts";
+
+export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
+  const { hostFlags, registryDir, dataRoot, auditDir, runsDir, usageDir, auditMutation, usageWrite, approvals } = deps;
+
+  const f26On = async (botId: string): Promise<boolean> => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, {});
+    const botFlags = row?.bot.flags ?? {};
+    return computeFlags(botFlags, host).find((f) => f.id === "F26")?.effective ?? false;
+  };
+  const dreamDepsFor = async (botId: string): Promise<DreamDeps> => {
+    const row = await getBot(registryDir, botId, {});
+    if (!row) throw new Error(`bot 不存在：${botId}`);
+    const conn = await sharedConnection();
+    return {
+      botId,
+      memory: dreamMemoryPort(memoryPaths(botId, dataRoot)),
+      model: daemonDreamModel(conn, { provider: row.bot.provider, model: row.bot.dreamModel ?? row.bot.model ?? "", cwd: workspaceDir(botId) }),
+      proposals: { createProposal: (input) => approvals.propose(input) },
+      approvals: { loadCard: (cardId) => readJson(path.join(dataRoot, "approvals", botId, `${cardId}.json`)) },
+      record: (e) => usageWrite({ flag: "F15", botId, event: "triggered", outcome: e.outcome, latencyMs: e.latencyMs, value: "dream.run" }),
+    };
+  };
+  server.handle(dreamRunRpc, async ({ botId }) => {
+    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    return runDream(await dreamDepsFor(botId));
+  });
+  server.handle(dreamApplyRpc, async ({ botId, cardId }) => {
+    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    // M5（11-19 全量审查 P2-3）：applyDream 执行 MEMORY.md 重写+归档搬移（真实破坏性写）——
+    // intent 先于动作入审计链（哈希链与 teams/flags 同构；result 由 usage F15 run 面另记）。
+    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "dream", action: "dream.apply", payload: { botId, cardId } });
+    const r = await applyDream(await dreamDepsFor(botId), { cardId });
+    await approvals.recordApplyResult(cardId, r.applied, r.reason);
+    return r;
+  });
+
+  // ── nightmare.run（F34 失败复盘）：手动触发；requires F04+F17 由 flag 闭包保证 ──
+  server.handle(nightmareRunRpc, async ({ botId }) => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row) throw new Error(`bot 不存在：${botId}`);
+    const f34 = computeFlags(row.bot.flags, host).find((f) => f.id === "F34")?.effective ?? false;
+    if (!f34) throw new Error("F34 未启用：nightmare 复盘 fail-closed（开启后重试）");
+    const model = row.bot.dreamModel ?? row.bot.model;
+    if (!model) throw new Error(`bot ${botId} 缺少模型，无法复盘`);
+    const conn = await sharedConnection();
+    const modelPort = daemonDreamModel(conn, { provider: row.bot.provider, model, cwd: (await import("../paths.ts")).workspaceDir(botId) });
+    const pitfallDir = path.join(memoryPaths(botId, dataRoot).workspaceDir, "memory", "pitfalls");
+    const memory = {
+      writePitfall: async (id: string, text: string) => {
+        await fs.mkdir(pitfallDir, { recursive: true });
+        await fs.writeFile(path.join(pitfallDir, `${id}.md`), text, "utf8");
+      },
+      listPitfalls: async () => {
+        try {
+          return (await fs.readdir(pitfallDir)).filter((f) => f.endsWith(".md"));
+        } catch {
+          return [];
+        }
+      },
+    };
+    const runs: RunRecord[] = [];
+    for (const routine of row.bot.routines) {
+      runs.push(...(await tailRuns(runsDir, botId, routine.id, 10)));
+    }
+    return auditMutation("nightmare.run", { botId }, async () => {
+      const result = await runNightmare({ botId, runs, memory, model: modelPort });
+      await usageWrite({ flag: "F34", botId, event: "triggered", outcome: result.ok ? "ok" : "fail", latencyMs: result.latencyMs, value: result.reason ?? "pitfall" });
+      return result;
+    });
+  });
+}

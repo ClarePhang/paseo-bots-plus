@@ -1467,3 +1467,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：`npm run e2e`（`scripts/e2e/run.mjs` + `browser.mjs`）——daemon 层隔离（临时 home+随机端口+目录源安装断言 running，任何机器可跑），浏览器层可选（本机 daemon 只读冒烟：清弹窗/工作台渲染/无误判门卡/pageerror=0，`E2E_PLAYWRIGHT_CORE`/`E2E_CHROMIUM` 缺失时降级跳过退出码 0）。历次无头踩坑规则全部内置（弹窗 role=dialog 精确匹配、What's new 几何关闭、自有文本节点定位、坐标点击、finally 清理）。
 - 踩坑三连：①`paseo daemon run` 以 spawn 起跑时 stdio 全 ignore 立即退出——必须保留可写管道（日志落 home 文件便于诊断）；②子进程 kill 只杀 CLI 包装，daemon worker 由 supervisor 托管——清理必须 `paseo daemon stop` 兜底再删 home；③目录源 `plugin add` 信任+安装+加载一体完成即 running（git 源在旧版宿主才需重启，本次目录源无需）；④全新 home 的 Web UI 无配对会话呈空白页——浏览器层只能对本机运行中 daemon 只读冒烟，隔离 daemon 层与浏览器层是两回事。
 - 验证：本机全链路通过（含浏览器层）与降级模式（仅 daemon 层）均退出码 0；不进默认 `npm test` 与 CI。
+
+## A1 服务端领域拆分（2027-01-01，Q63 A）
+- 落地：index.server.ts 1595→1006 行；46 个 handler 迁 server/rpc/ 九模块（bots/teams/routines/flags/library/memory/dream/approvals/system），共享闭包显式化为 `RpcHandlerDeps`（context.ts）；纯移动，契约/审计/调度语义零变更。F3 诊断时缓做的拆分在功能收口（D4/D3/D2/D1-A）后落地。
+- 经验：拆法=「装配面留 index、handler 迁模块」，避免把相互依赖的 relay/scheduler/approvals 构造拆散（它们的顺序耦合是真实语义）；deps 里只需 handler 实际用到的闭包，`void settings` 这类保活引用也走 deps 显式化。两处源码锚测试（flags.set F11 锚、capture 接线锚）随迁并补 index 负向断言。
+- 验证：575 tests（锚测试更新后全绿）、双 tsconfig 0、i18n 805 键、LD-1..5 PASS（46 RPC）、脱敏 0；生产 reload running；npm run e2e 全链路通过。

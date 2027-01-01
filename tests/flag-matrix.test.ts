@@ -89,7 +89,7 @@ test("L1 闭包不变量：默认/全关/全开/34 个单开组合均满足 effe
 });
 
 test("L1 源码锚：flags.set 保留 F11=false 拒绝与 auditMutation 包裹（审计先于写）", async () => {
-  const src = await fs.readFile(path.join(REPO, "index.server.ts"), "utf8");
+  const src = await fs.readFile(path.join(REPO, "server", "rpc", "flags.ts"), "utf8");
   assert.ok(src.includes('if (id === "F11" && value === false)'), "F11=false 硬拒绝锚丢失");
   assert.ok(src.includes('await auditMutation("flags.set"'), "flags.set 未走 auditMutation");
 });
