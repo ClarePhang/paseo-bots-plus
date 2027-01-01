@@ -1,5 +1,7 @@
 # ③ Flag 默认开关审查与全开测试评估（2026-12-27）
 
+> **历史快照（非现行契约）**：2026-12-27 评审存档（当时 456 tests / 宿主 0.22.4）；现行 flag 矩阵与默认值见 `docs/flags.md`，现行路线与状态见 `docs/roadmap.md`。
+
 > 宿主环境：Paseo **0.22.4**。测试产物：L1/L2 自动化测试已进 `tests/flag-matrix.test.ts`（门禁常跑，456 tests 全绿）；L3 在**隔离临时 `PASEO_HOME`** 跑完即清理。
 > 本轮只调一处文档默认值相关对齐（`flags.md` F31 requires 列）与一处 kill-switch 缺陷（F33 关不收 relay 端口）+ 日志文案，**未改任何 flag 的出厂默认**。
 

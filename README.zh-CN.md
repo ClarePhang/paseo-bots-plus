@@ -18,9 +18,9 @@
 ## 为什么用 Bots+
 
 - **无人值守也能放心的定时任务**：支持 daily / interval / once / cron 四种日程，由 daemon 侧插件驱动（不要求 Paseo App 一直开着）。上轮没跑完自动跳过；连续失败触发熔断自动停用；权限等待超时安全收敛；只在无副作用阶段自动重试。
-- **关键动作由人把关**：读类工具走白名单放行，写类与敏感工具走宿主权限审批；dream 生成的记忆写回提案须经人工批准后由服务端原子执行写回（IM 渠道批准同样生效），失败持久留档可重试；记忆写入可按条目撤销（带乐观锁）。
+- **关键动作由人把关**：写类与敏感工具走宿主权限审批；读类工具仅在 `F10` 开启且命中显式 `server/tool` `alwaysAllow` 白名单时自动放行（可选 `policy.json` 规则可强制询问或对敏感工具自动拒绝；`F33` 开启时支持 IM 侧已绑定 owner 远程代批）。dream 生成的记忆写回提案须经人工批准后由服务端原子执行写回，失败持久留档可重试；记忆写入可按条目撤销（带乐观锁）。
 - **技能与 MCP 的供应链护栏**：库内技能必须通过 SHA 指纹评审才挂到 bot；评审后在磁盘上被改动的技能会被判评审失效。MCP 支持按 bot 授权、连通性探测和只写秘密（RPC 只回键名不回值，探测报错和日志自动脱敏）。
-- **可核查、可追溯**：所有 mutation **先写审计行再执行**，按天组成 SHA-256 哈希链；文件原子写入、`0600` 权限、`O_NOFOLLOW` 防符号链接攻击。运行数据只写在 `<PASEO_HOME>/plugin-data/bots-plus/`，绝不写进代码仓库。
+- **可核查、可追溯**：所有 mutation **先写审计行再执行**，按天组成 SHA-256 哈希链；文件原子写入、`0600` 权限、`O_NOFOLLOW` 防符号链接攻击。运行数据只写在 `<PASEO_HOME>/plugin-data/bots-plus/`（跨插件桥交换文件在 `plugin-data/bots-contract/`，技能 URL 导入用系统临时目录并即删），绝不写进代码仓库。
 
 ## 和上游 `paseo-bots` 的区别与迁移
 
@@ -99,7 +99,7 @@ node scripts/check-redaction.mjs  # 脱敏扫描
 paseo plugin install "$PWD" && paseo plugin reload bots-plus
 ```
 
-架构与行为契约见 [`docs/design.md`](docs/design.md)（当前 **46 个 RPC**）。`docs/research/` 与 `docs/history/execution.md` 是历史研发过程档案，非用户文档。贡献约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`AGENTS.md`](AGENTS.md)。
+架构与行为契约见 [`docs/design.md`](docs/design.md)（当前 **49 个 RPC**，以 `shared/contracts.ts` 与 LD-4 为准）。`docs/research/` 与 `docs/history/execution.md` 是历史研发过程档案，非用户文档。贡献约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`AGENTS.md`](AGENTS.md)。
 
 ## License
 

@@ -358,3 +358,42 @@ test("P3-5：listen(0) 也失败 → memo 化 listening 清空，恢复后 start
     await relay.close();
   }
 });
+
+test("M12③ close()：长任务活跃请求不永久卡住 close()，2s 宽限后销毁全部 socket 有界返回", async (t) => {
+  const net = (await import("node:net")).default;
+  const statePath = await tmpStatePath();
+  const { promise: started, resolve: onStarted } = Promise.withResolvers<void>();
+  const hangingTool = {
+    name: "hang_forever",
+    description: "test hanging tool",
+    input: { safeParse: () => ({ success: true, data: {} }) },
+    run: () => {
+      onStarted();
+      return new Promise<string>(() => {});
+    },
+  } as never;
+  const relay = new Relay(fakeDeps([botEntry({ id: "bot_1", name: "b1" })], statePath), [hangingTool]);
+  const port = await relay.start();
+  const secret = (JSON.parse(await fs.readFile(statePath, "utf8")) as { secret: string }).secret;
+  const token = chatToken(secret, "bot_1", "agent_1");
+
+  const rpcBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hang_forever", arguments: {} } });
+  const hanging = net.createConnection({ host: "127.0.0.1", port });
+  t.after(() => hanging.destroy());
+  const { promise: connected, resolve: onConnect } = Promise.withResolvers<void>();
+  hanging.once("connect", () => onConnect());
+  await connected;
+  const { promise: closed, resolve: onClosed } = Promise.withResolvers<void>();
+  hanging.once("close", () => onClosed());
+  hanging.write(
+    `POST /bots/bot_1/agent_1 HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(rpcBody)}\r\n\r\n${rpcBody}`,
+  );
+  await started; // 真实信号：工具已进入执行且响应未写出 → 连接非空闲，close() 必须等 2s 宽限后销毁 socket
+  // 真实 socket + 真实宽限 timer 行为（假 timer 无法驱动 http.Server 连接关闭语义）：
+  const t0 = Date.now();
+  await relay.close();
+  const elapsed = Date.now() - t0;
+  assert.ok(elapsed >= 1800 && elapsed < 4500, `close 应在 2s 宽限期后销毁挂起连接，实际 ${elapsed}ms`);
+  await closed;
+  assert.equal(relay.port, null);
+});

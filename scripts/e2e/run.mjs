@@ -29,7 +29,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-
+import { pathToFileURL } from "node:url";
 const REPO = path.resolve(import.meta.dirname, "../..");
 const PLUGIN_ID = "bots-plus";
 const DAEMON_READY_MS = 90_000;
@@ -158,6 +158,28 @@ async function daemonPhase() {
   };
 }
 
+/**
+ * 浏览器层目标 URL 守卫：必须显式给 E2E_DAEMON_URL / BOTS_PLUS_E2E_DAEMON_URL / E2E_BASE_URL，
+ * 绝不默认回落生产 127.0.0.1:6767；端口 6767 仅在 E2E_ALLOW_PRODUCTION=YES 时放行。
+ */
+export function resolveE2eBrowserUrl(envObj = process.env) {
+  const raw = envObj.E2E_DAEMON_URL || envObj.BOTS_PLUS_E2E_DAEMON_URL || envObj.E2E_BASE_URL;
+  if (!raw) {
+    throw new Error("浏览器层必须显式设置 E2E_DAEMON_URL 指向目标 daemon（拒绝默认连接生产 127.0.0.1:6767）。");
+  }
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`E2E_DAEMON_URL 不是合法 URL：${raw}`);
+  }
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  if (port === "6767" && envObj.E2E_ALLOW_PRODUCTION !== "YES") {
+    throw new Error("E2E_DAEMON_URL 指向生产默认端口 6767；如确需对生产做只读冒烟，请显式设置 E2E_ALLOW_PRODUCTION=YES。");
+  }
+  return url.href;
+}
+
 async function browserPhase() {
   const pw = process.env.E2E_PLAYWRIGHT_CORE;
   const exe = process.env.E2E_CHROMIUM;
@@ -165,9 +187,8 @@ async function browserPhase() {
     log("跳过浏览器层：未设置 E2E_PLAYWRIGHT_CORE / E2E_CHROMIUM（daemon 层已通过）");
     return;
   }
-  // 浏览器层对本机运行中的 daemon 做只读冒烟（全新浏览器 profile + 零改动断言）。
-  // 隔离 daemon 的 Web UI 需要配对会话（全新 home 是空白页），无法无头直开——见 p0-log。
-  const baseUrl = process.env.E2E_BASE_URL ?? "http://127.0.0.1:6767/";
+  // 浏览器层显式目标 daemon 做只读冒烟（全新浏览器 profile + 零改动断言），未设地址即 fail fast。
+  const baseUrl = resolveE2eBrowserUrl();
   const { chromium } = await import(pw);
   const browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
   try {
@@ -178,13 +199,19 @@ async function browserPhase() {
   }
 }
 
-const env = await daemonPhase();
-try {
-  await env.start();
-  await env.installPlugin();
-  await env.assertRunning();
-  await browserPhase();
-  log("E2E PASSED");
-} finally {
-  await env.cleanup();
+async function main() {
+  const env = await daemonPhase();
+  try {
+    await env.start();
+    await env.installPlugin();
+    await env.assertRunning();
+    await browserPhase();
+    log("E2E PASSED");
+  } finally {
+    await env.cleanup();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
 }

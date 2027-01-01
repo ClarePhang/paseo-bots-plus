@@ -10,6 +10,7 @@ import type { McpToolSnapshot } from "./library-mcp.ts";
 import { assertHttpMcpUrl } from "./library-mcp.ts";
 import { parseCommandLine } from "./mcp-inject.ts";
 import { redactSecrets } from "./logs.ts";
+import { mcpUrlMatchesEgress } from "./library-mcp.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -217,6 +218,7 @@ async function probeHttp(rawUrl: string, signal: AbortSignal, headers?: Record<s
   const post = (payload: object) =>
     fetch(url, {
       method: "POST",
+      redirect: "error",
       signal,
       headers: {
         "Content-Type": "application/json",
@@ -253,7 +255,7 @@ async function probeHttp(rawUrl: string, signal: AbortSignal, headers?: Record<s
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 3000);
       t.unref();
-      void fetch(url, { method: "DELETE", signal: ctrl.signal, headers: { "Mcp-Session-Id": sessionId, ...(headers ?? {}) } })
+      void fetch(url, { method: "DELETE", redirect: "error", signal: ctrl.signal, headers: { "Mcp-Session-Id": sessionId, ...(headers ?? {}) } })
         .then((r) => r.body?.cancel())
         .catch(() => {})
         .finally(() => clearTimeout(t));
@@ -263,7 +265,7 @@ async function probeHttp(rawUrl: string, signal: AbortSignal, headers?: Record<s
 
 /** 对外入口：按条目 transport 探测并返回工具快照；超时抛错，绝不写入半截结果。 */
 export async function probeMcpTools(
-  target: { transport: "stdio" | "http"; command?: string | null; url?: string | null; env?: Record<string, string>; headers?: Record<string, string> },
+  target: { transport: "stdio" | "http"; command?: string | null; url?: string | null; env?: Record<string, string>; headers?: Record<string, string>; egress?: string[] },
   opts: { timeoutMs?: number } = {},
 ): Promise<McpToolSnapshot[]> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -276,6 +278,7 @@ export async function probeMcpTools(
       return await probeStdio(target.command, ctrl.signal, target.env);
     }
     if (!target.url) throw new Error("http MCP 缺少 url");
+    if (!mcpUrlMatchesEgress(target.url, target.egress ?? [])) throw new Error("http MCP url 不在条目 egress 出站白名单内（fail-closed）");
     return await probeHttp(target.url, ctrl.signal, target.headers);
   } catch (error) {
     if (ctrl.signal.aborted && !(error instanceof Error && error.message.includes("超时"))) {

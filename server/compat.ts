@@ -12,10 +12,11 @@ import { avatarSchema, botSchemaWithIronLaws, type Bot } from "../shared/bot-sch
 const FORMAT = z.enum(["paseo-bots", "paseo-bot"]);
 
 const upstreamScheduleSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("daily"), time: z.string(), weekdays: z.array(z.number().int().min(0).max(6)).default([0, 1, 2, 3, 4, 5, 6]) }).strict(),
+  // 上游 0.15.x daily/cron 可带 IANA timeZone：显式接收后忽略（bots+ 排程按宿主本地时区，无 timeZone 字段）。
+  z.object({ kind: z.literal("daily"), time: z.string(), timeZone: z.string().optional(), weekdays: z.array(z.number().int().min(0).max(6)).default([0, 1, 2, 3, 4, 5, 6]) }).strict(),
   z.object({ kind: z.literal("interval"), minutes: z.number().int().min(5).max(1440) }).strict(),
   z.object({ kind: z.literal("once"), at: z.string() }).strict(),
-  z.object({ kind: z.literal("cron"), expression: z.string() }).strict(),
+  z.object({ kind: z.literal("cron"), expression: z.string(), timeZone: z.string().optional() }).strict(),
   z.object({ kind: z.literal("webhook") }).strict(),
 ]);
 
@@ -27,6 +28,9 @@ const upstreamRoutineSchema = z
     enabled: z.boolean().default(true),
     schedule: upstreamScheduleSchema,
     resultsChatId: z.string().nullable().default(null),
+    // 上游 0.11+ 例行字段：sameChat 映射 deliveryMode，archiveRunChat 无对应语义显式接收后忽略。
+    sameChat: z.boolean().optional(),
+    archiveRunChat: z.boolean().optional(),
     createdAt: z.string(),
   })
   .strict();
@@ -46,6 +50,8 @@ const upstreamBotFieldsSchema = z
     model: z.string().nullable().default(null),
     modeId: z.string().nullable().default(null),
     thinkingOptionId: z.string().nullable().default(null),
+    // 上游 0.11+ bot.options（新 chat 初始 provider options）→ bots+ providerOptions。
+    options: z.record(z.string(), z.unknown()).default({}),
     routines: z.array(upstreamRoutineSchema).default([]),
     playbooks: z.array(upstreamPlaybookSchema).default([]),
   })
@@ -129,13 +135,14 @@ export function importUpstream(json: string): Bot {
       enabled: rt.enabled,
       schedule: upstreamScheduleToOurs(rt.schedule),
       resultsChatId: rt.resultsChatId,
+      deliveryMode: rt.sameChat === false ? ("fresh" as const) : ("reuse" as const),
     })),
     playbooks: parsed.bot.playbooks,
     schemaVersion: 1,
     revision: 0,
     workspaceId: null,
     primaryChatId: null,
-    providerOptions: {},
+    providerOptions: parsed.bot.options,
     dreamModel: null,
     flags: {},
     channels: {},
@@ -161,6 +168,7 @@ export function exportUpstream(bot: Bot) {
       model: bot.model,
       modeId: bot.modeId,
       thinkingOptionId: bot.thinkingOptionId,
+      options: bot.providerOptions ?? {},
       routines: bot.routines.map((r) => ({
         id: r.id,
         name: r.name,
@@ -168,6 +176,7 @@ export function exportUpstream(bot: Bot) {
         enabled: false, // paused：与上游导出语义一致（share.ts "Routines arrive paused"）
         schedule: oursScheduleToUpstream(r.schedule),
         resultsChatId: r.resultsChatId,
+        archiveRunChat: false,
         createdAt: bot.createdAt,
       })),
       playbooks: bot.playbooks,

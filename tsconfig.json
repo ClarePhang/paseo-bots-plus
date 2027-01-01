@@ -18,6 +18,8 @@
     "index.server.ts",
     "server/**/*.ts",
     "shared/**/*.ts",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "scripts/rpc-smoke.mts",
+    "scripts/self-test-accept.mts"
   ]
 }

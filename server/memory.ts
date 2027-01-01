@@ -168,23 +168,38 @@ async function appendJournalUnlocked(mp: MemoryPaths, entry: JournalEntry): Prom
 interface UndoableEntry {
   before: string;
   beforeSha256: string;
+  name?: string;
   file?: string;
 }
 
 function parseUndoable(line: string): UndoableEntry | null {
   try {
     const parsed = JSON.parse(line) as Record<string, unknown>;
-    const { before, beforeSha256, file } = parsed;
+    const { before, beforeSha256, file, name } = parsed;
     if (typeof before !== "string" || typeof beforeSha256 !== "string") return null;
-    return { before, beforeSha256, file: typeof file === "string" && file !== "" ? file : undefined };
+    return {
+      before,
+      beforeSha256,
+      name: typeof name === "string" && name !== "" ? name : undefined,
+      file: typeof file === "string" && file !== "" ? file : undefined,
+    };
   } catch {
     return null;
   }
 }
 
-/** 从 journal 倒序回滚最近 n 次变更（F04 undo）：恢复每条 before 全文并弹出已消费快照；无可用快照返回 false。 */
+/** 从 journal 倒序回滚最近 n 次变更（F04 undo）：按白名单 name 重解析目标文件（绝不直信 entry.file），
+ * 恢复每条 before 全文、同步快照基线并弹出已消费快照；无可用快照返回 false。 */
 export async function undoLast(mp: MemoryPaths, n = 1): Promise<boolean> {
   return serialized(mp, () => undoLastUnlocked(mp, n));
+}
+
+function undoTargetName(mp: MemoryPaths, entry: UndoableEntry): string | null {
+  if (entry.name !== undefined) return entry.name;
+  if (!entry.file) return null;
+  const memRoot = path.join(mp.workspaceDir, MEMORY_DIR) + path.sep;
+  if (!entry.file.startsWith(memRoot)) return null;
+  return entry.file.slice(memRoot.length).replace(/\\/g, "/");
 }
 
 async function undoLastUnlocked(mp: MemoryPaths, n: number): Promise<boolean> {
@@ -195,10 +210,19 @@ async function undoLastUnlocked(mp: MemoryPaths, n: number): Promise<boolean> {
   const kept = lines.slice(0, lines.length - window.length);
   const consumed: string[] = [];
   for (let i = window.length - 1; i >= 0; i--) {
-    const entry = parseUndoable(window[i]);
-    if (!entry || sha256Hex(entry.before) !== entry.beforeSha256 || !entry.file) continue;
-    await writeTextAtomic(entry.file, entry.before);
-    consumed.push(window[i]);
+    const entry = parseUndoable(window[i]!);
+    if (!entry || sha256Hex(entry.before) !== entry.beforeSha256) continue;
+    const name = undoTargetName(mp, entry);
+    if (!name) continue;
+    let file: string;
+    try {
+      file = resolveMemoryFile(mp, name); // 白名单重解析（不信任 journal 的绝对路径）
+    } catch {
+      continue; // 非法记忆名跳过（不消费，保留排查）
+    }
+    await writeTextAtomic(file, entry.before);
+    await updateSnapshotUnlocked(mp, name, entry.before);
+    consumed.push(window[i]!);
   }
   if (consumed.length === 0) return false;
   // 已消费的快照弹出（undo 不重放）；不可回滚条目保留以便排查。

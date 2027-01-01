@@ -1,7 +1,7 @@
 /** Plugin RPC 契约——P0 范围=标 ★ 的 6 族 11 法（02-design §3.6）。 */
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { avatarSchema, botSchema, SAFE_ID } from "./bot-schema.ts";
+import { avatarSchema, botSchema, playbookSchema, routineSchema, SAFE_ID, voiceSchema } from "./bot-schema.ts";
 import { teamSchema } from "./teams-schema.ts";
 
 /** Doctor bridgeHealth 未启用哨兵值（服务端协议值，客户端按此比对、不随界面语言翻译）。 */
@@ -46,9 +46,50 @@ export const botsCreateRpc = defineRpc({
   output: z.object({ bot: botSchema }),
 });
 
+/** bots.update patch：剥离字段级 default（Zod .partial() 仍填充 default——C1 窄 patch 清配置根因）；
+ * 字段全部可选 + .strict()，服务端仅对显式出现的键做覆盖。 */
+const botPatchInput = z
+  .object({
+    schemaVersion: z.number().int().optional(),
+    revision: z.number().int().min(0).optional(),
+    id: z.string(),
+    name: z.string().optional(),
+    title: z.string().optional(),
+    description: z.string().optional(),
+    avatar: avatarSchema.optional(),
+    hostId: z.string().nullable().optional(),
+    provider: z.string().optional(),
+    model: z.string().nullable().optional(),
+    workspaceId: z.string().nullable().optional(),
+    primaryChatId: z.string().nullable().optional(),
+    routineChatId: z.string().nullable().optional(),
+    modeId: z.string().nullable().optional(),
+    thinkingOptionId: z.string().nullable().optional(),
+    soul: z.string().max(65536).optional(),
+    providerOptions: z.record(z.string(), z.unknown()).optional(),
+    mcpServerIds: z.array(z.string()).optional(),
+    alwaysAllow: z.array(z.string()).optional(),
+    skillIds: z.array(z.string()).optional(),
+    apps: z.array(z.string()).optional(),
+    appRules: z.record(z.string(), z.object({ tools: z.union([z.literal("all"), z.literal("read"), z.array(z.string())]), account: z.string().nullable() }).strict()).optional(),
+    voice: voiceSchema.optional(),
+    contactBots: z.enum(["ask", "allow", "off"]).optional(),
+    dreamModel: z.string().nullable().optional(),
+    routines: z.array(routineSchema).optional(),
+    playbooks: z.array(playbookSchema).optional(),
+    cwd: z.string().nullable().optional(),
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+    createdAt: z.string().optional(),
+    updatedAt: z.string().optional(),
+    flags: z.record(z.string(), z.boolean()).optional(),
+    channels: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+  })
+  .strict();
+
 export const botsUpdateRpc = defineRpc({
   name: "bots.update",
-  input: z.object({ bot: botSchema.partial().extend({ id: z.string() }), expectedRevision: z.number().int() }),
+  input: z.object({ bot: botPatchInput, expectedRevision: z.number().int() }).strict(),
   output: z.object({ bot: botSchema }),
 });
 
@@ -69,11 +110,11 @@ export const botsSendRpc = defineRpc({
 
 /** ── teams.*（F24：团队 CRUD 与 roster；02 §3.1 teams.json）── */
 const teamInput = z.object({
-  id: z.string(),
+  id: z.string().regex(SAFE_ID),
   name: z.string().min(1).max(80),
   logo: z.string().max(64).nullable().default(null),
-  leadId: z.string(),
-  memberIds: z.array(z.string()).min(1).max(20),
+  leadId: z.string().regex(SAFE_ID),
+  memberIds: z.array(z.string().regex(SAFE_ID)).min(1).max(20),
   instructions: z.string().max(8192).nullable().default(null),
 });
 
@@ -98,11 +139,11 @@ export const teamsGetRpc = defineRpc({
 /** teams.update 的 patch 面：**无 default**（T1——default(null) 经 .partial() 仍会填充，
  * 部分更新把 logo/instructions 冲成 null 丢数据）；字段全部可选。 */
 const teamPatchInput = z.object({
-  id: z.string(),
+  id: z.string().regex(SAFE_ID),
   name: z.string().min(1).max(80).optional(),
   logo: z.string().max(64).nullable().optional(),
-  leadId: z.string().optional(),
-  memberIds: z.array(z.string()).min(1).max(20).optional(),
+  leadId: z.string().regex(SAFE_ID).optional(),
+  memberIds: z.array(z.string().regex(SAFE_ID)).min(1).max(20).optional(),
   instructions: z.string().max(8192).nullable().optional(),
 });
 
@@ -575,4 +616,11 @@ export const libraryMcpProbeRpc = defineRpc({
   name: "library.mcp.probe",
   input: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
   output: z.object({ server: mcpEntrySchema, toolCount: z.number().int().nonnegative() }),
+});
+
+/** F21 webhook secret 轮换（L4）：已认证插件客户端一次性取回新 secret；审计只记 hookId/botId/routineId 不记 secret。 */
+export const webhookRotateSecretRpc = defineRpc({
+  name: "webhook.rotate-secret",
+  input: z.object({ botId: z.string().regex(SAFE_ID), routineId: z.string().regex(SAFE_ID) }).strict(),
+  output: z.object({ hookId: z.string(), secret: z.string(), rotatedAt: z.string() }).strict(),
 });

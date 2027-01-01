@@ -1397,3 +1397,48 @@ export function boardEntries(routines: readonly RoutineRunRecord[], cap: number 
     )
     .slice(0, Math.max(0, cap));
 }
+
+export interface RunWatchSample {
+  runId: string;
+  state: string;
+}
+
+/**
+ * F19 重试后观察窗口：routines.retry 在入队/投递阶段即返回，可能刚新建 runId 或仍处于 running。
+ * 观察到新 runId（相对 retry 前快照）进入非 queued/running 终态，或超出 timeoutMs 窗口时结束轮询；
+ * 仍 queued/running、或尚未顶掉旧 runId 快照时继续轮询并保持重试按钮禁用。
+ */
+export function shouldContinueRunWatch(input: {
+  previousRunId: string | null;
+  latest: RunWatchSample | null;
+  startedAtMs: number;
+  nowMs: number;
+  timeoutMs?: number;
+}): boolean {
+  const timeoutMs = input.timeoutMs ?? 30_000;
+  if (input.nowMs - input.startedAtMs >= timeoutMs) return false;
+  const latest = input.latest;
+  if (!latest) return true;
+  if (latest.state === "queued" || latest.state === "running") return true;
+  if (input.previousRunId === null || latest.runId !== input.previousRunId) return false;
+  return true;
+}
+
+/** routines.retry 返回的 reason → 既有 i18n 键（不裸显服务端机器码）。 */
+export function retryFailureReasonKey(reason: string | null | undefined): string {
+  switch (reason) {
+    case "agent-busy":
+      return "runs.trigger.busy";
+    case "no-routine":
+    case "not-found":
+      return "runs.trigger.notFound";
+    default:
+      return "runs.retry.unavailable";
+  }
+}
+
+/** 常见机器停因映射既有 i18n 键；未映射返回 null（调用方走 localizeServerError 兜底）。 */
+export function runStopReasonKey(reason: string | null | undefined): string | null {
+  if (reason === "agent-busy" || reason === "previous-run-running") return "runs.trigger.busy";
+  return null;
+}

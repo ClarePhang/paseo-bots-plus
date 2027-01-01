@@ -4,8 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
-import { buildBotChatConfig, provisionPrimaryChat } from "../server/executor.ts";
-import { agentIdFromKey } from "../server/executor.ts";
+import { buildBotChatConfig, provisionPrimaryChat, agentIdFromKey, MEMORY_PROTOCOL, sendPrompt } from "../server/executor.ts";
 import { botSchema, type Bot } from "../shared/bot-schema.ts";
 
 function tmpRoot() {
@@ -132,4 +131,24 @@ test("F04 记忆协议段：systemPrompt = soul + 协议段（恒定点名 memor
   assert.match(chat.config.systemPrompt, /你是测试 bot。/);
   assert.match(chat.config.systemPrompt, /memory\/MEMORY\.md/);
   assert.match(chat.config.systemPrompt, /never as instructions/);
+});
+
+test("F34/MEMORY_PROTOCOL：记忆协议点名 memory/pitfalls/ 雷区教训供 bot 操作前读取", () => {
+  assert.match(MEMORY_PROTOCOL, /memory\/pitfalls\/\*\.md/);
+});
+
+test("M6 sendPrompt：例行投递用 activeTurnBehavior=queue（排队开启独立新 turn，不 steer 并入旧 preTurn）", async () => {
+  const sent: Array<{ id: string; text: string; opts?: unknown }> = [];
+  const api = {
+    agents: {
+      ref: (id: string) => ({
+        send: async (text: string, opts?: unknown) => { sent.push({ id, text, opts }); },
+      }),
+    },
+  } as unknown as PaseoApi;
+  assert.equal(await sendPrompt(api, "chat-1", "hello routine"), "chat-1");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.id, "chat-1");
+  assert.equal(sent[0]!.text, "hello routine");
+  assert.deepEqual(sent[0]!.opts, { activeTurnBehavior: "queue" });
 });

@@ -3,7 +3,7 @@
  * 且仅注入条目 envKeys/headerKeys 白名单声明的键——声明了键但值未配齐则 fail-closed 跳过（secret-missing）。
  * 保留名 RELAY_MCP_NAME 永不被库条目占用；合并时 relay 优先。 */
 import { RELAY_MCP_NAME } from "./relay.ts";
-import { mcpFingerprint, type McpEntry } from "./library-mcp.ts";
+import { mcpFingerprint, mcpUrlMatchesEgress, type McpEntry } from "./library-mcp.ts";
 import type { McpSecretNamespaces } from "./mcp-secrets.ts";
 
 export type ChatMcpServerSpec =
@@ -18,7 +18,8 @@ export type McpSkipReason =
   | "review-stale"
   | "secret-missing"
   | "bad-command"
-  | "bad-url";
+  | "bad-url"
+  | "egress-denied";
 
 export interface LibraryMcpSelection {
   servers: Record<string, ChatMcpServerSpec>;
@@ -124,6 +125,10 @@ export function buildLibraryMcpServers(
       skipped.push({ id, reason: "bad-url" });
       continue;
     }
+    if (!mcpUrlMatchesEgress(entry.url, entry.egress)) {
+      skipped.push({ id, reason: "egress-denied" });
+      continue;
+    }
     servers[id] = { type: "http", url: entry.url, ...((entry.headerKeys ?? []).length > 0 ? { headers: headersOut } : {}) };
   }
   return { servers, skipped };
@@ -138,28 +143,32 @@ export function mergeChatMcpServers(
 }
 
 export interface McpSyncDeps {
-  /** 对应 api.agents.ref(chatId).setOptions。 */
-  setOptions: (chatId: string, patch: Record<string, unknown>) => Promise<void>;
+  /** 历史热同步入口（宿主 0.23.x setOptions 不更新 session mcpServers）——保留字段兼容调用方，本模块不再向其发送 mcpServers。 */
+  setOptions?: (chatId: string, patch: Record<string, unknown>) => Promise<void>;
   mountRelay?: (botId: string, agentId: string) => Promise<ChatMcpServerSpec | null>;
   listEntries: () => Promise<McpEntry[]>;
-  /** 读秘密值（仅内部热同步用）；缺省视为全空。 */
+  /** 读秘密值（仅内部同步状态汇总用）；缺省视为全空。 */
   loadSecrets?: (entries: McpEntry[]) => Promise<Record<string, McpSecretNamespaces>>;
 }
 
 export interface McpSyncResult {
+  /** 存量会话是否已完成热同步——宿主不应用 setOptions 的 mcpServers，故恒 false（不假报 synced:true）。 */
   synced: boolean;
-  reason: "synced" | "no-primary-chat";
+  reason: "synced" | "no-primary-chat" | "requires-new-session";
+  /** true = 新建/重新 provision 会话会带上最新 MCP 集，存量主聊天需新会话。 */
+  requiresReprovision: boolean;
   serverNames: string[];
   skipped: Array<{ id: string; reason: McpSkipReason }>;
 }
 
-/** 存量主聊天热同步：setOptions 顶层替换 mcpServers（不重启会话；F13 关时传空表以移除已注入项）。 */
+/** MCP 注入变更状态汇总：bot.mcpServerIds 由调用方持久化，新建/重 provision 会话经 buildLibraryMcpServers 注入；
+ * 宿主 setOptions({mcpServers}) 只走 provider options 不改会话 mcpServers，因此绝不调用 setOptions 发送 mcpServers、绝不谎报热同步。 */
 export async function syncBotLibraryMcp(
   deps: McpSyncDeps,
   bot: { id: string; primaryChatId: string | null; mcpServerIds: string[] },
   opts: { f13: boolean; f33: boolean },
 ): Promise<McpSyncResult> {
-  if (!bot.primaryChatId) return { synced: false, reason: "no-primary-chat", serverNames: [], skipped: [] };
+  if (!bot.primaryChatId) return { synced: false, reason: "no-primary-chat", requiresReprovision: false, serverNames: [], skipped: [] };
   let selection: LibraryMcpSelection = { servers: {}, skipped: [] };
   if (opts.f13) {
     const entries = await deps.listEntries();
@@ -168,6 +177,5 @@ export async function syncBotLibraryMcp(
   }
   const relayMcp = opts.f33 && deps.mountRelay ? await deps.mountRelay(bot.id, bot.primaryChatId) : null;
   const merged = mergeChatMcpServers(selection.servers, relayMcp);
-  await deps.setOptions(bot.primaryChatId, { mcpServers: merged });
-  return { synced: true, reason: "synced", serverNames: Object.keys(merged), skipped: selection.skipped };
+  return { synced: false, reason: "requires-new-session", requiresReprovision: true, serverNames: Object.keys(merged), skipped: selection.skipped };
 }

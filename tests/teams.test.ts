@@ -82,9 +82,11 @@ test("teams.archive：置 archivedAt；归档后 update 拒改、teamOfBot 不�
   await seedBots(dir, [{ id: "bot-1" }, { id: "bot-2" }]);
   const team = await createTeam(dir, teamInput);
   assert.ok(await archiveTeam(dir, "alpha"));
-  // 幂等：已归档再 archive → false
+  // 状态变化递增 revision；幂等 false 不空涨 revision
+  assert.equal((await readTeams(dir)).teams[0]!.revision, team.revision + 1);
   assert.equal(await archiveTeam(dir, "alpha"), false);
-  await assert.rejects(() => updateTeam(dir, { id: "alpha", name: "X" }, team.revision), /已归档/);
+  assert.equal((await readTeams(dir)).teams[0]!.revision, team.revision + 1);
+  await assert.rejects(() => updateTeam(dir, { id: "alpha", name: "X" }, team.revision + 1), /已归档/);
   const file = await readTeams(dir);
   assert.notEqual(file.teams[0]!.archivedAt, null);
   assert.equal(teamOfBot(file, "bot-1"), null, "归档 team 不参与 bot→team 映射");
@@ -177,7 +179,7 @@ test("teams.archive 可逆恢复：archived=false 恢复 archivedAt/映射，幂
   const file = await readTeams(dir);
   assert.equal(file.teams[0]!.archivedAt, null);
   assert.equal(teamOfBot(file, "bot-1")?.id, "alpha", "恢复后 teamOfBot 重新映射");
-  assert.equal(file.teams[0]!.revision, team.revision + 1, "恢复递增 revision");
+  assert.equal(file.teams[0]!.revision, team.revision + 2, "归档与恢复状态变化各递增一次 revision");
   assert.equal(await archiveTeam(dir, "alpha", false), false, "未归档再恢复幂等返回 false");
   const restored = await updateTeam(dir, { id: "alpha", name: "恢复后可编辑" }, file.teams[0]!.revision);
   assert.equal(restored.name, "恢复后可编辑", "恢复后 update 可用");
@@ -196,4 +198,23 @@ test("teams.archive 可逆恢复：archived=false 恢复 archivedAt/映射，幂
   await archiveTeam(dir2, "alpha", true);
   assert.equal(await archiveBot(path.join(dir2, "registry"), "bot-1"), true);
   await assert.rejects(() => archiveTeam(dir2, "alpha", false), TeamRosterError);
+});
+
+test("M3：memberIds/leadId 路径穿越纵深防御——create/update/restore/validateRoster 拒绝且零磁盘写", async () => {
+  const dir = await tmpRoot();
+  await seedBots(dir, [{ id: "bot-1" }, { id: "bot-2" }]);
+  const traversal = "../bots/b1/workspace/poc";
+  await assert.rejects(() => createTeam(dir, { ...teamInput, memberIds: ["bot-1", traversal] }), /路径段|安全字符/);
+  await assert.rejects(() => createTeam(dir, { ...teamInput, leadId: traversal }), /路径段|安全字符/);
+  assert.equal(await fs.stat(path.join(dir, "teams.json")).catch(() => null), null, "create 非法成员零落盘");
+
+  await createTeam(dir, teamInput);
+  await assert.rejects(() => updateTeam(dir, { id: "alpha", memberIds: [traversal] }, 1), /路径段|安全字符/);
+  await assert.rejects(() => updateTeam(dir, { id: "alpha", leadId: traversal }, 1), /路径段|安全字符/);
+  assert.equal((await readTeams(dir)).teams[0]!.revision, 1, "update 非法成员未落盘 revision 不变");
+
+  assert.equal(await archiveTeam(dir, "alpha", true), true);
+  await assert.rejects(() => archiveTeam(dir, "../escape", true), /路径段/);
+  assert.throws(() => validateRoster("t", { leadId: "bot-1", memberIds: [traversal] }, [{ id: traversal, archived: false }]), /路径段/);
+  assert.equal(await fs.stat(path.join(path.dirname(dir), "bots")).catch(() => null), null, "未越目录读取/写入 bots 目录");
 });

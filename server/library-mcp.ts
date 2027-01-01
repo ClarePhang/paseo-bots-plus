@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { SAFE_ID } from "../shared/bot-schema.ts";
-import { ensureDir, readJson, writeJsonAtomic } from "./storage.ts";
+import { ensureDir, readJson, withFileLock, writeJsonAtomic } from "./storage.ts";
 
 export interface McpToolSnapshot {
   name: string;
@@ -56,6 +56,30 @@ export function assertHttpMcpUrl(url: string): void {
     throw new Error("http MCP 仅允许 https 或 http://localhost（fail-closed）");
   }
   if (parsed.hostname === "") throw new Error("http MCP url 缺少主机名");
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error("http MCP url 不允许携带内嵌用户凭据（userinfo）——秘密请使用 secrets store");
+  }
+}
+
+/** HTTP MCP 出站白名单校验（F13 egress：非空时必须命中至少一项 host 或 host:port，fail-closed）。 */
+export function mcpUrlMatchesEgress(rawUrl: string, egress: readonly string[]): boolean {
+  if (!egress || egress.length === 0) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!hostname) return false;
+  const defaultPort = parsed.protocol === "https:" ? "443" : parsed.protocol === "http:" ? "80" : "";
+  const effectivePort = parsed.port || defaultPort;
+  return egress.some((raw) => {
+    const item = raw.trim().toLowerCase();
+    const m = /^(.+):(\d{1,5})$/.exec(item);
+    if (m) return m[1] === hostname && m[2] === effectivePort;
+    return item === hostname;
+  });
 }
 
 /** 归一化旧文件可选字段（headerKeys 默认 []），所有读/写路径返回前统一走它。 */
@@ -112,36 +136,38 @@ export async function addMcp(
     tools?: McpToolSnapshot[];
   },
 ): Promise<McpEntry> {
-  assertMcpId(input.id);
-  if ((await readJson<McpEntry>(entryFile(libraryDir, input.id))) !== null) throw new Error(`MCP 已存在：${input.id}`);
-  if (input.transport === "stdio" && !input.command?.trim()) throw new Error("stdio MCP 需要 command");
-  if (input.transport === "http") assertHttpMcpUrl(input.url ?? "");
-  for (const host of input.egress ?? []) {
-    if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i.test(host)) {
-      throw new Error(`egress 白名单项非法（仅 host[:port]）：${host}`);
+  return withFileLock(entryFile(libraryDir, input.id), async () => {
+    assertMcpId(input.id);
+    if ((await readJson<McpEntry>(entryFile(libraryDir, input.id))) !== null) throw new Error(`MCP 已存在：${input.id}`);
+    if (input.transport === "stdio" && !input.command?.trim()) throw new Error("stdio MCP 需要 command");
+    if (input.transport === "http") assertHttpMcpUrl(input.url ?? "");
+    for (const host of input.egress ?? []) {
+      if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i.test(host)) {
+        throw new Error(`egress 白名单项非法（仅 host[:port]）：${host}`);
+      }
     }
-  }
-  const envKeys = [...new Set(input.envKeys ?? [])].sort();
-  const headerKeys = [...new Set(input.headerKeys ?? [])].sort();
-  for (const k of envKeys) if (!MCP_ENV_KEY_RE.test(k)) throw new Error(`非法 env 键名（须为环境变量名）：${k}`);
-  for (const k of headerKeys) if (!MCP_HEADER_KEY_RE.test(k)) throw new Error(`非法 header 键名：${k}`);
-  const entry: McpEntry = {
-    id: input.id,
-    title: input.title,
-    transport: input.transport,
-    command: input.transport === "stdio" ? input.command!.trim() : null,
-    url: input.transport === "http" ? input.url!.trim() : null,
-    envKeys,
-    headerKeys,
-    egress: [...new Set(input.egress ?? [])].sort(),
-    pin: input.pin,
-    tools: (input.tools ?? []).map((t) => ({ name: t.name, descriptionSha: t.descriptionSha })),
-    reviewedFingerprint: null,
-    enabled: false,
-  };
-  await ensureDir(path.join(libraryDir, "mcp"));
-  await writeJsonAtomic(entryFile(libraryDir, entry.id), entry);
-  return entry;
+    const envKeys = [...new Set(input.envKeys ?? [])].sort();
+    const headerKeys = [...new Set(input.headerKeys ?? [])].sort();
+    for (const k of envKeys) if (!MCP_ENV_KEY_RE.test(k)) throw new Error(`非法 env 键名（须为环境变量名）：${k}`);
+    for (const k of headerKeys) if (!MCP_HEADER_KEY_RE.test(k)) throw new Error(`非法 header 键名：${k}`);
+    const entry: McpEntry = {
+      id: input.id,
+      title: input.title,
+      transport: input.transport,
+      command: input.transport === "stdio" ? input.command!.trim() : null,
+      url: input.transport === "http" ? input.url!.trim() : null,
+      envKeys,
+      headerKeys,
+      egress: [...new Set(input.egress ?? [])].sort(),
+      pin: input.pin,
+      tools: (input.tools ?? []).map((t) => ({ name: t.name, descriptionSha: t.descriptionSha })),
+      reviewedFingerprint: null,
+      enabled: false,
+    };
+    await ensureDir(path.join(libraryDir, "mcp"));
+    await writeJsonAtomic(entryFile(libraryDir, entry.id), entry);
+    return entry;
+  });
 }
 
 /** 评审基线是否对应当前配置/工具快照（与 buildLibraryMcpServers 注入门同口径）。 */
@@ -152,39 +178,46 @@ export function mcpReviewCurrent(entry: McpEntry): boolean {
 /** review：登记当前 fingerprint 为评审基线；enable 前必须一致（变更即回 pending）。 */
 export async function reviewMcp(libraryDir: string, id: string): Promise<{ reviewedFingerprint: string }> {
   assertMcpId(id);
-  const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
-  if (!entry) throw new Error(`MCP 不存在：${id}`);
-  const base = normalizeMcpEntry(entry);
-  const fingerprint = mcpFingerprint(base);
-  await writeJsonAtomic(entryFile(libraryDir, id), { ...base, reviewedFingerprint: fingerprint });
-  return { reviewedFingerprint: fingerprint };
+  return withFileLock(entryFile(libraryDir, id), async () => {
+    const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
+    if (!entry) throw new Error(`MCP 不存在：${id}`);
+    const base = normalizeMcpEntry(entry);
+    const fingerprint = mcpFingerprint(base);
+    await writeJsonAtomic(entryFile(libraryDir, id), { ...base, reviewedFingerprint: fingerprint });
+    return { reviewedFingerprint: fingerprint };
+  });
 }
 
 export async function setMcpEnabled(libraryDir: string, id: string, enabled: boolean): Promise<McpEntry> {
   assertMcpId(id);
-  const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
-  if (!entry) throw new Error(`MCP 不存在：${id}`);
-  if (enabled) {
-    if (entry.reviewedFingerprint === null) throw new Error(`评审门：未评审，禁止启用：${id}`);
-    if (entry.reviewedFingerprint !== mcpFingerprint(entry)) {
-      throw new Error(`评审门：配置/工具快照与评审基线不一致（变更需重审）：${id}`);
+  return withFileLock(entryFile(libraryDir, id), async () => {
+    const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
+    if (!entry) throw new Error(`MCP 不存在：${id}`);
+    const base = normalizeMcpEntry(entry);
+    if (enabled) {
+      if (base.reviewedFingerprint === null) throw new Error(`评审门：未评审，禁止启用：${id}`);
+      if (base.reviewedFingerprint !== mcpFingerprint(base)) {
+        throw new Error(`评审门：配置/工具快照与评审基线不一致（变更需重审）：${id}`);
+      }
     }
-  }
-  const next = { ...normalizeMcpEntry(entry), enabled };
-  await writeJsonAtomic(entryFile(libraryDir, id), next);
-  return next;
+    const next = { ...base, enabled };
+    await writeJsonAtomic(entryFile(libraryDir, id), next);
+    return next;
+  });
 }
 
 /** 探测后写回工具快照（不动 reviewedFingerprint——指纹变化使 reviewCurrent=false，须重新评审后才恢复注入）。
  * 空 tools 也允许写入（服务器确实 0 工具是合法探测结果）；失败由调用方在写前抛错，本函数只负责原子写。 */
 export async function setMcpToolsSnapshot(libraryDir: string, id: string, tools: McpToolSnapshot[]): Promise<McpEntry> {
   assertMcpId(id);
-  const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
-  if (!entry) throw new Error(`MCP 不存在：${id}`);
-  const next: McpEntry = {
-    ...normalizeMcpEntry(entry),
-    tools: tools.map((t) => ({ name: t.name, descriptionSha: t.descriptionSha })),
-  };
-  await writeJsonAtomic(entryFile(libraryDir, id), next);
-  return next;
+  return withFileLock(entryFile(libraryDir, id), async () => {
+    const entry = await readJson<McpEntry>(entryFile(libraryDir, id));
+    if (!entry) throw new Error(`MCP 不存在：${id}`);
+    const next: McpEntry = {
+      ...normalizeMcpEntry(entry),
+      tools: tools.map((t) => ({ name: t.name, descriptionSha: t.descriptionSha })),
+    };
+    await writeJsonAtomic(entryFile(libraryDir, id), next);
+    return next;
+  });
 }

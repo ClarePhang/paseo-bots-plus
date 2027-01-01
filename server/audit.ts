@@ -37,6 +37,10 @@ function dayFile(auditDir: string, ts: string) {
   return path.join(auditDir, day, `${day}.jsonl`);
 }
 
+function errCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | null)?.code;
+}
+
 /** 审计行先于动作落盘（调用方保证顺序）；哈希链 prev 指向同日文件最后一行，哈希覆盖完整条目。
  * 进程内串行队列：并发 append 读到相同 prev 会断链，此处强制同一 auditDir 的写入线性化。 */
 let appendChain: Promise<unknown> = Promise.resolve();
@@ -68,8 +72,10 @@ async function lastHash(file: string): Promise<string> {
   let raw: string;
   try {
     raw = await fs.readFile(file, "utf8");
-  } catch {
-    return "";
+  } catch (error) {
+    // M11：仅 ENOENT 视为尚无审计；EACCES/EIO 等真实 I/O 错误上抛，绝不静默以 prev="" 续写断链。
+    if (errCode(error) === "ENOENT") return "";
+    throw error;
   }
   const lines = raw.split("\n").filter((l) => l.trim() !== "");
   if (lines.length === 0) return "";
@@ -83,16 +89,20 @@ async function lastHash(file: string): Promise<string> {
   }
 }
 
-/** 尾部 n 行（doctor/audit.tail 用）。 */
+/** 尾部 n 行（doctor/audit.tail 用；上限 200）。从最新日文件倒序限量收集，不跨全部历史 unshift 大数组。 */
 export async function tailLines(auditDir: string, n: number): Promise<string[]> {
+  const limit = Math.max(0, Math.min(200, Math.floor(n)));
+  if (limit === 0) return [];
   let files: string[];
   try {
     files = (await fs.readdir(auditDir)).sort();
   } catch {
     return [];
   }
-  const collected: string[] = [];
-  for (const day of files.reverse()) {
+  /** 收集顺序为「最新行在前」，最后一次性 reverse 成时间正序（≤limit 个元素，绝不 unshift spread）。 */
+  const newestFirst: string[] = [];
+  for (let i = files.length - 1; i >= 0 && newestFirst.length < limit; i--) {
+    const day = files[i]!;
     const dayPath = path.join(auditDir, day, `${day}.jsonl`);
     let raw: string;
     try {
@@ -100,30 +110,52 @@ export async function tailLines(auditDir: string, n: number): Promise<string[]> 
     } catch {
       continue;
     }
-    collected.unshift(...raw.split("\n").filter((l) => l.trim() !== ""));
+    if (raw === "") continue;
+    const endsWithNewline = raw.endsWith("\n");
+    const lines = raw.split("\n");
+    // 末尾空串（结尾换行）或未完成写入的半行（无结尾换行）跳过，避免展示半条 JSON。
+    if (lines.at(-1) === "") lines.pop();
+    else if (!endsWithNewline) lines.pop();
+    for (let j = lines.length - 1; j >= 0 && newestFirst.length < limit; j--) {
+      const line = lines[j]!;
+      if (line.trim() !== "") newestFirst.push(line);
+    }
   }
-  return collected.slice(-n);
+  return newestFirst.reverse();
 }
 
-/** 哈希链校验：返回首条被破坏的行号（1-based），完好返回 null。 */
-export async function verifyChain(auditDir: string): Promise<number | null> {
+/** 哈希链校验：完好/尚无审计文件（ENOENT）返回 null；链断裂返回首条破坏行号（1-based number）；
+ * EACCES/EIO/readdir 失败等真实读取错误返回描述性字符串（非 null——LR-2 与 Doctor 据此判不健康，绝不误报健康）。
+ * 批间/文件间 setImmediate 让出事件循环，避免全量 SHA-256 同步阻塞。opts.maxDays 可限定只校验最近 N 个日文件。 */
+export async function verifyChain(
+  auditDir: string,
+  opts: { maxDays?: number; yieldEvery?: number } = {},
+): Promise<number | string | null> {
   let files: string[];
   try {
     files = (await fs.readdir(auditDir)).sort();
-  } catch {
-    return null;
+  } catch (error) {
+    if (errCode(error) === "ENOENT") return null;
+    return `审计目录读取失败：${errCode(error) ?? String(error).slice(0, 120)}`;
   }
+  if (opts.maxDays !== undefined && opts.maxDays >= 0) {
+    files = files.slice(Math.max(0, files.length - opts.maxDays));
+  }
+  const yieldEvery = Math.max(1, opts.yieldEvery ?? 2000);
   let lineNo = 0;
+  const yieldLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
   for (const day of files) {
     const dayPath = path.join(auditDir, day, `${day}.jsonl`);
     let raw: string;
     try {
       raw = await fs.readFile(dayPath, "utf8");
-    } catch {
-      continue;
+    } catch (error) {
+      if (errCode(error) === "ENOENT") continue;
+      return `审计文件读取失败（${day}）：${errCode(error) ?? String(error).slice(0, 120)}`;
     }
     let prev = ""; // 每日文件链独立：与 appendAudit 的 lastHash(file) 同口径（首行 prev=""）
-    for (const line of raw.split("\n").filter((l) => l.trim() !== "")) {
+    const lines = raw.split("\n").filter((l) => l.trim() !== "");
+    for (const line of lines) {
       lineNo += 1;
       let parsed: ChainedLine;
       try {
@@ -136,7 +168,9 @@ export async function verifyChain(auditDir: string): Promise<number | null> {
       // 双口径：新行按 v2（含 phase），历史行按 v1 兼容（L1 上线前写入的链不得误报断裂）
       if (parsed.prev !== prev || (parsed.hash !== expectV2 && parsed.hash !== expectV1)) return lineNo;
       prev = parsed.hash;
+      if (lineNo % yieldEvery === 0) await yieldLoop();
     }
+    await yieldLoop();
   }
   return null;
 }

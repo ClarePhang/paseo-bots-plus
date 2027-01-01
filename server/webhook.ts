@@ -25,7 +25,7 @@ export interface WebhookScheduler {
    *  ok=true+triggered=false+reason="agent-busy"=接收但被 per-agent 单飞跳过。
    *  event（C⑩ 低危收尾）：HMAC 验证后的 body 以 UNTRUSTED 标注块透传进 prompt（上游 runPrompt 同构）；
    *  空 body 不传（prompt 原样，无标注块噪声）。 */
-  runNow(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }>;
+  runNow(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: string }>;
 }
 
 export interface HookSecretRecord {
@@ -151,6 +151,8 @@ export interface WebhookServerOptions {
   secrets: SecretsStore;
   /** 缺省 0：127.0.0.1 随机高位端口。 */
   port?: number;
+  /** L4：bot 级 F21 生效门（host ∧ bot）。仅在 HMAC 签名验证通过后调用；返回 false → 403 不触发 runNow。 */
+  isBotEnabled?: (botId: string) => Promise<boolean>;
 }
 
 interface RateBucket {
@@ -201,6 +203,7 @@ function readBody(req: http.IncomingMessage, maxBytes: number, onTooLarge: () =>
 export class WebhookServer {
   private readonly scheduler: WebhookScheduler;
   private readonly secrets: SecretsStore;
+  private readonly isBotEnabled?: (botId: string) => Promise<boolean>;
   private readonly portOption: number;
   private readonly buckets = new Map<string, RateBucket>();
   private inflight = 0;
@@ -210,6 +213,7 @@ export class WebhookServer {
   constructor(opts: WebhookServerOptions) {
     this.scheduler = opts.scheduler;
     this.secrets = opts.secrets;
+    this.isBotEnabled = opts.isBotEnabled;
     this.portOption = opts.port ?? 0;
   }
 
@@ -278,6 +282,15 @@ export class WebhookServer {
       breadcrumb(`POST /hooks/${hookId} bytes=${body.bytes} result=401-signature`);
       respond(res, 401, { ok: false, error: "bad-signature" });
       return;
+    }
+    if (this.isBotEnabled) {
+      // 仅在签名校验通过后查询 bot F21（未认证探测无法感知 flag 状态）；异常按 fail-closed 处理；不消费限流预算。
+      const enabled = await this.isBotEnabled(record.botId).catch(() => false);
+      if (!enabled) {
+        breadcrumb(`POST /hooks/${hookId} bytes=${body.bytes} result=403-f21-disabled-for-bot`);
+        respond(res, 403, { ok: false, error: "f21-disabled-for-bot" });
+        return;
+      }
     }
     if (!this.admitRate(hookId)) {
       breadcrumb(`POST /hooks/${hookId} bytes=${body.bytes} result=429-rate`);

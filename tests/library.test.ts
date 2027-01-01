@@ -225,3 +225,59 @@ test("旧格式条目：缺新字段时 list 不崩、默认值补齐（bodyPath
   assert.equal(list[0]?.origin, "manual");
   assert.deepEqual(list[0]?.scanHits, []);
 });
+
+test("M2 PoC：materializeSkills 拒绝写穿 SKILL.md / 技能目录 / skillsRoot 符号链接，清理也不触碰外部目标", async () => {
+  const lib = await tmp();
+  const ws = await tmp();
+  const outside = await tmp();
+  const victimFile = path.join(outside, "victim.md");
+  await fs.writeFile(victimFile, "OUTSIDE-VICTIM-UNCHANGED", "utf8");
+  const victimDir = path.join(outside, "victim-dir");
+  await fs.mkdir(victimDir);
+  await fs.writeFile(path.join(victimDir, "keep.txt"), "KEEP-ME", "utf8");
+
+  for (const id of ["link-file", "link-dir"]) {
+    await addSkill(lib, { id, title: id, body: `managed body for ${id}\n` });
+    await reviewSkill(lib, id);
+    await enableSkill(lib, id);
+  }
+
+  // 预置攻击符号链接：1) SKILL.md → 外部文件；2) 技能目录 → 外部目录
+  const skillsDir = path.join(ws, ".claude", "skills");
+  await fs.mkdir(path.join(skillsDir, "link-file"), { recursive: true });
+  await fs.symlink(victimFile, path.join(skillsDir, "link-file", "SKILL.md"));
+  await fs.symlink(victimDir, path.join(skillsDir, "link-dir"), "dir");
+
+  const r1 = await materializeSkills(lib, ws);
+  assert.equal(r1.copied, 2);
+  assert.deepEqual(r1.skipped, []);
+  assert.equal(await fs.readFile(victimFile, "utf8"), "OUTSIDE-VICTIM-UNCHANGED", "外部 victim 文件未被覆写");
+  assert.equal(await fs.readFile(path.join(victimDir, "keep.txt"), "utf8"), "KEEP-ME", "外部 victim 目录内容未动");
+  assert.equal(await fs.stat(path.join(victimDir, "SKILL.md")).catch(() => null), null, "未通过目录符号链接在外部建 SKILL.md");
+  const stLinkFile = await fs.lstat(path.join(skillsDir, "link-file", "SKILL.md"));
+  assert.ok(stLinkFile.isFile() && !stLinkFile.isSymbolicLink(), "目标位置被替换为常规文件");
+  const stLinkDir = await fs.lstat(path.join(skillsDir, "link-dir"));
+  assert.ok(stLinkDir.isDirectory() && !stLinkDir.isSymbolicLink(), "技能目录位置被替换为真实目录");
+
+  // 清理路径：disable 前把 SKILL.md 换成指向外部 victim2 的符号链接 → 清理不得写/删 victim2
+  const victim2 = path.join(outside, "victim2.md");
+  await fs.writeFile(victim2, "managed body for link-file\n", "utf8"); // 即便内容哈希完全一致也只 unlink 链接
+  const targetSkillMd = path.join(skillsDir, "link-file", "SKILL.md");
+  await fs.unlink(targetSkillMd);
+  await fs.symlink(victim2, targetSkillMd);
+  await disableSkill(lib, "link-file");
+  await materializeSkills(lib, ws);
+  assert.equal(await fs.readFile(victim2, "utf8"), "managed body for link-file\n", "清理路径未删除或改写外部 victim2");
+
+  // skillsRoot 本身为符号链接 → 替换为 workspace 内真实目录，不写入外部目录
+  const ws2 = await tmp();
+  const outsideSkills = path.join(outside, "outside-skills");
+  await fs.mkdir(outsideSkills);
+  await fs.mkdir(path.join(ws2, ".claude"), { recursive: true });
+  await fs.symlink(outsideSkills, path.join(ws2, ".claude", "skills"), "dir");
+  const r2 = await materializeSkills(lib, ws2);
+  assert.equal(r2.copied, 1); // 只剩 link-dir 启用
+  assert.equal(await fs.stat(path.join(outsideSkills, "link-dir")).catch(() => null), null, "skillsRoot 符号链接未被跟随写入外部");
+  const stRoot = await fs.lstat(path.join(ws2, ".claude", "skills"));
+  assert.ok(stRoot.isDirectory() && !stRoot.isSymbolicLink());
+});

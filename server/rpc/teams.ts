@@ -53,7 +53,7 @@ export function registerTeamsRpc(server: PluginServerContext, deps: RpcHandlerDe
     return { ok };
   });
 
-  // ── teams.import（F31 团队包）：全量预校验后一次性创建；flags={} + channels={} 强制 ──
+  // ── teams.import（F31 团队包）：全量预校验后一次性创建；非锁定 flags 显式 false + routines paused + channels={} 强制 ──
   server.handle(teamsImportPackRpc, async ({ json }) => {
     const host = await hostFlags();
     const f31 = computeFlags({}, host).find((f) => f.id === "F31")?.effective ?? false;

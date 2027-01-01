@@ -113,7 +113,7 @@ test("mergeChatMcpServers 与 buildBotChatConfig：relay 键恒优先，空集�
   assert.equal(none.config.mcpServers, undefined, "无 relay 无库项时不写 mcpServers");
 });
 
-test("syncBotLibraryMcp：主聊天热同步合并 relay；F13 关清空库项但保留 relay；无 chat 不发 setOptions", async () => {
+test("M13② syncBotLibraryMcp：诚实报告需新会话/重 provision，绝不向 setOptions 发送 mcpServers 或谎报 synced", async () => {
   const entries = [okEntry({ id: "s1" })];
   const bot = botWith(["s1"], { primaryChatId: "chat_primary_1" });
   const calls: Array<{ chatId: string; patch: Record<string, unknown> }> = [];
@@ -125,33 +125,53 @@ test("syncBotLibraryMcp：主聊天热同步合并 relay；F13 关清空库项�
     listEntries: async () => entries,
   };
   const r = await syncBotLibraryMcp(deps, bot, { f13: true, f33: true });
-  assert.equal(r.synced, true);
+  assert.equal(r.synced, false, "存量会话未热同步，不得报 synced:true");
+  assert.equal(r.requiresReprovision, true);
+  assert.equal(r.reason, "requires-new-session");
   assert.deepEqual(r.serverNames, ["s1", RELAY_MCP_NAME]);
-  const patch1 = calls[0].patch.mcpServers as Record<string, { type: string }>;
-  assert.equal(patch1.s1.type, "stdio");
-  assert.equal(patch1[RELAY_MCP_NAME].type, "http");
+  assert.equal(calls.length, 0, "不向 setOptions 传 mcpServers（宿主不更新会话 mcpServers）");
 
-  calls.length = 0;
-  await syncBotLibraryMcp(deps, bot, { f13: false, f33: true });
-  const patch2 = calls[0].patch.mcpServers as Record<string, unknown>;
-  assert.deepEqual(Object.keys(patch2), [RELAY_MCP_NAME], "F13 off 移除库项但不动 relay");
+  const off = await syncBotLibraryMcp(deps, bot, { f13: false, f33: true });
+  assert.equal(off.synced, false);
+  assert.deepEqual(off.serverNames, [RELAY_MCP_NAME], "F13 off 预期新会话仅保留 relay");
 
   const noChat = await syncBotLibraryMcp(deps, { ...bot, primaryChatId: null }, { f13: true, f33: false });
   assert.equal(noChat.synced, false);
   assert.equal(noChat.reason, "no-primary-chat");
-  assert.equal(calls.length, 1, "无 primaryChat 不发 setOptions");
+  assert.equal(noChat.requiresReprovision, false);
+  assert.equal(calls.length, 0);
 });
 
-test("syncBotLibraryMcp：setOptions 拒绝向上抛（调用方记审计失败）", async () => {
+test("M13② syncBotLibraryMcp：即便 setOptions 会抛错也从不调用它", async () => {
   const bot = botWith([], { primaryChatId: "chat_x" });
-  await assert.rejects(
-    syncBotLibraryMcp(
-      { setOptions: async () => { throw new Error("provider cannot apply live"); }, listEntries: async () => [] },
-      bot,
-      { f13: true, f33: false },
-    ),
-    /cannot apply live/,
+  const r = await syncBotLibraryMcp(
+    {
+      setOptions: async () => { throw new Error("provider cannot apply live"); },
+      listEntries: async () => [],
+    },
+    bot,
+    { f13: true, f33: false },
   );
+  assert.equal(r.synced, false);
+  assert.equal(r.requiresReprovision, true);
+});
+
+test("M4 F13 egress：http 注入校验 host 与可选 port 白名单，不匹配 fail-closed 跳过并记入 skipped", () => {
+  const hostOnly = okEntry({ id: "e-host", transport: "http", command: null, url: "https://mcp.example.com:8443/sse", egress: ["mcp.example.com"] });
+  const portOk = okEntry({ id: "e-port-ok", transport: "http", command: null, url: "https://mcp.example.com:8443/sse", egress: ["mcp.example.com:8443"] });
+  const portBad = okEntry({ id: "e-port-bad", transport: "http", command: null, url: "https://mcp.example.com:8443/sse", egress: ["mcp.example.com:443"] });
+  const hostBad = okEntry({ id: "e-host-bad", transport: "http", command: null, url: "https://unapproved.example.net/sse", egress: ["mcp.example.com"] });
+  const noEgress = okEntry({ id: "e-none", transport: "http", command: null, url: "https://anywhere.example.org/sse", egress: [] });
+
+  const sel = buildLibraryMcpServers(
+    botWith(["e-host", "e-port-ok", "e-port-bad", "e-host-bad", "e-none"]),
+    [hostOnly, portOk, portBad, hostBad, noEgress],
+  );
+  assert.deepEqual(Object.keys(sel.servers).sort(), ["e-host", "e-none", "e-port-ok"]);
+  assert.deepEqual(sel.skipped, [
+    { id: "e-port-bad", reason: "egress-denied" },
+    { id: "e-host-bad", reason: "egress-denied" },
+  ]);
 });
 
 test("parseCommandLine 吸收 B：Windows 路径反斜杠不丢、控制字符/换行拒绝", () => {

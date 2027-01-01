@@ -14,6 +14,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import path from "node:path";
 import { z, type ZodType } from "zod";
 import { ensureDir, readJson } from "./storage.ts";
@@ -243,6 +244,8 @@ export interface McpServerConfig {
 
 export class Relay {
   private server: Server | null = null;
+  /** 活跃连接 socket 跟踪（M12③）：close 宽限期后强制 destroy，防挂起 POST/ask_bot 永久卡住 close。 */
+  private readonly sockets = new Set<Socket>();
   private listening: Promise<number> | null = null;
   /** close() 竞态标志：start 进行中被 close → listen 完成后立即收掉，不留孤儿监听。 */
   private closed = false;
@@ -273,6 +276,10 @@ export class Relay {
       this.closed = false;
       const state = await this.loadState();
       const server = http.createServer((request, response) => void this.handle(request, response));
+      server.on?.("connection", (socket) => {
+        this.sockets.add(socket);
+        socket.once("close", () => this.sockets.delete(socket));
+      });
       const listen = (port: number) => {
         const { promise, resolve, reject } = Promise.withResolvers<number>();
         server.once("error", reject);
@@ -318,16 +325,36 @@ export class Relay {
     return this.listening;
   }
 
-  /** 关停：await 真实 close 完成（keep-alive 残留连接不阻塞）；start 进行中调用由 start 侧 closed 检查兜底。 */
+  /** 关停：先 closeIdleConnections，宽限 2s 未退出则销毁全部 socket（挂起请求对端见连接关闭可重试），保证 close() 有界返回。 */
   async close(): Promise<void> {
     this.closed = true;
     const server = this.server;
     this.server = null;
     this.listening = null;
-    if (!server) return;
+    const sockets = this.sockets;
+    if (!server) {
+      for (const s of sockets) s.destroy();
+      sockets.clear();
+      return;
+    }
     const { promise, resolve } = Promise.withResolvers<void>();
-    server.closeIdleConnections();
-    server.close(() => resolve());
+    let settled = false;
+    const timer = setTimeout(() => {
+      server.closeAllConnections?.();
+      for (const s of sockets) s.destroy();
+      finish();
+    }, 2000);
+    timer.unref?.();
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const s of sockets) s.destroy();
+      sockets.clear();
+      resolve();
+    };
+    server.closeIdleConnections?.();
+    server.close(() => finish());
     await promise;
   }
 

@@ -1,6 +1,6 @@
 // server/rpc/context.ts
 /**
- * A1 领域拆分（2027-01-01）：46 个 RPC handler 按领域迁至 server/rpc/*，本文件是共享依赖的
+ * A1 领域拆分（2027-01-01）：RPC handler 按领域迁至 server/rpc/*，本文件是共享依赖的
  * 显式契约。纯移动重构：契约/审计/调度不变量不变；index.server.ts 保留基础设施装配
  * （relay/scheduler/approvals/webhook/bridges/hooks/共享闭包）与生命周期清理。
  */
@@ -55,4 +55,6 @@ export interface RpcHandlerDeps {
   // ── webhook kill-switch（flags.set F21 用）──
   startWebhook: () => Promise<void>;
   stopWebhook: () => Promise<void>;
+  /** L4 F21 webhook secret 轮换（不含审计，由 handler 经 auditMutation 包裹）；返回 null=目标不存在。 */
+  rotateWebhookSecret: (botId: string, routineId: string) => Promise<{ hookId: string; secret: string; rotatedAt: string } | null>;
 }

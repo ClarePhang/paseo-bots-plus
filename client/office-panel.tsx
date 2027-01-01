@@ -45,8 +45,11 @@ import {
   nextPresenceChange,
   parseRoutineRunRecord,
   presences as presencesOf,
+  retryFailureReasonKey,
+  runStopReasonKey,
   shareOffice,
   sharePresences,
+  shouldContinueRunWatch,
   type BoardEntry,
   type Office,
   type Presence,
@@ -55,6 +58,7 @@ import {
   type RoutineRunState,
   type Visitor,
 } from "./office-model.ts";
+import { localizeServerError } from "./srv-error-i18n.ts";
 import { candidatesOf, isWanted, type FeedCandidate } from "./feed-plan.ts";
 import { useFeed } from "./use-feed.ts";
 import { OfficeScene, highlighted as computeHighlighted, indexNodes, officeScale, routinePropColor, stateColor, zoomStep, type SceneScale } from "./office-view.tsx";
@@ -233,9 +237,19 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
   const scale: SceneScale = useMemo(() => fitted, [fitted.scale, fitted.widthTiles]);
   const zoomOut = zoomStep(scale.scale, -1, size.scene, pixelRatio);
   const zoomIn = zoomStep(scale.scale, 1, size.scene, pixelRatio);
+  // 与列表分支（matches(node.agent, query, group.name)）一致：scopeName 给房间/bot 名供搜索命中。
+  const groupNameByBot = useMemo(() => new Map(groups.map((group) => [group.botId, group.name])), [groups]);
   const highlightSet = useMemo(
-    () => (mode === "office" ? computeHighlighted(roots, stateFilter, query, () => null) : null),
-    [mode, roots, stateFilter, query],
+    () =>
+      mode === "office"
+        ? computeHighlighted(roots, stateFilter, query, (agent) => {
+            const botId = botOf(agent);
+            if (!botId) return null;
+            const bot = botsMap.get(botId);
+            return [groupNameByBot.get(botId), bot?.name, bot?.title].filter(Boolean).join("\n") || null;
+          })
+        : null,
+    [mode, roots, stateFilter, query, botsMap, groupNameByBot],
   );
 
   // A closed chat has no desk, but it keeps the one it had until it has walked out of the door.
@@ -335,7 +349,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
     const visible = inView ? new Set(inView) : null;
     return candidatesOf(visibleGroups.filter((group) => !visible || visible.has(group.botId)).flatMap((group) => group.roots));
   }, [visibleGroups, inView]);
-  const feed = useFeed(paseo, candidates, { enabled: shown && office && sceneShown });
+  const feed = useFeed(paseo, candidates, { enabled: active && shown && office && sceneShown });
 
   // 红线⑥ stale 标记: a wanted agent without a live slot means the feed's
   // subscription is down (or its budget could not be spent). The office keeps
@@ -926,46 +940,60 @@ function RunDetailCard({
   onClose: () => void;
 }) {
   const { colors } = theme;
-  const [run, setRun] = useState<RunRow | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [watch, setWatch] = useState<{ previousRunId: string | null; startedAtMs: number } | null>(null);
   const [retrying, setRetrying] = useState(false);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  // watch 期间 1.5s 轮询 runs.tail；未 watch 时 intervalMs=null 只在挂载/input 变化时拉一次（不重置 data）。
+  const tail = useRpcPoll(client, runsTailRpc, { botId: target.botId, routineId: target.routineId, limit: 1 }, watch !== null ? 1_500 : null);
+  const run = tail.data?.runs[0] ?? null;
+  const busyRetry = retrying || watch !== null;
   useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    setError(null);
-    setRun(null);
-    client
-      .rpc(runsTailRpc, { botId: target.botId, routineId: target.routineId, limit: 1 })
-      .then((result) => {
-        if (alive) setRun(result.runs[0] ?? null);
+    if (!watch) return;
+    if (
+      !shouldContinueRunWatch({
+        previousRunId: watch.previousRunId,
+        latest: run ? { runId: run.runId, state: run.state } : null,
+        startedAtMs: watch.startedAtMs,
+        nowMs: Date.now(),
       })
-      .catch((e: unknown) => {
-        if (alive) setError(errorText(e));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [client, target.botId, target.routineId, refreshTick]);
-  /** F19：interrupted 的 run 可人工重放一次（server 侧只接受 interrupted；成功即刷新明细）。 */
+    ) {
+      setWatch(null);
+    }
+  }, [run, watch]);
+  useEffect(() => {
+    if (!watch) return;
+    const remaining = Math.max(0, 30_000 - (Date.now() - watch.startedAtMs));
+    const timer = setTimeout(() => setWatch(null), remaining);
+    return () => clearTimeout(timer);
+  }, [watch]);
+  useEffect(() => {
+    setWatch(null);
+    setRetryError(null);
+  }, [target.botId, target.routineId]);
+  /** F19：interrupted 的 run 可人工重放一次；入队后轮询到新 run 终态（或 30s 上限）才放开重试。 */
   async function retryRun() {
-    if (retrying) return;
+    if (retrying || watch) return;
     setRetrying(true);
-    setError(null);
+    setRetryError(null);
     try {
       const result = await client.rpc(routinesRetryRpc, { botId: target.botId, routineId: target.routineId });
-      if (!result.ok) throw new Error(result.reason ?? "not-interrupted");
-      setRefreshTick((tick) => tick + 1);
+      if (!result.ok) {
+        setRetryError(t(retryFailureReasonKey(result.reason)));
+        return;
+      }
+      setWatch({ previousRunId: run?.runId ?? null, startedAtMs: Date.now() });
+      tail.refresh();
     } catch (e) {
-      setError(errorText(e));
+      setRetryError(errorText(e));
     } finally {
       setRetrying(false);
     }
   }
+  const reasonText = (value: string | null) => {
+    if (!value) return t("office.board.detail.none");
+    const key = runStopReasonKey(value);
+    return key ? t(key) : localizeServerError(value);
+  };
   const row = (label: string, value: string) => (
     <View style={{ flexDirection: "row", gap: 8 }}>
       <Text style={{ color: colors.foregroundMuted, fontSize: 12, width: 92 }}>{label}</Text>
@@ -974,6 +1002,7 @@ function RunDetailCard({
       </Text>
     </View>
   );
+  const loadError = retryError ?? tail.error;
   return (
     <Modal title={t("office.board.detail.title")} open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Modal.Content>
@@ -981,30 +1010,33 @@ function RunDetailCard({
           <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
             {target.name}
           </Text>
-          {loading ? (
+          {tail.loading ? (
             <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("office.board.detail.loading")}</Text>
-          ) : error !== null ? (
-            <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{fmt(t("office.board.detail.error"), { message: error })}</Text>
           ) : run === null ? (
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("office.board.detail.empty")}</Text>
+            <>
+              <Text style={{ color: loadError ? colors.statusDanger : colors.foregroundMuted, fontSize: 12 }}>
+                {loadError !== null ? fmt(t("office.board.detail.error"), { message: loadError }) : t("office.board.detail.empty")}
+              </Text>
+            </>
           ) : (
             <>
               {row(t("office.board.detail.runId"), run.runId)}
               {row(t("office.board.detail.state"), runStateLabel(run.state))}
               {row(t("office.board.detail.started"), run.startedAt ?? t("office.board.detail.none"))}
               {row(t("office.board.detail.ended"), run.endedAt ?? t("office.board.detail.none"))}
-              {row(t("office.board.detail.stopReason"), run.stopReason ?? t("office.board.detail.none"))}
-              {row(t("office.board.detail.bridgeStopReason"), run.bridgeStopReason ?? t("office.board.detail.none"))}
+              {row(t("office.board.detail.stopReason"), reasonText(run.stopReason))}
+              {row(t("office.board.detail.bridgeStopReason"), reasonText(run.bridgeStopReason))}
               {row(t("office.board.detail.failures"), String(run.consecutiveFailures))}
               {row(t("office.board.detail.wrote"), run.writeOccurred ? t("office.board.detail.wroteYes") : t("office.board.detail.wroteNo"))}
-              {run.state === "interrupted" ? (
+              {loadError !== null ? <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{loadError}</Text> : null}
+              {run.state === "interrupted" || watch !== null ? (
                 <View style={{ flexDirection: "row", paddingTop: 4 }}>
                   <Button
                     colors={colors}
                     variant="default"
-                    label={retrying ? t("office.board.detail.retrying") : t("office.board.detail.retry")}
-                    loading={retrying}
-                    disabled={retrying}
+                    label={busyRetry ? t("office.board.detail.retrying") : t("office.board.detail.retry")}
+                    loading={busyRetry}
+                    disabled={busyRetry}
                     onPress={() => void retryRun()}
                   />
                 </View>

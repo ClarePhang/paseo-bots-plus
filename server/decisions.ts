@@ -11,9 +11,11 @@ import type { z } from "zod";
 import { decisionEntryV1 } from "../shared/bots-contract.ts";
 import { appendAudit } from "./audit.ts";
 import { writeJsonAtomic } from "./storage.ts";
+import { contractDir } from "./paths.ts";
 
-export function decisionsFile(dataRoot: string) {
-  return path.join(dataRoot, "..", "bots-contract", "paseo-im-decisions.json");
+/** 跨插件契约文件：统一走 paths.contractDir（shadow 隔离 patch contractDir 后不再拼回生产目录）。 */
+export function decisionsFile(_dataRoot?: string) {
+  return path.join(contractDir, "paseo-im-decisions.json");
 }
 
 /** P1-6：已消费 decisionId 持久化（bots+ 自有簿记文件，非跨插件契约；paseo-im 写方另有 ref+behavior 防重=双保险之二）。 */
@@ -52,7 +54,8 @@ export function newDecisionsState(): DecisionsState {
 /** P2c 补丁（生产实测：插件进程重启丢 notifiedRefs 内存登记 → owner 决策被 not-notified 拒）。
  *  notifiedRefs 落盘 0600（审批决策面口径）——重启 load 恢复；失败=空（fail-closed 同现状）。 */
 function notifiedFile(dataRoot: string) {
-  return path.join(dataRoot, "..", "bots-contract", "decisions-notified.json");
+  // 私有簿记文件（paseo-im/observatory 不读）——放 dataRoot 而非 bots-contract（D5）。
+  return path.join(dataRoot, "decisions-notified.json");
 }
 
 export async function loadNotified(state: DecisionsState, dataRoot: string): Promise<void> {
@@ -220,5 +223,15 @@ async function handleDecisionEntry(
     payload: { ref: d.ref, behavior: d.behavior, decisionId: d.decisionId, channelUser: d.channelUser },
   });
   const result = await deps.decide(d.ref, d.behavior === "allow");
-  await deps.receipt({ ref: d.ref, behavior: d.behavior, applied: result.status === "applied" }).catch(() => {});
+  // M8② IM 回执必须同时看 applied===true 与 status==="applied"（sha 冲突/写回失败时 applied=false，不得报「已执行」）。
+  const applied = result.applied === true && result.status === "applied";
+  if (!applied) {
+    await appendAudit(deps.auditDir, {
+      ts: new Date().toISOString(),
+      actor: "paseo-im-owner",
+      action: "decision.apply-failed",
+      payload: { ref: d.ref, behavior: d.behavior, decisionId: d.decisionId, decideStatus: result.status, decideApplied: result.applied },
+    });
+  }
+  await deps.receipt({ ref: d.ref, behavior: d.behavior, applied }).catch(() => {});
 }

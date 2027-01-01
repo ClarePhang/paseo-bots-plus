@@ -5,7 +5,7 @@ import { flagsListRpc, flagsSetRpc } from "../../shared/contracts.ts";
 import { FLAGS, FLAG_BY_ID } from "../../shared/flags.ts";
 import { computeFlags } from "../flag-engine.ts";
 import { loadHostFlags, saveHostFlag } from "../host-flags.ts";
-import { getBot, updateBot } from "../registry.ts";
+import { getBot, setBotFlagOverride } from "../registry.ts";
 import type { RpcHandlerDeps } from "./context.ts";
 import { bizError } from "../../shared/biz-error.ts";
 
@@ -32,21 +32,27 @@ export function registerFlagsRpc(server: PluginServerContext, deps: RpcHandlerDe
     // M2（2026-11-30 全量审查）：F11 锁死——审计先于动作是铁律 5，允许显式 off 等于给绕过面留门
     // （flags.md off 语义改为"不允许关闭"；value=null 清覆盖回落默认 on 仍允许）。
     if (id === "F11" && value === false) throw bizError("E_F11_FORCE_OFF", "F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
+    if (scope !== "host" && !botId) throw new Error("scope=bot 需要 botId");
     const previous = scope === "host"
       ? (await loadHostFlags(hostFlagsFile))[id] ?? null
       : (await getBot(registryDir, botId ?? "", {}))?.bot.flags[id] ?? null;
+    // M18：所有子步骤（flag 写 + F12 清理）在 auditMutation 内完成，子审计先于父 result(ok:true) 落盘。
     const result = await auditMutation("flags.set", { scope, botId: botId ?? null, id, value, previous }, async () => {
       if (scope === "host") {
         const updated = await saveHostFlag(hostFlagsFile, id, value);
+        if (id === "F12") {
+          await deps.cleanupF12InactiveSkillsSafe("host", botId ?? null, "flags.set.F12").catch((e) =>
+            console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
+          );
+        }
         return { ok: value === null ? !(id in updated) : updated[id] === value };
       }
-      if (!botId) throw new Error("scope=bot 需要 botId");
-      const current = await getBot(registryDir, botId, {});
-      if (!current) throw new Error(`bot 不存在：${botId}`);
-      const flags = { ...current.bot.flags };
-      if (value === null) delete flags[id];
-      else flags[id] = value;
-      const bot = await updateBot(registryDir, { id: botId, flags }, current.bot.revision);
+      const bot = await setBotFlagOverride(registryDir, botId!, id, value);
+      if (id === "F12") {
+        await deps.cleanupF12InactiveSkillsSafe("bot", botId ?? null, "flags.set.F12").catch((e) =>
+          console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
+        );
+      }
       return { ok: value === null ? !(id in bot.flags) : bot.flags[id] === value };
     });
     await usageWrite({ flag: id, botId: scope === "host" ? "__host__" : botId ?? "__host__", event: value === true ? "enabled" : value === false ? "disabled" : "cleared", value: { scope, previous } });
@@ -62,11 +68,6 @@ export function registerFlagsRpc(server: PluginServerContext, deps: RpcHandlerDe
     if (scope === "host" && id === "F33") {
       const hostF33 = computeFlags({}, await hostFlags()).find((f) => f.id === "F33")?.effective ?? false;
       if (!hostF33) await deps.relay.close().catch((error) => console.warn("[relay] 关闭失败：", String(error).slice(0, 120)));
-    }
-    if (id === "F12") {
-      await deps.cleanupF12InactiveSkillsSafe(scope === "host" ? "host" : "bot", botId, "flags.set.F12").catch((e) =>
-        console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
-      );
     }
     deps.syncImTargetsSafe(`flags.set.${scope}`);
     return result;

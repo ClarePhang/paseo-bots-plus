@@ -10,15 +10,15 @@ import { tailRuns, type RunRecord } from "../scheduler.ts";
 import { runDream, applyDream, dreamMemoryPort, daemonDreamModel, type DreamDeps } from "../dream.ts";
 import { runNightmare } from "../nightmare.ts";
 import { memoryPaths } from "../memory.ts";
-import { readJson } from "../storage.ts";
+import { readJson, withFileLock } from "../storage.ts";
 import { sharedConnection } from "../daemon-client.ts";
 import { workspaceDir } from "../paths.ts";
-import { appendAudit } from "../audit.ts";
+import { approvalCardFile } from "../approvals.ts";
 import type { RpcHandlerDeps } from "./context.ts";
 import { bizError } from "../../shared/biz-error.ts";
 
 export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
-  const { hostFlags, registryDir, dataRoot, auditDir, runsDir, usageDir, auditMutation, usageWrite, approvals } = deps;
+  const { hostFlags, registryDir, dataRoot, runsDir, auditMutation, usageWrite, approvals } = deps;
 
   const f26On = async (botId: string): Promise<boolean> => {
     const host = await hostFlags();
@@ -29,11 +29,14 @@ export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDe
   const dreamDepsFor = async (botId: string): Promise<DreamDeps> => {
     const row = await getBot(registryDir, botId, {});
     if (!row) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${botId}`, { id: botId });
-    const conn = await sharedConnection();
+    const modelSpec = { provider: row.bot.provider, model: row.bot.dreamModel ?? row.bot.model ?? "", cwd: workspaceDir(botId) };
     return {
       botId,
       memory: dreamMemoryPort(memoryPaths(botId, dataRoot)),
-      model: daemonDreamModel(conn, { provider: row.bot.provider, model: row.bot.dreamModel ?? row.bot.model ?? "", cwd: workspaceDir(botId) }),
+      // 模型连接惰性建立：applyDream 只用 memory/approvals（不经 daemon），runDream 真正调模型时才连。
+      model: {
+        complete: async (prompt: string) => daemonDreamModel(await sharedConnection(), modelSpec).complete(prompt),
+      },
       proposals: { createProposal: (input) => approvals.propose(input) },
       approvals: { loadCard: (cardId) => readJson(path.join(dataRoot, "approvals", botId, `${cardId}.json`)) },
       record: (e) => usageWrite({ flag: "F15", botId, event: "triggered", outcome: e.outcome, latencyMs: e.latencyMs, value: "dream.run" }),
@@ -41,16 +44,34 @@ export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDe
   };
   server.handle(dreamRunRpc, async ({ botId }) => {
     if (!(await f26On(botId))) throw bizError("E_F26_OFF", "F26 未启用（dream 默认关，手动开验证）");
-    return runDream(await dreamDepsFor(botId));
+    return auditMutation("dream.run", { botId }, async () => runDream(await dreamDepsFor(botId)));
   });
   server.handle(dreamApplyRpc, async ({ botId, cardId }) => {
     if (!(await f26On(botId))) throw bizError("E_F26_OFF", "F26 未启用（dream 默认关，手动开验证）");
-    // M5（11-19 全量审查 P2-3）：applyDream 执行 MEMORY.md 重写+归档搬移（真实破坏性写）——
-    // intent 先于动作入审计链（哈希链与 teams/flags 同构；result 由 usage F15 run 面另记）。
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "dream", action: "dream.apply", payload: { botId, cardId } });
-    const r = await applyDream(await dreamDepsFor(botId), { cardId });
-    await approvals.recordApplyResult(cardId, r.applied, r.reason);
-    return r;
+    // M18 / Q1：dream.apply 经 auditMutation 双行（intent 先于动作，result 在后），内部 apply.result 为补充行。
+    return auditMutation("dream.apply", { botId, cardId }, () =>
+      withFileLock(approvalCardFile(botId, cardId), async () => {
+        const existing = await readJson<{ status?: string; applyState?: string }>(path.join(dataRoot, "approvals", botId, `${cardId}.json`));
+        // 幂等门：已 applied 卡重试直接回报成功，绝不二次写回/归档搬移
+        if (existing?.status === "approved" && existing.applyState === "applied") {
+          return { applied: true, reason: "applied", archived: [] };
+        }
+        try {
+          const r = await applyDream(await dreamDepsFor(botId), { cardId });
+          if (existing?.status === "approved" || r.applied) {
+            await approvals.recordApplyResult(cardId, r.applied, r.reason);
+          }
+          return r;
+        } catch (error) {
+          // 异常也落 applyState:"failed"（供审批页重试与恢复）后原样上抛（auditMutation 记 ok:false result）。
+          if (existing?.status === "approved") {
+            const message = (error instanceof Error ? error.message : String(error)).slice(0, 200) || "apply-error";
+            await approvals.recordApplyResult(cardId, false, message).catch(() => {});
+          }
+          throw error;
+        }
+      }),
+    );
   });
 
   // ── nightmare.run（F34 失败复盘）：手动触发；requires F04+F17 由 flag 闭包保证 ──

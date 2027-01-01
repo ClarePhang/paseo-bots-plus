@@ -14,5 +14,6 @@
 | `advisor-deepseek-v41-review.md` | `/paseo-advisor` agent e58ed4fb（codebuddy-code/deepseek-v4.1-flash · max） | 对 v1.1 的全面审查报告全文；四个承重论断经我方实证复核；结论驱动 v1.2（04-execution 附录 B-2） |
 | `upstream-settings-ui-scout-2026-11-11.md` | 只读 scout（2026-11-11；**经 advisor 源码抽查修正 6 处**[useProviders 非 SDK hook/avatar 默认 circle 非 strict/控件族依赖 1286 行等——以 02 §3.9 v1.5.1 为准]） | 上游 paseo-bots@0.2.0 设置页 UI 全貌：8 贡献点/组件树/12 区块逐字段分级（②③④）/缺口汇总；驱动 02 §3.9 |
 | `lobby-pixel-office-scout-2026-11-11.md` | 只读 scout（2026-11-11；**经 advisor 抽查修正**[bot 有 workspaceId/client usePaseo 直订无需 server 事件通道/append 受 plugin session 身份门控/次要行号漂移——以 02 §3.9 v1.5.1 为准]） | agent-lobby 本地快照（上游已删）机制级深挖：渲染管线/动画经济/数据模型/订阅预算制/SDK 面/移动端适配 + 7 项吸收映射；驱动 02 §3.9 |
+| `audit-report-main-2027-01-02.md` | 2027-01-02 Review SPD 全量审查（基线 `ffec06b`） | 1 Critical / 5 High / 22 Medium 组 / 4 Low、规划文档对齐偏差、4 项裁定与修复验收口径；修复闭环记录见 `p0-log.md` |
 
 引用约定：主文档（README / 01~04）中的机制来源标注（如"paseo-bots""OpenBot"）的完整证据链在本目录。

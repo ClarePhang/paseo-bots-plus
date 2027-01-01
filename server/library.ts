@@ -4,6 +4,7 @@
  *  - import/learn 产出默认 pending，review 一致后才可 enable；
  *  - 自然语言注入扫描仅告警（scanHits 入 meta 进评审面），不自动拒——避免误杀正常技能。 */
 import crypto from "node:crypto";
+import { constants as FS_CONSTANTS } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { SAFE_ID } from "../shared/bot-schema.ts";
@@ -341,10 +342,69 @@ export async function learnCapture(
   });
 }
 
+/** 逐级 lstat 确保相对目录段均为真实目录（发现符号链接先 unlink 链接本身——绝不跟随写入外部目标）。 */
+async function ensureRealDirSegments(baseReal: string, segments: readonly string[]): Promise<string> {
+  let cur = baseReal;
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") throw new Error(`非法目录段：${seg}`);
+    cur = path.join(cur, seg);
+    const st = await fs.lstat(cur).catch((e: unknown) => {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e;
+    });
+    if (st && (st.isSymbolicLink() || !st.isDirectory())) {
+      await fs.unlink(cur); // unlink 只删链接/占位文件本身，不动目标
+    }
+    await fs.mkdir(cur).catch((e: unknown) => {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    });
+    const real = await fs.realpath(cur);
+    if (real !== baseReal && !isInsideRoot(baseReal, real)) throw new Error("目录 realpath 越界");
+  }
+  return cur;
+}
+
+/** O_NOFOLLOW 写文件：既有符号链接先 unlink 链接本身，再以 O_NOFOLLOW 打开写入（ELOOP 抛错由调用方跳过）。 */
+async function writeFileNoFollow(target: string, data: string | Buffer): Promise<void> {
+  const st = await fs.lstat(target).catch((e: unknown) => {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  });
+  if (st && st.isSymbolicLink()) await fs.unlink(target);
+  const handle = await fs.open(target, FS_CONSTANTS.O_WRONLY | FS_CONSTANTS.O_CREAT | FS_CONSTANTS.O_TRUNC | FS_CONSTANTS.O_NOFOLLOW, 0o644);
+  try {
+    await handle.writeFile(data);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** 清理/清单只读哈希：O_NOFOLLOW 读普通文件，符号链接绝不读穿（返回 null）。 */
+async function readRegularForCleanup(file: string): Promise<Buffer | null> {
+  try {
+    return await readRegularFileSafe(file, 16 * 1024 * 1024);
+  } catch {
+    return null;
+  }
+}
+
+/** 删除前逐级确认父目录链无符号链接（纯检查，不建目录）；任一段为链接 → false。 */
+async function parentChainHasNoSymlink(rootReal: string, relParent: string): Promise<boolean> {
+  let cur = rootReal;
+  for (const seg of relParent ? relParent.split("/") : []) {
+    cur = path.join(cur, seg);
+    const st = await fs.lstat(cur).catch(() => null);
+    if (!st || !st.isDirectory() || st.isSymbolicLink()) return false;
+  }
+  return true;
+}
+
 /** F12 注入面 v1：把通过评审的 enabled 技能同步到 bot workspace 的 .claude/skills/<id>/SKILL.md
  * （与宿主 `npx skills add` 同款目录约定）。安全语义：
  *  - 每次复制前**复验评审门**（内容 sha + description 基线）——防 enable 后篡改或手写 index 绕过；
  *  - id/bodyPath 双重校验，越界一律跳过（手写 library.json 不能把宿主任意文件拷进 bot）；
+ *  - 符号链接防护：.claude/skills/<id> 及资源目录逐级 lstat 拒跟随（链接 unlink 后建真实目录），文件以 O_NOFOLLOW 写入；
+ *    清理只读常规文件哈希、不读穿链接，prune 不跟随目录符号链接；
  *  - 清单 .bots-plus.json 记录本插件写入的 id→sha（或新版 {sha,resources}）：失效条目只删"仍是我们写的那份"，用户改过则保留。 */
 export async function materializeSkills(
   libraryDir: string,
@@ -354,7 +414,14 @@ export async function materializeSkills(
   const skillsRoot = path.join(workspaceDir, ".claude", "skills");
   const manifestPath = path.join(skillsRoot, ".bots-plus.json");
   type PrevEntry = { sha: string; resources: Record<string, string> };
-  const rawPrev = (await readJson<Record<string, string | PrevEntry>>(manifestPath)) ?? {};
+  const rawPrev = (await readRegularForCleanup(manifestPath).then((buf) => {
+    if (!buf) return null;
+    try {
+      return JSON.parse(buf.toString("utf8")) as Record<string, string | PrevEntry>;
+    } catch {
+      return null;
+    }
+  })) ?? {};
   const previous: Record<string, PrevEntry> = {};
   for (const [k, v] of Object.entries(rawPrev)) {
     previous[k] = typeof v === "string" ? { sha: v, resources: {} } : (v && typeof v === "object" && typeof v.sha === "string" ? { sha: v.sha, resources: v.resources ?? {} } : { sha: "", resources: {} });
@@ -364,6 +431,9 @@ export async function materializeSkills(
   let copied = 0;
   // onlyCleanup（F12 off 清理路径）：不复制、且先前无清单时不创建任何目录/文件
   if (opts?.onlyCleanup && Object.keys(previous).length === 0) return { copied: 0, removed: 0, skipped: [] };
+  await fs.mkdir(workspaceDir, { recursive: true });
+  const workspaceReal = await fs.realpath(workspaceDir);
+  const skillsRootReal = await ensureRealDirSegments(workspaceReal, [".claude", "skills"]);
   for (const entry of opts?.onlyCleanup ? [] : await listSkills(libraryDir)) {
     if (!entry.enabled) continue;
     try {
@@ -410,77 +480,91 @@ export async function materializeSkills(
       skipped.push(entry.id);
       continue;
     }
-    const targetDir = path.join(skillsRoot, entry.id);
-    await ensureDir(targetDir);
-    await fs.writeFile(path.join(targetDir, "SKILL.md"), text, "utf8");
-    const writtenRes: Record<string, string> = {};
-    for (const rb of resourceBytes) {
-      const target = path.join(targetDir, rb.path);
-      if (!isInsideRoot(targetDir, target)) continue;
-      await ensureDir(path.dirname(target));
-      await fs.writeFile(target, rb.data);
-      writtenRes[rb.path] = crypto.createHash("sha256").update(rb.data).digest("hex");
+    try {
+      const targetDirReal = await ensureRealDirSegments(skillsRootReal, [entry.id]);
+      await writeFileNoFollow(path.join(targetDirReal, "SKILL.md"), text);
+      const writtenRes: Record<string, string> = {};
+      for (const rb of resourceBytes) {
+        const target = path.join(targetDirReal, rb.path);
+        if (!isInsideRoot(targetDirReal, target)) continue;
+        await ensureRealDirSegments(targetDirReal, rb.path.split("/").slice(0, -1));
+        await writeFileNoFollow(target, rb.data);
+        writtenRes[rb.path] = crypto.createHash("sha256").update(rb.data).digest("hex");
+      }
+      next[entry.id] = { sha, resources: writtenRes };
+      copied += 1;
+    } catch {
+      skipped.push(entry.id); // 路径/链接异常：拒绝带病注入
     }
-    next[entry.id] = { sha, resources: writtenRes };
-    copied += 1;
   }
   // 撤掉上次写入但现已失效的副本（disable / 越界 / 评审失效）；用户改过的副本保留
   let removed = 0;
-  for (const [id, prev] of Object.entries(previous)) {
-    const targetDir = path.join(skillsRoot, id);
-    if (id in next) {
-      // 仍启用：清理已下线/不再登记的资源文件（只删与上次写入哈希一致的）
-      for (const [rp, rsha] of Object.entries(prev.resources)) {
-        if (rp in next[id]!.resources || !isSafeResourcePath(rp)) continue;
-        const rf = path.join(targetDir, rp);
-        if (!isInsideRoot(targetDir, rf)) continue;
-        try {
-          const b = await fs.readFile(rf);
-          if (crypto.createHash("sha256").update(b).digest("hex") === rsha) await fs.unlink(rf);
-        } catch { /* 不存在 */ }
-      }
-      continue;
+  const removeResourceIfUnchanged = async (targetDir: string, rp: string, rsha: string): Promise<void> => {
+    if (!isSafeResourcePath(rp)) return;
+    const rf = path.join(targetDir, rp);
+    if (!isInsideRoot(targetDir, rf)) return;
+    const relParent = path.relative(targetDir, path.dirname(rf));
+    if (!(await parentChainHasNoSymlink(targetDir, relParent === "" ? "" : relParent))) return;
+    const st = await fs.lstat(rf).catch(() => null);
+    if (!st) return;
+    if (st.isSymbolicLink()) {
+      await fs.unlink(rf).catch(() => {}); // 只删链接本身，绝不触碰目标文件
+      return;
     }
+    const b = await readRegularForCleanup(rf);
+    if (b && crypto.createHash("sha256").update(b).digest("hex") === rsha) {
+      await fs.unlink(rf).catch(() => {});
+    }
+  };
+  for (const [id, prev] of Object.entries(previous)) {
     // 清单在 bot workspace 内（bot 可写）：删除前必须复验 id 形态与路径边界
     try {
       assertSkillId(id);
     } catch {
       continue;
     }
+    const targetDir = path.join(skillsRootReal, id);
+    if (!isInsideRoot(skillsRootReal, targetDir)) continue;
+    const dirSt = await fs.lstat(targetDir).catch(() => null);
+    if (dirSt && dirSt.isSymbolicLink()) {
+      // 目录符号链接：移除该链接本身（不动外部目录），不进入清理
+      await fs.unlink(targetDir).catch(() => {});
+      continue;
+    }
+    if (id in next) {
+      // 仍启用：清理已下线/不再登记的资源文件（只删与上次写入哈希一致的）
+      for (const [rp, rsha] of Object.entries(prev.resources)) {
+        if (rp in next[id]!.resources) continue;
+        await removeResourceIfUnchanged(targetDir, rp, rsha);
+      }
+      continue;
+    }
     // 先清理附属资源（哈希仍等于上次写入才删，用户改过的保留），再处理 SKILL.md
     for (const [rp, rsha] of Object.entries(prev.resources)) {
-      if (!isSafeResourcePath(rp)) continue;
-      const rf = path.join(targetDir, rp);
-      if (!isInsideRoot(targetDir, rf)) continue;
-      try {
-        const b = await fs.readFile(rf);
-        if (crypto.createHash("sha256").update(b).digest("hex") === rsha) await fs.unlink(rf);
-      } catch { /* 不存在 */ }
+      await removeResourceIfUnchanged(targetDir, rp, rsha);
     }
     const file = path.join(targetDir, "SKILL.md");
-    const rel = path.relative(skillsRoot, file);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
-    try {
-      const text = await fs.readFile(file, "utf8");
-      if (hashText(text) === prev.sha) {
-        await fs.unlink(file);
+    if (dirSt && dirSt.isDirectory()) {
+      const buf = await readRegularForCleanup(file);
+      if (buf && hashText(buf.toString("utf8")) === prev.sha) {
+        await fs.unlink(file).catch(() => {});
         removed += 1;
       }
-    } catch {
-      // SKILL.md 已不存在：无需处理
     }
-    // 自底向上清理空目录（rmdir 仅删空目录，不会误删用户保留文件；非目录项跳过）
+    // 自底向上清理空目录（lstat 拒跟随目录符号链接；rmdir 仅删空目录，不误删用户保留文件）
     const pruneEmpty = async (dir: string): Promise<void> => {
       try {
-        for (const ent of await fs.readdir(dir, { withFileTypes: true })) {
-          if (ent.isDirectory() && !ent.isSymbolicLink()) await pruneEmpty(path.join(dir, ent.name));
+        const st = await fs.lstat(dir);
+        if (!st.isDirectory() || st.isSymbolicLink()) return;
+        for (const ent of await fs.readdir(dir)) {
+          await pruneEmpty(path.join(dir, ent));
         }
         await fs.rmdir(dir).catch(() => {});
       } catch { /* 目录已不存在 */ }
     };
     await pruneEmpty(targetDir);
   }
-  await ensureDir(skillsRoot);
+  await ensureRealDirSegments(workspaceReal, [".claude", "skills"]);
   await writeJsonAtomic(manifestPath, next);
   return { copied, removed, skipped };
 }

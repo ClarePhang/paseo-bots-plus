@@ -73,3 +73,37 @@ export function localizeDoctorDetail(value: string, isEnglish: boolean): string 
   if (value.includes("missing（")) return "Contract file missing (peer plugin bridge has not run)";
   return value;
 }
+
+/** 详情页 problems 的熔断项：doctor circuitStates 键为 `${botId}/${routineId}`，值为调度 run 状态。 */
+export function botCircuitIssues(
+  circuitStates: Record<string, string> | undefined | null,
+  botId: string,
+): Array<{ routineId: string; state: string }> {
+  if (!circuitStates || !botId) return [];
+  const prefix = `${botId}/`;
+  const out: Array<{ routineId: string; state: string }> = [];
+  for (const [key, state] of Object.entries(circuitStates)) {
+    if (!key.startsWith(prefix) || key.length === prefix.length) continue;
+    if (state === "circuit-open" || circuitTone(state) === "warn") {
+      out.push({ routineId: key.slice(prefix.length), state });
+    }
+  }
+  return out;
+}
+
+/** 审计行精确归属 bot：audit 行是 JSON（payload.botId 或顶层 botId），不做子串 includes 防 bot-1 串 bot-10。 */
+export function auditLineMatchesBot(line: string, botId: string): boolean {
+  if (!botId) return false;
+  let row: unknown;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  if (!row || typeof row !== "object") return false;
+  const payload: unknown = "payload" in row ? row.payload : undefined;
+  if (payload && typeof payload === "object" && "botId" in payload && typeof payload.botId === "string") {
+    return payload.botId === botId;
+  }
+  return "botId" in row && typeof row.botId === "string" && row.botId === botId;
+}

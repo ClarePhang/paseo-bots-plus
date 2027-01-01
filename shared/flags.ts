@@ -65,8 +65,8 @@ export function effectiveFlags(
     const hostDefault = def.default === "on";
     const requestedOn = requested[id] ?? hostDefault;
     const missing = def.requires.filter((r) => !visit(r, stack));
-    stack.delete(id);
-    if (missing.length > 0) {
+    // M14：仅对「显式/默认请求为开」的 flag 报缺失依赖；默认关/已关 flag 不报 requiresUnmet（避免出厂默认误报）。
+    if (requestedOn && missing.length > 0) {
       unmet[id] = missing;
       effective[id] = false;
       return false;

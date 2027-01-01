@@ -52,16 +52,6 @@ export const routineSchema = z
   })
   .strict();
 
-export const upstreamRoutineSchema = z
-  .object({
-    id: z.string(),
-    name: z.string(),
-    prompt: z.string(),
-    enabled: z.boolean().default(true),
-    schedule: scheduleSchema,
-    resultsChatId: z.string().nullable().default(null),
-  })
-  .strict();
 
 export const playbookSchema = z
   .object({ id: z.string(), name: z.string(), triggers: z.array(z.string()), instructions: z.string() })
@@ -149,32 +139,3 @@ export const botSchemaWithIronLaws = botSchema.superRefine((bot, ctx) => {
 export type Bot = z.output<typeof botSchema>;
 export type BotInput = z.input<typeof botSchema>;
 
-/** 上游 oliexe/paseo-bots 0.2.0 导出形状（compat golden fixture 用；字段=其 shared/bot.ts）。 */
-export const upstreamBotSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  title: z.string().default(""),
-  description: z.string().default(""),
-  avatar: avatarSchema.default({ seed: "bots", palette: null, shape: "rounded", imageUrl: null }),
-  hostId: z.string().nullable().default(null),
-  provider: z.string(),
-  model: z.string().nullable().default(null),
-  modeId: z.string().nullable().default(null),
-  thinkingOptionId: z.string().nullable().default(null),
-  soul: z.string().default(""),
-  mcpServerIds: z.array(z.string()).default([]),
-  alwaysAllow: z.array(z.string()).default([]),
-  skillIds: z.array(z.string()).default([]),
-  apps: z.array(z.string()).default([]),
-  appRules: z.record(z.string(), z.object({ tools: z.union([z.literal("all"), z.literal("read"), z.array(z.string())]), account: z.string().nullable() }).strict()).default({}),
-  voice: voiceSchema.default({ name: null, readReplies: false }),
-  contactBots: z.enum(["ask", "allow", "off"]).default("ask"),
-  routines: z.array(upstreamRoutineSchema).default([]),
-  playbooks: z.array(playbookSchema).default([]),
-  cwd: z.string().nullable().default(null),
-  pinned: z.boolean().default(false),
-  archived: z.boolean().default(false),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
-export type UpstreamBot = z.output<typeof upstreamBotSchema>;

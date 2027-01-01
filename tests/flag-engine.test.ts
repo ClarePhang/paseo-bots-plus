@@ -57,3 +57,16 @@ test("F3 委派解耦：F25 直接依赖 F33 不依赖团队 F24，不开团队�
   const residue = computeFlags({ F22: true }, {});
   assert.ok(!residue.some((f) => f.id === "F22"), "历史配置中的退役 flag key 被忽略");
 });
+
+test("M14：默认未请求 flag 不报 requiresUnmet；显式请求开且缺依赖才报 unmet", () => {
+  const defaults = computeFlags({}, {});
+  assert.ok(defaults.every((s) => s.requiresUnmet.length === 0), "默认 computeFlags 所有 flag requiresUnmet 应为空");
+  assert.deepEqual(effectiveFlags({}, FLAGS).unmet, {});
+  // 显式关（value=false）也不报 unmet
+  assert.deepEqual(effectiveFlags({ F23: false, F24: false, F25: false, F31: false }, FLAGS).unmet, {});
+  // 显式请求开且缺依赖 → 报 unmet
+  const onMissing = computeFlags({ F23: true, F24: true }, {});
+  assert.deepEqual(onMissing.find((s) => s.id === "F23")!.requiresUnmet, ["F20"]);
+  assert.deepEqual(onMissing.find((s) => s.id === "F24")!.requiresUnmet, ["F33"]);
+  assert.equal(onMissing.find((s) => s.id === "F24")!.effective, false);
+});

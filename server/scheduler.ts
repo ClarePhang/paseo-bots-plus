@@ -6,7 +6,7 @@ import type { ProposalsPort } from "../shared/ports.ts";
 import { cronMatches, parseCron } from "../shared/cron.ts";
 import { RUN_STATE_VALUES } from "../shared/contracts.ts";
 import { appendAudit } from "./audit.ts";
-import { appendLine, readJson, writeJsonAtomic } from "./storage.ts";
+import { appendLine, readJson, withFileLock, writeJsonAtomic } from "./storage.ts";
 
 export type RunState =
   | "queued" | "running" | "done" | "failed" | "skipped"
@@ -72,6 +72,10 @@ export interface RoutineRef {
   paused?: boolean;
   /** per-bot F18 生效值（false → 副作用前失败不自动重试，直接 failed 转人工）。 */
   f18?: boolean;
+  /** F06 上轮未完跳过策略生效值（false → tick 不做 previous-run-running 跳过；进程内单飞并发守卫仍防双投）。缺省 true。 */
+  f06On?: boolean;
+  /** F07 连败熔断自动停用生效值（false → 连败仍计数但不触发 circuit-open/disabled）。缺省 true。 */
+  f07On?: boolean;
   /** D2：beforeRun 在 fresh 模式准备新会话失败时的错误（不可回落到共享例行聊天，走同一失败收尾路径）。 */
   prepareError?: string;
   routine: {
@@ -138,6 +142,11 @@ export interface TickReport {
 const LEASE_MS = 30 * 60 * 1000;
 /** 铁律 5：不依赖 App，自建节拍；60s（分钟级 schedule 的最小可靠分辨率）。 */
 const TICK_MS = 60 * 1000;
+/** L2：turnStarts 有界（最多 2000 agent，30min TTL 惰性清理，turn.after 即删）。 */
+const TURN_STARTS_CAP = 2000;
+const TURN_STARTS_TTL_MS = 30 * 60_000;
+/** runCycle/dispatch 终局投递结果：pending=已投递等 turn.after；skipped=并发守卫让位；failed/interrupted=同步投递已终态失败。 */
+type RunCycleOutcome = "pending" | "skipped" | "failed" | "interrupted";
 
 const IDLE_REPORT: TickReport = { triggered: 0, skipped: 0, failed: 0, circuitOpened: 0, autoRetried: 0, toHuman: 0 };
 
@@ -287,12 +296,8 @@ export class Scheduler {
   private inFlight: Promise<TickReport> | null = null;
   /** agentId → 在途 run（已投递、等 turn.after finalize）。单 agent 单在途（铁律 1 由 dispatch 前置保证）。 */
   private readonly pendingByAgent = new Map<string, PendingRun>();
-  /** F19：并发重试串行链（per bot/routine）。 */
-  private readonly retryChains = new Map<string, Promise<unknown>>();
-  /** H2：并发 webhook 触发串行链（per bot/routine）。 */
-  private readonly runNowChains = new Map<string, Promise<unknown>>();
-  private readonly manualTriggerChains = new Map<string, Promise<unknown>>();
-
+  // H3：runNow / tick / retry / triggerManual 共用 withFileLock(`scheduler-routine:<bot>/<routine>`)
+  // 单键互斥（覆盖 状态复查→beforeRun→初始持久化→单飞占位登记 全程），锁表在 settle 后自清不泄漏。
   /** F04：run 终态落日志（失败不阻塞调度）。 */
   private async logRun(rec: RunRecord, _now: Date): Promise<void> {
     if (!this.deps.appendLog) return;
@@ -300,7 +305,7 @@ export class Scheduler {
     await this.deps.appendLog(rec.botId, `routine ${rec.routineId} → ${rec.state}${reason} · ${rec.runId}`).catch(() => {});
   }
   /** agentId → 当前进行中 turn 的 turnId（turn.before 登记；dispatch 记录 preTurnId 用于归属判定）。 */
-  private readonly turnStarts = new Map<string, string>();
+  private readonly turnStarts = new Map<string, { turnId: string; at: number }>();
   /** requestId → 归因（permission.before 记录；permission.after 按其核销/置位，铁律 3 第②层）。 */
   private readonly permissionByRequest = new Map<string, { agentId: string; botId: string; cls: string; expiresAtMs: number }>();
   /** requestId → 未完结权限请求最早观测时刻（含 read 类严格审批；permission.after 核销）。用于例行等审批超时，与 writeOccurred 归因表解耦。 */
@@ -334,7 +339,21 @@ export class Scheduler {
   /** turn.before 登记（index.server 转发）：dispatch 用它判定 pre-turn 归属；M6 另为已投递的 run
    *  捕获"send 之后首个新 turn"作为 run turn（dispatching 窗口内的 turn 不捕获——无法与用户 turn 区分）。 */
   noteTurnStart(agentId: string, turnId: string | null): void {
-    if (turnId) this.turnStarts.set(agentId, turnId);
+    if (turnId) {
+      const nowMs = Date.now();
+      this.turnStarts.delete(agentId);
+      this.turnStarts.set(agentId, { turnId, at: nowMs });
+      if (this.turnStarts.size > TURN_STARTS_CAP / 4) {
+        for (const [k, v] of this.turnStarts) {
+          if (nowMs - v.at > TURN_STARTS_TTL_MS) this.turnStarts.delete(k);
+        }
+      }
+      while (this.turnStarts.size > TURN_STARTS_CAP) {
+        const oldest = this.turnStarts.keys().next().value;
+        if (oldest === undefined) break;
+        this.turnStarts.delete(oldest);
+      }
+    }
     const pending = this.pendingByAgent.get(agentId);
     if (pending && pending.sent && pending.dispatching === false && pending.runTurnId === null && turnId) {
       pending.runTurnId = turnId;
@@ -413,25 +432,21 @@ export class Scheduler {
   async retryInterrupted(
     botId: string,
     routineId: string,
-  ): Promise<{ ok: boolean; reason: "not-interrupted" | "agent-busy" | "no-routine" | null }> {
-    // 并发重试（双 RPC 竞态）串行化：后到者必须重新观察状态，否则两个 run 互相覆盖成孤儿
-    const key = `${botId}/${routineId}`;
-    const prev = this.retryChains.get(key) ?? Promise.resolve();
-    const next = prev.then(() => this.retryInterruptedOnce(botId, routineId), () => this.retryInterruptedOnce(botId, routineId));
-    this.retryChains.set(key, next.then(() => undefined, () => undefined));
-    return next;
+  ): Promise<{ ok: boolean; reason: "not-interrupted" | "agent-busy" | "no-routine" | "delivery-failed" | null }> {
+    // H3：与 runNow/triggerManual/tick 共用同一把 per-routine 锁；后到者进锁后复查状态。
+    return withFileLock(`scheduler-routine:${botId}/${routineId}`, () => this.retryInterruptedOnce(botId, routineId));
   }
 
   private async retryInterruptedOnce(
     botId: string,
     routineId: string,
-  ): Promise<{ ok: boolean; reason: "not-interrupted" | "agent-busy" | "no-routine" | null }> {
+  ): Promise<{ ok: boolean; reason: "not-interrupted" | "agent-busy" | "no-routine" | "delivery-failed" | null }> {
     const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
     if (!ref) return { ok: false, reason: "no-routine" };
     if (ref.paused) return { ok: false, reason: "not-interrupted" }; // 暂停的 routine 不因历史 interrupted 被重放
     const st = await readJson<PersistedState>(this.statePath(botId, routineId));
     if (st?.state !== "interrupted") return { ok: false, reason: "not-interrupted" };
-    if (await this.deps.isRunning(botId, routineId)) return { ok: false, reason: "agent-busy" };
+    if (this.hasPendingForRoutine(botId, routineId) || (await this.deps.isRunning(botId, routineId))) return { ok: false, reason: "agent-busy" };
     const now = this.deps.now();
     await appendAudit(this.deps.auditDir, {
       ts: now.toISOString(),
@@ -441,24 +456,21 @@ export class Scheduler {
     });
     const report: TickReport = { ...IDLE_REPORT };
     // 保留原 lastSlotKey（重放不消费槽位）：否则同槽位会被下一次 tick 再次触发（重复运行）
-    await this.runCycle(ref, now, st.lastSlotKey ?? `retry:${crypto.randomUUID()}`, st, report);
-    return { ok: true, reason: null };
+    const outcome = await this.runCycle(ref, now, st.lastSlotKey ?? `retry:${crypto.randomUUID()}`, st, report);
+    if (outcome === "pending") return { ok: true, reason: null };
+    if (outcome === "skipped") return { ok: false, reason: "agent-busy" };
+    return { ok: false, reason: "delivery-failed" };
   }
 
   /** Webhook 手动触发入口：webhook 型 schedule 永不到点（dueSlot 恒 null），由 HTTP 入口直接走同一 runCycle 闭环
    *  （熔断闩/租约检查与 tick 一致，槽位键一次性）。
    *  返回区分（扫尾 S3）：ok=false=不可运行（未启用/paused/非 webhook/熔断闩/持租约）；
    *  ok=true+triggered=true=已投递等 finalize；ok=true+triggered=false+reason="agent-busy"=接收但被单飞跳过。 */
-  async runNow(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> {
-    // 并发 webhook 触发串行化（否则第二个请求在 running 快照上写 skipped，首个 run 的结果被丢弃）
-    const key = `${botId}/${routineId}`;
-    const prev = this.runNowChains.get(key) ?? Promise.resolve();
-    const next = prev.then(() => this.runNowOnce(botId, routineId, event), () => this.runNowOnce(botId, routineId, event));
-    this.runNowChains.set(key, next.then(() => undefined, () => undefined));
-    return next;
+  async runNow(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: string }> {
+    return withFileLock(`scheduler-routine:${botId}/${routineId}`, () => this.runNowOnce(botId, routineId, event));
   }
 
-  private async runNowOnce(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: "agent-busy" }> {
+  private async runNowOnce(botId: string, routineId: string, event?: WebhookEvent): Promise<{ ok: boolean; triggered: boolean; reason?: string }> {
     const ref = (await this.deps.enabledRoutines()).find((r) => r.botId === botId && r.routine.id === routineId);
     if (!ref) return { ok: false, triggered: false };
     if (ref.paused) return { ok: false, triggered: false }; // F05 无效：手动触发同停
@@ -466,20 +478,21 @@ export class Scheduler {
     const now = this.deps.now();
     const st = await readJson<PersistedState>(this.statePath(botId, routineId));
     if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) return { ok: false, triggered: false };
-    if (st?.state === "running" || (await this.deps.isRunning(botId, routineId))) return { ok: false, triggered: false };
+    if (st?.state === "running" || this.hasPendingForRoutine(botId, routineId) || (await this.deps.isRunning(botId, routineId))) {
+      return { ok: true, triggered: false, reason: "agent-busy" };
+    }
     const report: TickReport = { ...IDLE_REPORT };
-    await this.runCycle(ref, now, `webhook:${crypto.randomUUID()}`, st, report, event);
-    return report.skipped > 0 ? { ok: true, triggered: false, reason: "agent-busy" } : { ok: true, triggered: true };
+    const outcome = await this.runCycle(ref, now, `webhook:${crypto.randomUUID()}`, st, report, event);
+    if (outcome === "skipped") return { ok: true, triggered: false, reason: "agent-busy" };
+    // M7：投递同步失败（落盘 failed/interrupted/disabled）不得回报 ok:true；webhook 映射非 2xx。
+    if (outcome !== "pending") return { ok: false, triggered: false, reason: "delivery-failed" };
+    return { ok: true, triggered: true };
   }
 
   /** 用户手动「立即运行一次」：允许时间型例行与 rt.enabled=false 的例行试跑，走同一 runCycle/beforeRun/熔断闭环。
    * 不消费槽位（保留 lastSlotKey），避免覆盖后下一轮 tick 误把当日槽位再跑一遍；F05 关闭(paused)/熔断闩/运行中拒绝。 */
   async triggerManual(botId: string, routineId: string): Promise<{ ok: boolean; triggered: boolean; reason: string | null }> {
-    const key = `${botId}/${routineId}`;
-    const prev = this.manualTriggerChains.get(key) ?? Promise.resolve();
-    const next = prev.then(() => this.triggerManualOnce(botId, routineId), () => this.triggerManualOnce(botId, routineId));
-    this.manualTriggerChains.set(key, next.then(() => undefined, () => undefined));
-    return next;
+    return withFileLock(`scheduler-routine:${botId}/${routineId}`, () => this.triggerManualOnce(botId, routineId));
   }
 
   private async triggerManualOnce(botId: string, routineId: string): Promise<{ ok: boolean; triggered: boolean; reason: string | null }> {
@@ -493,13 +506,15 @@ export class Scheduler {
     if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) {
       return { ok: false, triggered: false, reason: "circuit-open" };
     }
-    if (st?.state === "running" || (await this.deps.isRunning(botId, routineId))) {
+    if (st?.state === "running" || this.hasPendingForRoutine(botId, routineId) || (await this.deps.isRunning(botId, routineId))) {
       return { ok: false, triggered: false, reason: "agent-busy" };
     }
     const report: TickReport = { ...IDLE_REPORT };
     const slotKey = st?.lastSlotKey ?? `manual:${crypto.randomUUID()}`;
-    await this.runCycle(ref, now, slotKey, st, report);
-    return report.skipped > 0 ? { ok: true, triggered: false, reason: "agent-busy" } : { ok: true, triggered: true, reason: null };
+    const outcome = await this.runCycle(ref, now, slotKey, st, report);
+    if (outcome === "skipped") return { ok: true, triggered: false, reason: "agent-busy" };
+    if (outcome !== "pending") return { ok: false, triggered: false, reason: "delivery-failed" };
+    return { ok: true, triggered: true, reason: null };
   }
 
   private async runTick(now: Date): Promise<TickReport> {
@@ -511,39 +526,52 @@ export class Scheduler {
     await this.clearAbsentLatches(now, present);
     for (const ref of refs) {
       if (ref.paused) continue; // paused：不触发、不消费槽位、不清闩（present 已计入，闩语义保持）
-      const st = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
-      if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) {
-        continue; // 仍处熔断停用且 manifest 未变：不再触发
-      }
-      const slot = dueSlot(ref.routine.schedule, now);
-      if (!slot || slot.slotKey === (st?.lastSlotKey ?? null)) continue;
-      // 铁律 1：上轮仍在跑（注入判定 or 快照仍持租约）→ skipped，只记日志不动快照
-      if (st?.state === "running" || (await this.deps.isRunning(ref.botId, ref.routine.id))) {
-        this.collect("F06", ref.botId, "triggered", "ok", "previous-run-running");
-        const skip: RunRecord = {
-          botId: ref.botId,
-          routineId: ref.routine.id,
-          runId: crypto.randomUUID(),
-          state: "skipped",
-          startedAt: null,
-          endedAt: now.toISOString(),
-          writeOccurred: false,
-          stopReason: "previous-run-running",
-          consecutiveFailures: st?.consecutiveFailures ?? 0,
-        };
-        await appendLine(this.dayPath(ref.botId, ref.routine.id, now), JSON.stringify(skip));
-        report.skipped++;
-        continue;
-      }
-      report.triggered++;
-      await this.runCycle(ref, now, slot.slotKey, st, report);
+      const due0 = dueSlot(ref.routine.schedule, now);
+      if (!due0) continue;
+      const st0 = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
+      if (st0?.state === "disabled" && st0.scheduleSignature === signatureOf(ref) && st0.latchCleared !== true) continue;
+      if (due0.slotKey === (st0?.lastSlotKey ?? null)) continue;
+      // H3：与手动/webhook/retry 共用同一 per-routine 互斥锁，进锁后复查槽位/闩/running 状态。
+      await withFileLock(`scheduler-routine:${ref.botId}/${ref.routine.id}`, async () => {
+        const st = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
+        if (st?.state === "disabled" && st.scheduleSignature === signatureOf(ref) && st.latchCleared !== true) return;
+        const slot = dueSlot(ref.routine.schedule, now);
+        if (!slot || slot.slotKey === (st?.lastSlotKey ?? null)) return;
+        const previousRunning = st?.state === "running" || this.hasPendingForRoutine(ref.botId, ref.routine.id) || (await this.deps.isRunning(ref.botId, ref.routine.id));
+        if (previousRunning && ref.f06On !== false) {
+          // F06 策略跳过（默认开启）：上轮未完自动跳过，只记日志不动快照。
+          // F06 off（f06On===false）时不做此策略跳过；仅由下方 dispatch 进程内单飞守卫（agent-busy）防同 agent 并发双投。
+          this.collect("F06", ref.botId, "triggered", "ok", "previous-run-running");
+          const skip: RunRecord = {
+            botId: ref.botId,
+            routineId: ref.routine.id,
+            runId: crypto.randomUUID(),
+            state: "skipped",
+            startedAt: null,
+            endedAt: now.toISOString(),
+            writeOccurred: false,
+            stopReason: "previous-run-running",
+            consecutiveFailures: st?.consecutiveFailures ?? 0,
+          };
+          await appendLine(this.dayPath(ref.botId, ref.routine.id, now), JSON.stringify(skip));
+          report.skipped++;
+          return;
+        }
+        report.triggered++;
+        await this.runCycle(ref, now, slot.slotKey, st, report);
+      });
     }
     return report;
   }
 
   /** 单次运行开环：queued → running（投递+登记 pending）；turn 结果由 reportTurnOutcome 异步 finalize（advisor 1.4：同步等待会卡死 tick/stop/reload）。 */
-  private async runCycle(inputRef: RoutineRef, now: Date, slotKey: string, prev: PersistedState | null, report: TickReport, event?: WebhookEvent): Promise<void> {
+  private async runCycle(inputRef: RoutineRef, now: Date, slotKey: string, prev: PersistedState | null, report: TickReport, event?: WebhookEvent): Promise<RunCycleOutcome> {
     let ref = inputRef;
+    const initialAgentKey = inputRef.agentId || inputRef.botId;
+    // H3/F06 off 并发守卫前置：单飞忙时不落 queued/running 覆盖在途快照（只追加 skipped jsonl），也不白建 fresh 会话。
+    if (this.pendingByAgent.has(initialAgentKey) || this.hasPendingForRoutine(inputRef.botId, inputRef.routine.id)) {
+      return this.skipAgentBusy(inputRef, prev, now, report);
+    }
     if (this.deps.beforeRun && !inputRef.paused) {
       try {
         ref = await this.deps.beforeRun(inputRef);
@@ -554,6 +582,15 @@ export class Scheduler {
           ? { ...inputRef, agentId: undefined, prepareError: message }
           : inputRef;
       }
+    }
+    // beforeRun await 窗口内可能有共享同 agent 的另一 routine 完成投递 → 写 running 前复查单飞守卫。
+    const agentKey = ref.agentId || ref.botId;
+    if (this.pendingByAgent.has(agentKey) || this.hasPendingForRoutine(ref.botId, ref.routine.id)) {
+      await this.skipAgentBusy(ref, prev, now, report);
+      if (ref.routine.deliveryMode === "fresh" && ref.agentId) {
+        await this.archiveFreshChat({ botId: ref.botId, routineId: ref.routine.id, runId: "agent-busy-skip", chatId: ref.agentId });
+      }
+      return "skipped";
     }
     const extras: Required<Pick<PersistedState, "lastSlotKey" | "scheduleSignature" | "latchCleared">> = {
       lastSlotKey: slotKey, // 入队即消费槽位，防重复触发
@@ -576,43 +613,69 @@ export class Scheduler {
       chatId: ref.routine.deliveryMode === "fresh" ? (ref.agentId ?? null) : null,
     };
     await this.persist(rec, extras, now);
-    await this.dispatch(ref, rec, extras, now, report, event);
+    return this.dispatch(ref, rec, extras, now, report, event);
   }
 
   /** 投递并登记 pending（异步等 turn.after finalize）。send 失败=同步 failed 路径（含熔断/重试）。
    * 占位生命周期（advisor D 1.1/1.2）：set 后贯穿投递循环（失败只标记 dispatching，不 delete）——
    * 成功转正（dispatching=false，等 turn.after）；终态（熔断/最终 failed）由 dispatch 删除占位；
    * 异常路径 catch 删除。占位滞留 = 该 bot 永久 agent-busy，故三条路径都必须收口。 */
-  private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport, event?: WebhookEvent): Promise<"stop"> {
+  private hasPendingForRoutine(botId: string, routineId: string): boolean {
+    for (const p of this.pendingByAgent.values()) {
+      if (p.botId === botId && p.routineId === routineId) return true;
+    }
+    return false;
+  }
+
+  /** 并发守卫让位记录：只追加 skipped jsonl（不动 state.json 在途快照、不消费槽位），保证赢家的 pending/runId 不被覆盖。 */
+  private async skipAgentBusy(ref: RoutineRef, prev: PersistedState | null, now: Date, report: TickReport): Promise<"skipped"> {
+    const skip: RunRecord = {
+      botId: ref.botId,
+      routineId: ref.routine.id,
+      runId: crypto.randomUUID(),
+      state: "skipped",
+      startedAt: null,
+      endedAt: now.toISOString(),
+      writeOccurred: false,
+      stopReason: "agent-busy",
+      consecutiveFailures: prev?.consecutiveFailures ?? 0,
+    };
+    await appendLine(this.dayPath(ref.botId, ref.routine.id, now), JSON.stringify(skip));
+    report.skipped++;
+    return "skipped";
+  }
+
+  private async dispatch(ref: RoutineRef, rec: RunRecord, extras: { lastSlotKey: string | null; scheduleSignature: string | null; latchCleared: boolean }, now: Date, report: TickReport, event?: WebhookEvent): Promise<RunCycleOutcome> {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     const agentKey = ref.agentId || ref.botId;
-    if (this.pendingByAgent.has(agentKey)) {
-      // per-agent 单飞：上一 run 的 turn 未 finalize（铁律 1 的 daemon 侧兜底）。
+    if (this.pendingByAgent.has(agentKey) || this.hasPendingForRoutine(ref.botId, ref.routine.id)) {
+      // per-agent 单飞并发守卫：上一 run 的 turn 未 finalize（铁律 1 的 daemon 侧兜底）。
       // H2 守卫：若快照仍属另一个 running run，绝不写 skipped 覆盖它（否则该 run 的 finalize 失效、结果丢失）。
       const current = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
       rec.state = "skipped";
       rec.stopReason = "agent-busy";
       if (!(current?.state === "running" && current.runId !== rec.runId)) await this.persist(rec, extras, now);
       report.skipped++;
-      return "stop";
+      return "skipped";
     }
     const dispatchNow = this.deps.now();
-    const preTurnId = this.turnStarts.get(agentKey) ?? null;
+    const preTurnId = this.turnStarts.get(agentKey)?.turnId ?? null;
     // 原子单飞占位（P2 修复）：check+set 同步完成（无 await 间隔），send 窗口内第二个 dispatch 一律 agent-busy skipped
     this.pendingByAgent.set(agentKey, { runId: rec.runId, botId: ref.botId, routineId: ref.routine.id, ref, extras, preTurnId, dispatching: true, sent: false, runTurnId: null });
     // 占位贯穿整个投递循环；异常路径必须回收（否则 bot 永久 agent-busy）
     try {
       const outcome = await this.dispatchLoop(ref, rec, extras, now, report, agentKey, max, dispatchNow, event);
-      if (outcome === "terminal") this.pendingByAgent.delete(agentKey); // 终态（熔断/最终 failed）：占位收口
-      return "stop";
+      if (outcome !== "pending" && this.pendingByAgent.get(agentKey)?.runId === rec.runId) {
+        this.pendingByAgent.delete(agentKey); // 终态（熔断/最终 failed/interrupted）：占位收口
+      }
+      return outcome;
     } catch (error) {
-      this.pendingByAgent.delete(agentKey);
+      if (this.pendingByAgent.get(agentKey)?.runId === rec.runId) this.pendingByAgent.delete(agentKey);
       throw error;
     }
   }
 
-  /** 返回 "pending"=已登记等 turn.after（占位保留）；"retry"=副作用前失败自动重试（占位保留，继续循环）；
-   * "terminal"=终态（熔断/最终 failed，dispatch 须删除占位）。 */
+  /** 返回 "pending"=已登记等 turn.after（占位保留）；"failed"/"interrupted"=同步投递已落终态失败（占位由 dispatch 回收）。 */
   private async dispatchLoop(
     ref: RoutineRef,
     rec: RunRecord,
@@ -623,7 +686,7 @@ export class Scheduler {
     max: number,
     dispatchNow: Date,
     event?: WebhookEvent,
-  ): Promise<"pending" | "terminal"> {
+  ): Promise<"pending" | "failed" | "interrupted"> {
     for (;;) {
       rec.state = "running";
       rec.startedAt = dispatchNow.toISOString();
@@ -646,9 +709,10 @@ export class Scheduler {
         }
         return "pending";
       }
-      const outcome = await this.finalizeSendFailure(ref, rec, extras, now, report, sendError);
+      // M7：fresh prepareError 属于会话准备失败而非投递瞬时故障——不进入 dispatchLoop 盲重试，单次准备失败 cf 只 +1。
+      const outcome = await this.finalizeSendFailure(ref, rec, extras, now, report, sendError, !ref.prepareError);
       if (outcome === "retry") continue;
-      return "terminal";
+      return outcome;
     }
   }
 
@@ -664,7 +728,8 @@ export class Scheduler {
     now: Date,
     report: TickReport,
     sendError: string,
-  ): Promise<"retry" | "stop"> {
+    allowAutoRetry = true,
+  ): Promise<"retry" | "failed" | "interrupted"> {
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
     const live = await readJson<PersistedState>(this.statePath(ref.botId, ref.routine.id));
     if (live?.writeOccurred === true) {
@@ -676,7 +741,7 @@ export class Scheduler {
       await this.logRun(rec, now);
       await this.archiveFreshChat(rec);
       report.toHuman++;
-      return "stop";
+      return "interrupted";
     }
     rec.state = "failed";
     rec.endedAt = now.toISOString();
@@ -691,12 +756,16 @@ export class Scheduler {
     await this.persist(rec, extras, now);
     await this.logRun(rec, now);
     report.failed++;
-    if (rec.consecutiveFailures >= max) {
+    if (ref.f07On !== false && rec.consecutiveFailures >= max) {
       await this.openCircuit(ref, rec, extras, now, report);
       await this.archiveFreshChat(rec);
-      return "stop";
+      return "failed";
     }
-    if (rec.consecutiveFailures < 2 && ref.f18 !== false) {
+    if (ref.f07On === false && rec.consecutiveFailures >= max) {
+      // F07 off：熔断停用关闭（仍记录连败与关闭熔断的遥测口径）。
+      this.collect("F07", ref.botId, "metric", "ok", { circuitOpenSuppressed: true, consecutiveFailures: rec.consecutiveFailures });
+    }
+    if (allowAutoRetry && rec.consecutiveFailures < 2 && ref.f18 !== false) {
       // 铁律 3 / F18：副作用前失败自动重试一次（回 queued）；F18 off → 不自动重试
       report.autoRetried++;
       this.collect("F18", ref.botId, "triggered", "ok", "auto-retry");
@@ -714,7 +783,7 @@ export class Scheduler {
         .catch(() => {});
     }
     await this.archiveFreshChat(rec);
-    return "stop"; // 已 failed 落盘，等待人工或下个槽位
+    return "failed"; // 已 failed 落盘，等待人工或下个槽位
   }
 
   /** 熔断收尾：circuit-open → disabled + 提案卡（全程审计）。 */
@@ -770,6 +839,9 @@ export class Scheduler {
   }
 
   async reportTurnOutcome(agentId: string, turnId: string | null, outcome: { kind: string; error?: { message?: string; code?: string }; reason?: string }, summary?: string | null): Promise<boolean> {
+    if (turnId !== null && this.turnStarts.get(agentId)?.turnId === turnId) {
+      this.turnStarts.delete(agentId); // L2：turn 结束即清除进行中 turn 登记
+    }
     const pending = this.pendingByAgent.get(agentId);
     if (!pending) return false; // 用户 turn / 非例行 turn：不消费 routine waiter
     // 原子占位窗口：send 尚未完成，不可能有本 run 的 turn；旧 pre-turn 结束只解绑，不消费占位
@@ -867,11 +939,14 @@ export class Scheduler {
     await this.persist(rec, extras, now);
     await this.logRun(rec, now);
     const max = ref.routine.circuitBreaker.maxConsecutiveFailures;
-    if (rec.consecutiveFailures >= max) {
+    if (ref.f07On !== false && rec.consecutiveFailures >= max) {
       await this.openCircuit(ref, rec, extras, now, { ...IDLE_REPORT });
       this.collect("F07", ref.botId, "triggered", "fail", `consecutive-failures>=${max}`);
       await this.archiveFreshChat(rec);
       return true;
+    }
+    if (ref.f07On === false && rec.consecutiveFailures >= max) {
+      this.collect("F07", ref.botId, "metric", "ok", { circuitOpenSuppressed: true, consecutiveFailures: rec.consecutiveFailures });
     }
     if (rec.consecutiveFailures < 2 && ref.f18 !== false) {
       // 铁律 3 / F18：副作用前失败自动重试一次（重新投递+登记；send-only 快速返回，不阻塞）

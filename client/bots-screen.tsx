@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { usePaseo } from "@getpaseo/plugin/client";
+import { copyText } from "@getpaseo/plugin/client/react-native";
 import { Icon, Loading, Modal, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
@@ -28,7 +29,9 @@ import {
   memoryWriteRpc,
   nightmareRunRpc,
   routinesStatusRpc,
+  webhookRotateSecretRpc,
 } from "../shared/contracts.ts";
+import { auditLineMatchesBot, botCircuitIssues } from "./doctor-model.ts";
 import { FLAGS } from "../shared/flags.ts";
 import { SidebarPinRow } from "./sidebar-item.tsx";
 import { RunHistorySection } from "./run-history.tsx";
@@ -1263,6 +1266,98 @@ function LogsSection({ theme, bot, client, enabled }: { theme: PluginScreenProps
   );
 }
 
+/** 详情审计分区：仅在该分区展开挂载时 5s 轮询 audit.tail，折叠即卸载停止轮询（M12）。 */
+function AuditSection({ theme, botId, client }: { theme: PluginScreenProps["theme"]; botId: string; client: PluginClientContext }) {
+  const audit = useRpcPoll(client, auditTailRpc, { n: 20 }, pollMs);
+  const lines = useMemo(() => (audit.data?.lines ?? []).filter((line) => auditLineMatchesBot(line, botId)), [audit.data, botId]);
+  return (
+    <View style={{ gap: 2, padding: 12 }}>
+      {audit.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{audit.error}</Text> : null}
+      {lines.length === 0 && !audit.error ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{audit.loading ? "…" : t("bots.audit.none")}</Text>
+      ) : (
+        lines.map((line, i) => (
+          <Text key={i} {...MONO_PROPS} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: MONO_FONT, paddingVertical: 1 }} selectable>
+            {line}
+          </Text>
+        ))
+      )}
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 6 }}>{t("bots.usage.settingsHint")}</Text>
+    </View>
+  );
+}
+
+/** L4 webhook secret 轮换：新 secret 仅在内存态弹窗展示一次，关闭即清空（不持久化、不记日志）。 */
+function WebhookSecretPanel({ theme, bot, client }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext }) {
+  const toast = useToast();
+  const hooks = useMemo(() => bot.routines.filter((r) => "webhook" in r.schedule), [bot.routines]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [issued, setIssued] = useState<{ routineLabel: string; hookId: string; secret: string } | null>(null);
+  if (hooks.length === 0) return null;
+
+  async function rotate(r: Bot["routines"][number]) {
+    if (busyId !== null) return;
+    setBusyId(r.id);
+    try {
+      const res = await client.rpc(webhookRotateSecretRpc, { botId: bot.id, routineId: r.id });
+      setIssued({ routineLabel: r.name || r.id, hookId: res.hookId, secret: res.secret });
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function copySecret(value: string) {
+    try {
+      await copyText(value);
+      toast.show(t("bots.webhook.rotate.copied"), { variant: "success" });
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  }
+
+  return (
+    <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 6 }}>
+      {hooks.map((r) => (
+        <View key={r.id} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: 13 }}>
+            {`${r.name || r.id} · ${scheduleText(r.schedule)}`}
+          </Text>
+          <Button
+            colors={theme.colors}
+            size="sm"
+            variant="outline"
+            label={t("bots.webhook.rotate.action")}
+            disabled={busyId !== null}
+            loading={busyId === r.id}
+            onPress={() => void rotate(r)}
+          />
+        </View>
+      ))}
+      {issued !== null ? (
+        <Modal title={t("bots.webhook.rotate.resultTitle")} open onOpenChange={(open) => { if (!open) setIssued(null); }}>
+          <Modal.Content>
+            <View style={{ gap: 10, paddingBottom: 8 }}>
+              <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{t("bots.webhook.rotate.onceHint")}</Text>
+              <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }} selectable>
+                {`${issued.routineLabel} · ${t("bots.webhook.rotate.hookId")}: ${issued.hookId}`}
+              </Text>
+              <Text {...MONO_PROPS} selectable style={{ color: theme.colors.foreground, fontSize: 13, fontFamily: MONO_FONT, padding: 10, backgroundColor: theme.colors.surface1 }}>
+                {issued.secret}
+              </Text>
+              <SheetFooter>
+                <Button colors={theme.colors} label={t("bots.webhook.rotate.copy")} onPress={() => void copySecret(issued.secret)} variant="default" style={{ flex: 1 }} />
+                <Button colors={theme.colors} label={t("approvals.close")} onPress={() => setIssued(null)} variant="outline" style={{ flex: 1 }} />
+              </SheetFooter>
+            </View>
+          </Modal.Content>
+        </Modal>
+      ) : null}
+    </View>
+  );
+}
+
 /** F04 记忆面：MEMORY.md/topics 查看、编辑（journal 先于写 + expectedSha 乐观锁）、按条目撤销与最近 undo。 */
 function MemorySection({ theme, bot, client, enabled }: { theme: PluginScreenProps["theme"]; bot: Bot; client: PluginClientContext; enabled: boolean }) {
   const toast = useToast();
@@ -1552,7 +1647,6 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
   // SDK RpcOutput 是 z.input 侧（default 字段可选）；服务端 output 校验后实发全量——边界处按 output 断言。
   const bot = (detail.data?.bot ?? null) as Bot | null;
   const flags = useRpcPoll(client, flagsListRpc, { botId }, pollMs);
-  const audit = useRpcPoll(client, auditTailRpc, { n: 20 }, pollMs);
   const queue = useWriteQueue(client);
   const toast = useToast();
   const catalog = useModelCatalog();
@@ -1665,12 +1759,11 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
     else if (!bot.primaryChatId) rows.push(t("bots.problem.noPrimaryChat"));
     const deps = [...new Set((flags.data?.flags ?? []).flatMap((f) => f.requiresUnmet))].sort();
     if (deps.length > 0) rows.push(fmt(t("bots.problem.unmetRequires"), { deps: deps.join(t("common.listSeparator")) }));
-    const circuit = doctor?.circuitStates?.[botId];
-    if (circuit && circuit !== "closed" && circuit !== "ok") rows.push(fmt(t("bots.problem.circuit"), { state: circuit }));
+    for (const issue of botCircuitIssues(doctor?.circuitStates, botId)) {
+      rows.push(fmt(t("bots.problem.circuit"), { state: `${issue.routineId} (${issue.state})` }));
+    }
     return rows;
   }, [bot, flags.data, doctor, botId]);
-
-  const auditLines = useMemo(() => (botId === "" ? [] : (audit.data?.lines ?? []).filter((line) => line.includes(botId))), [audit.data, botId]);
 
   function ChatLink({ label, agentId }: { label: string; agentId: string }) {
     // V 批：hitSlop 5（34pt 内容→44pt 触控）+ hover surface1（WIG）。
@@ -1816,6 +1909,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
             <>
               {!flagOn("F05") ? <FlagOffNote theme={theme} flagId="F05" /> : null}
               <RoutineEditor bot={bot} onCommit={onCommit} colors={theme.colors} onError={onError} disabled={!flagOn("F05")} client={client} />
+              <WebhookSecretPanel key={bot.id} theme={theme} bot={bot} client={client} />
               {flagOn("F05") ? (
                 <RunHistorySection theme={theme} client={client} bot={bot} onOpenAgent={canOpenAgent ? (id) => navigation?.openAgent({ agentId: id }) : undefined} />
               ) : null}
@@ -1889,19 +1983,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
           title: t("bots.section.audit"),
           keywords: "audit 审计 usage 用量 tail",
           content: (
-            <View style={{ gap: 2, padding: 12 }}>
-              {audit.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{audit.error}</Text> : null}
-              {auditLines.length === 0 && !audit.error ? (
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{audit.loading ? "…" : t("bots.audit.none")}</Text>
-              ) : (
-                auditLines.map((line, i) => (
-                  <Text key={i} {...MONO_PROPS} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: MONO_FONT, paddingVertical: 1 }} selectable>
-                    {line}
-                  </Text>
-                ))
-              )}
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 6 }}>{t("bots.usage.settingsHint")}</Text>
-            </View>
+            <AuditSection theme={theme} botId={botId} client={client} />
           ),
         },
       ]

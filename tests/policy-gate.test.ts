@@ -283,3 +283,98 @@ test("projectProviderOptions：provider-aware 白名单投影（D 批④）", ()
   assert.deepEqual(off.config, { foo: 1 });
   assert.deepEqual(projectProviderOptions("omp", null, true).stripped, []);
 });
+
+test("H1：safeModeId / assertModeIdSafe 对 Codex never、granular 在 F10 下拒绝或兜底", () => {
+  for (const m of ["never", "granular"]) {
+    assert.equal(safeModeId("codex", m, true), "untrusted");
+    assert.equal(safeModeId("codex", m, false), m);
+    assert.throws(() => assertModeIdSafe("codex", m, true), /clamp 规则①/);
+    assert.doesNotThrow(() => assertModeIdSafe("codex", m, false));
+  }
+  assert.doesNotThrow(() => assertModeIdSafe("codex", "untrusted", true));
+  assert.doesNotThrow(() => assertModeIdSafe("codex", "on-request", true));
+});
+
+test("M4：paramPattern 匹配序列化参数（非工具名），显式 rule.respond 与 autoDenySensitive 生效", () => {
+  const policy: PolicyFile = {
+    rules: [
+      { tool: "fs/read_file", paramPattern: "*secret*", cls: "sensitive", respond: "ask" },
+      { tool: "fs/read_file", cls: "read", respond: "allow" },
+      { tool: "net/post", cls: "write", respond: "allow" },
+      { tool: "exec/bash", cls: "write", respond: "deny-annotate" },
+    ],
+  };
+  // 工具名不含 secret，参数含 secret → paramPattern 命中敏感规则（不再误配工具名）
+  assert.deepEqual(
+    classifyWithSensitive("read_file", policy, "b1", "fs", JSON.stringify({ path: "/tmp/secret.txt" })),
+    { cls: "sensitive", respond: "ask" },
+  );
+  assert.deepEqual(
+    classifyWithSensitive("read_file", policy, "b1", "fs", JSON.stringify({ path: "/tmp/readme.md" })),
+    { cls: "read", respond: "allow" },
+  );
+  // paramsText 未提供时保持 legacy 工具名匹配语义
+  assert.deepEqual(classifyWithSensitive("exec/bash", policy).respond, "deny-annotate");
+
+  // decision 携带 paramsText 透传，且 write 即便规则 respond=allow 也绝不 auto-allow
+  const b = bot(["fs/read_file", "net/post", "exec/bash"]);
+  assert.deepEqual(decision(b, "fs", "read_file", true, policy, '{"path":"/tmp/readme.md"}'), { cls: "read", respond: "allow" });
+  assert.deepEqual(decision(b, "fs", "read_file", true, policy, '{"path":"/tmp/secret.txt"}'), { cls: "sensitive", respond: "ask" });
+  assert.deepEqual(decision(b, "net", "post", true, policy, "{}"), { cls: "write", respond: "ask" });
+  assert.deepEqual(decision(b, "exec", "bash", true, policy, "{}"), { cls: "write", respond: "deny-annotate" });
+  // 策略 read 规则 respond=ask 覆盖白名单自动放行
+  const forceAsk: PolicyFile = { rules: [{ tool: "fs/read_file", cls: "read", respond: "ask" }] };
+  assert.deepEqual(decision(b, "fs", "read_file", true, forceAsk), { cls: "read", respond: "ask" });
+  // autoDenySensitive 对 sensitive 返回 deny-annotate
+  const denyPol: PolicyFile = { rules: [{ tool: "pay/charge", cls: "sensitive", respond: "ask" }], autoDenySensitive: true };
+  assert.deepEqual(decision(b, "pay", "charge", true, denyPol), { cls: "sensitive", respond: "deny-annotate" });
+});
+
+test("M4：resolvePermission 使用 request.input 序列化参数与 policy；deny-annotate 时 autoAllow 恒 false 且不外泄 params", () => {
+  const b = bot(["fs/read_file", "pay/charge", "write"], "bot_m4");
+  const policy: PolicyFile = {
+    rules: [
+      { tool: "fs/read_file", paramPattern: "*/etc/passwd*", cls: "sensitive", respond: "deny-annotate" },
+      { tool: "pay/charge", cls: "sensitive", respond: "ask" },
+      { tool: "write", cls: "write", respond: "deny-annotate" },
+    ],
+    autoDenySensitive: true,
+  };
+  const denied = resolvePermission(
+    { id: "p1", kind: "tool", name: "read_file", input: { path: "/etc/passwd" }, metadata: { server: "fs" } },
+    b, true, policy,
+  );
+  assert.equal(denied.respond, "deny-annotate");
+  assert.equal(denied.autoAllow, false);
+  assert.ok(!JSON.stringify(denied).includes("/etc/passwd"), "resolution 不携带原始参数文本");
+
+  // 正常参数白名单 read → autoAllow
+  const okRead = resolvePermission(
+    { id: "p2", kind: "tool", name: "read_file", input: { path: "/tmp/a.txt" }, metadata: { server: "fs" } },
+    b, true, policy,
+  );
+  assert.equal(okRead.autoAllow, true);
+  assert.equal(okRead.respond, "allow");
+
+  // pay/charge 白名单但 cls=sensitive + autoDenySensitive → deny-annotate（永不 autoAllow sensitive）
+  const pay = resolvePermission(
+    { id: "p3", kind: "tool", name: "charge", input: { amount: 1 }, metadata: { server: "pay" } },
+    b, true, policy,
+  );
+  assert.equal(pay.respond, "deny-annotate");
+  assert.equal(pay.autoAllow, false);
+
+  // 原生 OMP question：默认 ask/autoAllow=false，策略 deny-annotate 命中时返回 deny-annotate 仍 autoAllow=false
+  const nativeAsk = resolvePermission(
+    { id: "q-n1", kind: "question", name: "OMP select", title: "Allow tool: write", input: { file: "a.txt" } },
+    b, true, { rules: [] },
+  );
+  assert.equal(nativeAsk.respond, "ask");
+  assert.equal(nativeAsk.autoAllow, false);
+  const nativeDeny = resolvePermission(
+    { id: "q-n2", kind: "question", name: "OMP select", title: "Allow tool: write", input: { file: "a.txt" } },
+    b, true, policy,
+  );
+  assert.equal(nativeDeny.respond, "deny-annotate");
+  assert.equal(nativeDeny.autoAllow, false);
+});

@@ -158,6 +158,7 @@ export function registerLibraryRpc(server: PluginServerContext, deps: RpcHandler
           url: entry.url,
           env,
           headers,
+          egress: entry.egress,
         });
         const server = await setMcpToolsSnapshot(libraryDir, id, tools);
         return { server, toolCount: tools.length };

@@ -127,3 +127,95 @@ test("http probe（Streamable HTTP）：支持 JSON 与 SSE 两种响应，携�
 test("SSRF 防线：http 非回环地址直接拒绝（不发出网络请求）", async () => {
   await assert.rejects(probeMcpTools({ transport: "http", url: "http://192.0.2.1/mcp" }, { timeoutMs: 1000 }), /https 或 http:\/\/localhost/);
 });
+
+test("M1：302 重定向到跨源/内网地址不被跟随（redirect:error），秘密 header 不外发", async (t) => {
+  let targetHits = 0;
+  let targetSawAuth: string | undefined;
+  const target = http.createServer((req, res) => {
+    targetHits += 1;
+    targetSawAuth = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end("{}");
+  });
+  const tListen = Promise.withResolvers<void>();
+  target.listen(0, "127.0.0.1", () => tListen.resolve());
+  await tListen.promise;
+  const targetAddr = target.address();
+  if (!targetAddr || typeof targetAddr === "string") throw new Error("target listen failed");
+  const targetPort = targetAddr.port;
+  t.after(() => {
+    const p = Promise.withResolvers<void>();
+    target.close(() => p.resolve());
+    return p.promise;
+  });
+
+  const origin = http.createServer((_req, res) => {
+    res.writeHead(302, { Location: `http://localhost:${targetPort}/internal` });
+    res.end();
+  });
+  const oListen = Promise.withResolvers<void>();
+  origin.listen(0, "127.0.0.1", () => oListen.resolve());
+  await oListen.promise;
+  const originAddr = origin.address();
+  if (!originAddr || typeof originAddr === "string") throw new Error("origin listen failed");
+  const originPort = originAddr.port;
+  t.after(() => {
+    const p = Promise.withResolvers<void>();
+    origin.close(() => p.resolve());
+    return p.promise;
+  });
+
+  await assert.rejects(
+    probeMcpTools(
+      {
+        transport: "http",
+        url: `http://127.0.0.1:${originPort}/mcp`,
+        headers: { Authorization: "Bearer fake-token-for-redirect-test", "X-Custom-Secret": "fake-custom-secret-1" },
+      },
+      { timeoutMs: 3000 },
+    ),
+  );
+  // redirect:"error" 在收到 302 时立即 reject、从不发起目标请求，无需 sleep 等待。
+  assert.equal(targetHits, 0, "302 目标地址绝不被请求");
+  assert.equal(targetSawAuth, undefined, "Authorization 等秘密头未跨源转发");
+});
+
+test("M1：probe 拒绝 userinfo URL 且不发出网络请求", async () => {
+  await assert.rejects(
+    probeMcpTools({ transport: "http", url: "https://user:{{PASSWORD_dg73x2kp}}@mcp.example.com/mcp" }, { timeoutMs: 1000 }),
+    /用户凭据|userinfo/,
+  );
+});
+
+test("M4：probeMcpTools 校验非空 egress 白名单（host[:port]），不匹配在联网前 fail-closed", async () => {
+  let hits = 0;
+  const server = http.createServer(async (req, res) => {
+    hits += 1;
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body || "{}") as { id?: number; method?: string };
+    if (msg.id === undefined) { res.writeHead(202); res.end(); return; }
+    const result = msg.method === "initialize"
+      ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } }
+      : { tools: [{ name: "ping", description: "p" }] };
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+  });
+  const listenP = Promise.withResolvers<void>();
+  server.listen(0, "127.0.0.1", () => listenP.resolve());
+  await listenP.promise;
+  const srvAddr = server.address();
+  if (!srvAddr || typeof srvAddr === "string") throw new Error("server listen failed");
+  const port = srvAddr.port;
+  try {
+    await assert.rejects(
+      probeMcpTools({ transport: "http", url: `http://127.0.0.1:${port}/mcp`, egress: ["unapproved.example.com"] }, { timeoutMs: 2000 }),
+      /egress/,
+    );
+    assert.equal(hits, 0, "egress 不匹配时未发出请求");
+    const tools = await probeMcpTools({ transport: "http", url: `http://127.0.0.1:${port}/mcp`, egress: [`127.0.0.1:${port}`] }, { timeoutMs: 3000 });
+    assert.deepEqual(tools.map((t) => t.name), ["ping"]);
+  } finally {
+    server.close();
+  }
+});

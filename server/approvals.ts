@@ -29,6 +29,11 @@ export interface PendingCard extends ProposalCard {
 /** 控制面存储（02 §3.1）：approvals/<botId>/<cardId>.json，与 registry/audit 同层，bot cwd 外。 */
 const cardsRoot = path.join(dataRoot, "approvals");
 
+/** 审批卡落盘路径（withFileLock 幂等写回锁键）。 */
+export function approvalCardFile(botId: string, cardId: string): string {
+  return path.join(cardsRoot, botId, `${cardId}.json`);
+}
+
 async function listBotDirs(): Promise<string[]> {
   try {
     const entries = await fs.readdir(cardsRoot, { withFileTypes: true });
@@ -166,9 +171,9 @@ export class ApprovalService {
     return this.listWhere((c) => c.status === "pending");
   }
 
-  /** 待行动卡全集：未决提案 + 已批准但写回失败的提案（供审批页持久展示与重试，服务端状态驱动）。 */
+  /** 待行动卡全集：未决提案 + 已批准但写回未完成（failed 或崩溃窗口缺 applyState）的提案（服务端状态驱动可重试）。 */
   async pendingWithRetryableApplies(): Promise<PendingCard[]> {
-    return this.listWhere((c) => c.status === "pending" || (c.status === "approved" && c.applyState === "failed"));
+    return this.listWhere((c) => c.status === "pending" || (c.status === "approved" && c.applyState !== "applied"));
   }
 
   private async listWhere(pred: (c: PendingCard) => boolean): Promise<PendingCard[]> {

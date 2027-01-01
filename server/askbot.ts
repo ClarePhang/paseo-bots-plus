@@ -45,53 +45,86 @@ export interface LabeledAgent {
 /** 运行期归属表：delegated chat 的 agentId → 归属 botId（=target）。
  * hook payload（PluginHookAgent）无 labels，且既有归属映射只查 primary/routine chat——
  * delegated chat 必须经本表解析。重建/回填都要求 asked-by + bots-plus.bot 双 label 同时在场
- * （创建时双写；只有 asked-by 的外来 chat 无法定归属 → 不登记，fail-closed 落宿主 UI）。 */
+ * （创建时双写；只有 asked-by 的外来 chat 无法定归属 → 不登记，fail-closed 落宿主 UI）。
+ * L2 内存有界：byAgent 上限 2000 + 1h TTL，misses 上限 2000 + 10min TTL；rebuild 先清空旧表再全量重建。 */
+const BY_AGENT_CAP = 2000;
+const BY_AGENT_TTL_MS = 60 * 60_000;
+const MISSES_CAP = 2000;
+const MISSES_TTL_MS = 10 * 60_000;
+
 export class DelegatedChats {
-  private byAgent = new Map<string, string>();
-  /** 负结果缓存：refresh 后仍非 delegated 的 agentId（防未知 agent 重放风暴）。 */
-  private misses = new Set<string>();
+  private byAgent = new Map<string, { botId: string; at: number }>();
+  /** 负结果缓存：refresh 后仍非 delegated 的 agentId（防未知 agent 重放风暴；TTL 到期允许重新探测）。 */
+  private misses = new Map<string, number>();
   /** in-flight refresh 去重：同一 agentId 并发事件只发一次 RPC。 */
   private refreshing = new Set<string>();
 
+  private putByAgent(agentId: string, botId: string): void {
+    this.byAgent.delete(agentId);
+    this.byAgent.set(agentId, { botId, at: Date.now() });
+    while (this.byAgent.size > BY_AGENT_CAP) {
+      const oldest = this.byAgent.keys().next().value;
+      if (oldest === undefined) break;
+      this.byAgent.delete(oldest);
+    }
+  }
+
   register(agentId: string, botId: string): void {
-    this.byAgent.set(agentId, botId);
+    this.putByAgent(agentId, botId);
     this.misses.delete(agentId);
   }
 
   lookup(agentId: string): string | undefined {
-    return this.byAgent.get(agentId);
+    const hit = this.byAgent.get(agentId);
+    if (!hit) return undefined;
+    if (Date.now() - hit.at > BY_AGENT_TTL_MS) {
+      this.byAgent.delete(agentId);
+      return undefined;
+    }
+    return hit.botId;
   }
 
-  /** plugin.load 重建：agents.list 按 label 过滤全量回填；返回登记条数。 */
+  /** plugin.load 重建：清空旧映射与负缓存后按 agents.list 全量回填；返回登记条数（有界）。 */
   rebuild(agents: readonly LabeledAgent[]): number {
+    this.byAgent.clear();
+    this.misses.clear();
     let count = 0;
     for (const agent of agents) {
       const labels = agent.labels ?? {};
       const owner = labels[BOT_LABEL];
       if (owner && labels[ASKED_BY_LABEL]) {
-        this.byAgent.set(agent.id, owner);
-        this.misses.delete(agent.id);
+        this.putByAgent(agent.id, owner);
         count += 1;
       }
     }
     return count;
   }
 
-  /** 未命中按需回填（每 permission 事件 ≤1 次额外 RPC；负结果同样缓存）：
-   * refresh 成功且 asked-by+bot 双 label 在场 → 登记返回 botId；否则缓存负结果返回 undefined。 */
+  /** 未命中按需回填（每 permission 事件 ≤1 次额外 RPC；负结果同样缓存）： */
   async resolve(agentId: string, refresh: (id: string) => Promise<LabeledAgent | null>): Promise<string | undefined> {
-    const hit = this.byAgent.get(agentId);
+    const hit = this.lookup(agentId);
     if (hit) return hit;
-    if (this.misses.has(agentId) || this.refreshing.has(agentId)) return undefined;
+    const missAt = this.misses.get(agentId);
+    if (missAt !== undefined) {
+      if (Date.now() - missAt <= MISSES_TTL_MS) return undefined;
+      this.misses.delete(agentId);
+    }
+    if (this.refreshing.has(agentId)) return undefined;
     this.refreshing.add(agentId);
     try {
       const snap = await refresh(agentId).catch(() => null);
       const owner = snap?.labels?.[BOT_LABEL];
       if (snap && owner && snap.labels?.[ASKED_BY_LABEL]) {
-        this.byAgent.set(agentId, owner);
+        this.putByAgent(agentId, owner);
         return owner;
       }
-      this.misses.add(agentId);
+      this.misses.delete(agentId);
+      this.misses.set(agentId, Date.now());
+      while (this.misses.size > MISSES_CAP) {
+        const oldest = this.misses.keys().next().value;
+        if (oldest === undefined) break;
+        this.misses.delete(oldest);
+      }
       return undefined;
     } finally {
       this.refreshing.delete(agentId);

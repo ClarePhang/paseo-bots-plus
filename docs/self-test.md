@@ -66,12 +66,12 @@
 
 | ID | 目标 | 步骤（可执行） | 通过判据 | 频率 |
 |---|---|---|---|---|
-| LR-1 | 全量门禁 | `npm run typecheck && npm test && npm run check:i18n` | 0 error / 212+ pass / 键集+引用全命中 | 批级+每周复跑（防依赖漂移） |
-| LR-2 | **审计链回放** | `verifyChain(auditDir)`（server/audit.ts:103 已有）逐日文件 | 返回计数非 null、无断链报错 | **每日** |
-| LR-3 | registry 不变量 | 逐 bot：JSON parse + botSchema.parse 通过；`history/` 里 revision 序列单调；state.json 的 botId ∈ registry | 0 违例 | **每日** |
-| LR-4 | 影子装载+RPC 冒烟 | sync-shadow → enable → running → 16 RPC 只读探测（bots.list/flags.list/approvals.pending/doctor.run 四读+其余 12 个空/坏输入探测）→ disable | running + 16 RPC 无 5xx、坏输入拒绝语义正确 | 批级/里程碑 |
-| LR-5 | 窗口场景断言 | 读当日 `runs/<bot>/<routine>/<date>.jsonl`：当日 run 存在、state ∈ {done,failed,interrupted,skipped}；**同 slotKey 仅一条 queued→running 链（双发检测）**；state.json 与 jsonl 尾行一致 | 全部满足 | **每日** |
-| LR-6 | usage 形状+verdict 冒烟 | 当日 JSONL 逐行 JSON.parse + event ∈ 已知枚举；汇总后跑 `verdict()` | 0 坏行、verdict 不抛 | **每日** |
+| LR-1 | 全量门禁 | `npm run typecheck && npm test && npm run check:i18n` | 0 error / 全量测试通过（当前基线随批次增长，以当次全绿为准） / i18n 键集+引用全命中 | 批级+每周复跑（防依赖漂移） |
+| LR-2 | **审计链回放** | `verifyChain(auditDir)`（返回 `number | string | null`，`null`=完好或无审计文件，`number`=断链行号，`string`=读取错误描述） | 返回 `null`（FATAL） | **每日** |
+| LR-3 | registry 不变量 | 脚本逐 bot 校验 JSON parse + `botSchema.safeParse`、遍历 `runs/<bot>/<routine>/state.json` 的 `botId` 属于 registry（`history/` revision 单调属人工/扩展核查，脚本未实现） | 0 schema 违例、0 孤儿 state（FATAL） | **每日** |
+| LR-4 | 影子装载+RPC 冒烟 | sync-shadow → enable → running → 核心 RPC 只读/坏输入探测（`scripts/rpc-smoke.mts`，数量以 LD-4 现行 RPC 全集为准）→ disable | running + RPC 可达、坏输入拒绝语义正确（连接失败不得计为 PASS） | 批级/里程碑 |
+| LR-5 | 窗口场景断言 | 读当日 `runs/<bot>/<routine>/<date>.jsonl`：逐行容错 JSON.parse，state ∈ 已知枚举，按 `runId` 生命周期区间检测同 `(botId, routineId)` 重叠未闭合 run（双发检测；RunRecord 无 `slotKey` 字段），并核对 `state.json` 与 jsonl 尾行同 runId 状态一致 | 0 双发 / 0 坏状态 / 0 尾行不一致（FATAL）；无当日 run 仅 WARN 不 fail | **每日** |
+| LR-6 | usage 形状+verdict 冒烟 | 当周 usage JSONL 逐行 JSON.parse + `ts/flag/event` 形状校验；汇总后跑 `verdict()` | 0 坏行且 `verdict()` 不抛（FATAL） | **每日** |
 | LR-7 | 静态审计 | `scripts/check-i18n.mjs`（含 t() 引用扫描）+ DOM/HTML grep（client/） | 0 缺键 0 命中 | 批级 |
 
 ## 4. 每日巡检 v2（prompt 草案，替代一句话版）
@@ -79,7 +79,7 @@
 > 输出固定格式，机器可 diff、可积累：
 
 ```
-Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup=0
+Day N/7 | LR-2 PASS chain intact | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> doubleFire=0 tailMismatch=0 badStates=0
        | LR-6 PASS events=<n> | LP-2 OK | LP-3 OK | WARN: <id,detail> (如有)
 ```
 
@@ -108,7 +108,7 @@ Day N/7 | LR-2 PASS chain=<n> | LR-3 PASS bots=<n> | LR-5 PASS runs=<n> slot-dup
 | ID | 目标 | 操作步骤 | 判定标准（对齐验收口径） | 关联 | 执行 |
 |---|---|---|---|---|---|
 | LV-1 | 侧边栏入口+⌘K | 开 App → 观察左侧栏 Bots+ 行 → ⌘K 搜 "Bots+" | 行出现、active 随屏幕切换；⌘K 项打开 bots screen | LR-4（注册面）/U4 注册段 advisor 裁决 | **LV-A** |
-| LV-2 | Bots 面板列表 | 打开 bots screen | 两张 bot 卡（avatar 渲染+flags N/34+状态）；审批计数行；Doctor 入口 | LR-3/LR-10（bots.list 投影）/LD-4 | **LV-A** |
+| LV-2 | Bots 面板列表 | 打开 bots screen | bot 卡渲染（avatar + flags N/28 + 状态）；审批计数行；Doctor 入口 | LR-3（bots.list 投影）/LD-1/LD-4 | **LV-A** |
 | LV-3 | 详情分区面板 | 点 bot 卡 | 5 组 chips+SearchField 过滤区块生效；problems 行正确；聊天入口跳转 | U4 集成裁决/LR-3 | **LV-A** |
 | LV-4 | 编辑器往返 | identity 改 title → Save → 退出重进 | 保存后持久；写队列无报错 toast | LR-3（revision）/LR-6/history 语义裁决 | **LV-A** |
 | LV-5 | 例行菜单 | Automation 区 routine 行 kebab → 暂停 | 菜单弹出（MenuProvider）且操作生效 | P0-2 修复裁决 | **LV-A** |

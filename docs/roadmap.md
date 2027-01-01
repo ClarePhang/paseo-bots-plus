@@ -47,4 +47,4 @@
 
 - **paseo-im `targets[0]` 兜底路由**（`server/routing.ts`，在 paseo-im 仓）：无显式去向的 IM 会话可能落入首注册 target（历史上曾是探针 bot）；需 paseo-im 侧改「显式绑定必填」或契约路由元数据，双侧协调。
 - **上游 `daemon.appendSystemPrompt` 未投递到 custom ACP providers**：已报上游 issue `getpaseo/paseo#8705`（OPEN）；影响依赖该通道的自定义 ACP provider 场景。
-- **已落地勿重复立项**：R0、D1-A、D2（fresh-per-run）、D3（成功通知）、D4（compactSnapshot + 非回环暴露告警）、A1 领域拆分、A2 E2E、A3 聊天日志+脱敏、B1 journal diff+按条目 undo+CAS、B2 `O_NOFOLLOW` 有界读写、B3 连接认证与 CLI listen 回退、C2 多文件资源导入、例行手动立即运行均已实装。
+- **已落地勿重复立项**：R0、D1-A、D2（fresh-per-run）、D3（成功通知）、D4（compactSnapshot + 非回环暴露告警）、A1 领域拆分、A2 E2E、A3 聊天日志+脱敏、B1 journal diff+按条目 undo+CAS、B2 `O_NOFOLLOW` 有界读写、B3 连接认证与 CLI listen 回退、C2 多文件资源导入、例行手动立即运行，以及 **2027-01-02 全量审查修复批**（C1 `bots.update` 窄 patch 清配置、H1 Codex never/granular clamp、H2 影子脚本与桥目录隔离、H3 全触发源单飞互斥、H4 上游 ≥0.11 导出导入、H5 F31 默认全关、M1–M22/L1–L4 与 `webhook.rotate-secret` + `policy.json` 运行时策略，报告归档 `docs/research/sources/audit-report-main-2027-01-02.md`）均已实装。

@@ -1,16 +1,29 @@
 /** P2b outbox 写层测试：seq 单调/有界修剪（200 条+7 天）/0600 权限/allowlist 白名单/title 截断/失败频控/坏文件容错。 */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import fsSync from "node:fs";
+import { after, beforeEach, test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { botsPlusOutboxV1, OUTBOX_CONTRACT_VERSION, OUTBOX_MAX_ENTRIES } from "../shared/bots-contract.ts";
-import { _appendEntry, _prune, _readOutboxAt, _resetFailureDedupeForTest, _resetPermissionNotifiedForTest, notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure, outboxFile, readOutboxSafe } from "../server/outbox.ts";
+
+// H2/D5：outboxFile 统一取 paths.contractDir（模块加载期读取 PASEO_HOME），必须先隔离 env 再加载模块，故动态导入。
+const home = fsSync.mkdtempSync(path.join(os.tmpdir(), "bp-outbox-home-"));
+process.env.PASEO_HOME = home;
+const { _appendEntry, _prune, _readOutboxAt, _resetFailureDedupeForTest, _resetPermissionNotifiedForTest, notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure, outboxFile, permissionRefOf, readOutboxSafe } = await import("../server/outbox.ts");
+const { contractDir, dataRoot } = await import("../server/paths.ts");
+
+after(() => {
+  fsSync.rmSync(home, { recursive: true, force: true });
+});
+beforeEach(async () => {
+  await fs.rm(outboxFile(), { force: true });
+  _resetFailureDedupeForTest();
+  _resetPermissionNotifiedForTest();
+});
 
 function tmpRoot() {
-  // 生产 dataRoot=$PASEO_HOME/plugin-data/bots-plus（outboxFile 取 ".." 进 plugin-data/bots-contract/）——
-  // 测试目录须保同构深度，否则 ".." 会让各测试共享 /tmp/bots-contract 同一文件。
-  return fs.mkdtemp(path.join(os.tmpdir(), "bp-outbox-")).then((d) => path.join(d, "plugin-data", "bots-plus"));
+  return fs.mkdtemp(path.join(os.tmpdir(), "bp-outbox-data-"));
 }
 
 test("notifyApproval：落盘 0600+契约可解析+白名单字段（无 body/input 类键）", async () => {
@@ -72,7 +85,8 @@ test("readOutboxSafe：缺文件→空；坏 JSON→null 不抛；写路径遇�
   assert.equal(await readOutboxSafe(dir), null, "探针路径容错");
   // 写路径（_appendEntry）遇坏文件 fail-fast 抛出——通知面由调用方 catch 降级（approvals notifyOutbox .catch）。
   await assert.rejects(() => _appendEntry(file, { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: "t", agentId: null, routineId: "r", failures: 2, expiresAt: null, ts: new Date().toISOString() }), SyntaxError);
-  // 干净文件上直写契约可解析
+  // 清理共享 contractDir 文件后直写契约可解析
+  await fs.rm(file, { force: true });
   const dir2 = await tmpRoot();
   await _appendEntry(outboxFile(dir2), { kind: "routine-failure", botId: "b", botName: "B", ref: null, title: "t", agentId: null, routineId: "r", failures: 2, expiresAt: null, ts: new Date().toISOString() });
   const doc = botsPlusOutboxV1.parse(await fs.readFile(outboxFile(dir2), "utf8").then(JSON.parse));
@@ -206,4 +220,30 @@ test("L4 失败频控按 bot/routine：不同 routine 不互相吞通知", async
   assert.equal(await notifyRoutineFailure(dir, { botId: "b1", botName: "B", routineId: "r2", failures: 2 }), true, "不同 routine 不被 1h 频控吞掉");
   assert.equal(await notifyRoutineFailure(dir, { botId: "b2", botName: "B", routineId: "r1", failures: 2 }), true, "不同 bot 同名 routine 不被吞");
   assert.equal(await notifyRoutineFailure(dir, { botId: "b1", botName: "B", routineId: "r1", failures: 3 }), false, "同键 1h 内去重");
+});
+
+test("H2/D5：outboxFile 落 contractDir（非 dataRoot/../bots-contract 硬拼）", () => {
+  assert.equal(outboxFile(), path.join(contractDir, "bots-plus-outbox.json"));
+  assert.equal(outboxFile(path.join(os.tmpdir(), "other-data")), path.join(contractDir, "bots-plus-outbox.json"));
+  assert.equal(contractDir, path.join(path.dirname(dataRoot), "bots-contract"));
+});
+
+test("permissionRefOf：≤64 原样；>64 哈希摘要（perm_+40hex=44 位合法字符）", async () => {
+  const short = "omp:permission:ns:42";
+  assert.equal(permissionRefOf(short), short);
+  const long = `omp:permission:${"x".repeat(120)}:1`;
+  const ref = permissionRefOf(long);
+  assert.equal(ref, permissionRefOf(long), "同 requestId 摘要稳定");
+  assert.match(ref, /^perm_[0-9a-f]{40}$/);
+  assert.notEqual(ref, permissionRefOf(`${long}2`));
+  const dir = await tmpRoot();
+  _resetPermissionNotifiedForTest();
+  const results = await Promise.all(Array.from({ length: 10 }, () => notifyPermission(dir, {
+    botId: "b1", botName: "B", agentId: "a1", requestId: long, tool: "write_file", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  })));
+  assert.equal(results.filter(Boolean).length, 1, "L1 并发查重+落盘原子：10 并发恰 1 次 true");
+  const doc = await _readOutboxAt(outboxFile(dir));
+  assert.equal(doc.entries.length, 1);
+  assert.equal(doc.entries[0]!.ref, ref);
+  assert.ok(ref.length <= 64);
 });

@@ -19,9 +19,9 @@ Bots+ is a native Paseo plugin (`paseo-plugin.json` manifest, sidebar screen, na
 ## Why Bots+
 
 - **Routines that survive unattended runs.** Daily / interval / once / cron schedules driven by the daemon-side plugin (the desktop app does not need to stay open). Overlapping runs skip cleanly, consecutive failures trip a circuit breaker and pause the routine, permission waits time out safely, and only pre-side-effect failures retry automatically.
-- **Human approval where it matters.** Read tools pass under whitelist rules; write and sensitive tool calls go through host permissions, and memory-writeback proposals from dream become approval cards you review before applying. Memory writes show the exact entry and can be undone per entry.
+- **Human approval where it matters.** Write and sensitive tool calls go through host permissions; read tools auto-allow only under an explicit `server/tool` `alwaysAllow` whitelist when `F10` is enabled (optional `policy.json` rules can force prompts or auto-deny sensitive calls, and `F33` enables owner-only IM remote approval). Memory-writeback proposals from dream become approval cards you review before applying. Memory writes show the exact entry and can be undone per entry.
 - **Supply-chain guardrails for skills & MCP.** Skills enter per-bot use only after SHA-fingerprint review — editing files on disk after review invalidates the review. MCP servers support per-bot allowlists, connectivity probes and write-only secrets (values never come back over RPC and are masked in probe errors and logs).
-- **Evidence you can verify.** Every mutation writes an audit record *before* acting, chained by SHA-256 hash per day. Files are written atomically with `0600` permissions and `O_NOFOLLOW` against symlink tricks. Runtime data stays only under `<PASEO_HOME>/plugin-data/bots-plus/`.
+- **Evidence you can verify.** Every mutation writes an audit record *before* acting, chained by SHA-256 hash per day. Files are written atomically with `0600` permissions and `O_NOFOLLOW` against symlink tricks. Runtime data stays under `<PASEO_HOME>/plugin-data/bots-plus/` (plus cross-plugin bridge files in `<PASEO_HOME>/plugin-data/bots-contract/` and short-lived temp clones in the OS temp dir).
 
 ## How it compares
 

@@ -39,7 +39,11 @@ interface HostClientModule {
       connectTimeoutMs?: number;
       logger?: { debug?(): void; info?(): void; warn?(): void; error?(): void };
     },
-  ): { connect(): Promise<void>; close(): Promise<void> };
+  ): {
+    connect(): Promise<void>;
+    close(): Promise<void>;
+    subscribeConnectionStatus?(listener: (status: { status: string }) => void): () => void;
+  };
 }
 
 interface HostApiModule {
@@ -191,7 +195,26 @@ export async function resolveLocalListen(
   }
 }
 
-export async function connectLocalDaemon(home: string): Promise<DaemonConnection> {
+/** 读取当前运行 daemon 实例的 local-credential（Q4）：
+ *  - 每次重读当前 paseo.pid + local-credential，不与启动时旧 pid/listen 比较——daemon 重启换实例后可自动恢复；
+ *  - 保留 fail-closed 凭据边界：当前 paseo.pid.listen 必须是回环地址（防篡改把 token 发往远端），token 必须 43 字符 base64url。 */
+export async function readCurrentLocalCredential(home: string): Promise<string | undefined> {
+  try {
+    const current = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8")) as { listen?: unknown };
+    if (typeof current.listen !== "string" || current.listen.length === 0) return undefined;
+    assertLocalListen(current.listen);
+  } catch {
+    return undefined;
+  }
+  try {
+    const token = (await readFile(join(home, "local-credential"), "utf8")).trim();
+    return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function connectLocalDaemon(home: string, opts: { onClosed?: () => void } = {}): Promise<DaemonConnection> {
   const lock = await resolveLocalListen(home);
   assertLocalListen(lock.listen);
   const { nodeEntry, rootEntry, version } = await resolveHostClient(await installAnchors());
@@ -206,19 +229,8 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
     reconnect: { enabled: true },
     ...localAuthExtras(),
     logger: silentLogger,
-    localCredential: async () => {
-      if (lock.pid === null) return undefined; // CLI status 解析路径无 pid 基准
-      const current: { pid?: number; listen?: string } = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8"));
-      if (current.pid !== lock.pid || current.listen !== lock.listen) {
-        throw new Error("本地 daemon 实例已更换");
-      }
-      try {
-        const token = (await readFile(join(home, "local-credential"), "utf8")).trim();
-        return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined;
-      } catch {
-        return undefined;
-      }
-    },
+    // Q4：每次重连实时读当前实例凭据（不再因 pid/listen 与启动时不同而永久拒绝新实例）。
+    localCredential: async () => readCurrentLocalCredential(home),
   });
   try {
     await client.connect();
@@ -227,10 +239,23 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
     await client.close().catch(() => {});
     throw error;
   }
+  let unsubscribe: (() => void) | undefined;
+  let closedNotified = false;
+  const notifyClosed = () => {
+    if (closedNotified) return;
+    closedNotified = true;
+    unsubscribe?.();
+    opts.onClosed?.();
+  };
+  // 底层客户端进入 disposed（主动关闭/终态断开）时通知上层清 shared 缓存；disconnected 由客户端自带 auto-reconnect 恢复。
+  unsubscribe = client.subscribeConnectionStatus?.((status) => {
+    if (status.status === "disposed") notifyClosed();
+  }) ?? undefined;
   return {
     api: apiModule.createPaseoApi(client),
     serverId: lock.serverId ?? null,
     close: async () => {
+      notifyClosed();
       await client.close();
     },
   };
@@ -238,16 +263,21 @@ export async function connectLocalDaemon(home: string): Promise<DaemonConnection
 
 let shared: Promise<DaemonConnection> | null = null;
 
-/** 钩子/定时器共用一条直连（铁律 5）；失败时置空允许下次重连。 */
+/** 钩子/定时器共用一条直连（铁律 5）；连接失败或底层 disposed/主动 close 时置空允许下次重连。 */
 export function sharedConnection(home = process.env.PASEO_HOME || undefined): Promise<DaemonConnection> {
   const homeDir = home || undefined;
   if (!shared) {
-    shared = (async () => {
+    const p = (async () => {
       const { paseoHome } = await import("./paths.ts");
-      return connectLocalDaemon(homeDir ?? paseoHome);
+      return connectLocalDaemon(homeDir ?? paseoHome, {
+        onClosed: () => {
+          if (shared === p) shared = null;
+        },
+      });
     })();
-    shared.catch(() => {
-      shared = null;
+    shared = p;
+    p.catch(() => {
+      if (shared === p) shared = null;
     });
   }
   return shared;

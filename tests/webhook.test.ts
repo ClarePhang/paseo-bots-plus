@@ -228,3 +228,40 @@ test("M4 fileSecretsStore：secret 文件写时 0600（无全局可读窗口）"
   const stat = await fs.stat(path.join(dir, "hooks", `${record.hookId}.json`));
   assert.equal(stat.mode & 0o777, 0o600);
 });
+
+test("L4 bot 级 F21 门：签名通过后 bot 关 → 403 不触发 runNow；坏签名 → 401 且不查 flag；bot 开 → 200", async () => {
+  const rec = hookRecord("bot-f21", "r1");
+  const spy = spyScheduler();
+  let botOn = false;
+  const gateCalls: string[] = [];
+  const server = new WebhookServer({
+    scheduler: spy.scheduler,
+    secrets: memorySecrets([rec]),
+    isBotEnabled: async (botId) => {
+      gateCalls.push(botId);
+      return botOn;
+    },
+  });
+  await server.start();
+  try {
+    // 未认证探测（坏签名）→ 401，且根本不调用 isBotEnabled（不泄露 flag 状态）
+    const badSig = await postHook(server.port, rec.hookId, "payload", { "x-bots-signature": "deadbeef" });
+    assert.equal(badSig.status, 401);
+    assert.equal(gateCalls.length, 0, "签名失败时不得查询 bot flag");
+
+    // 有效签名 + bot F21 off → 403
+    const offRes = await postHook(server.port, rec.hookId, "payload", signedHeaders("payload"));
+    assert.equal(offRes.status, 403);
+    assert.deepEqual(await offRes.json(), { ok: false, error: "f21-disabled-for-bot" });
+    assert.deepEqual(gateCalls, [rec.botId]);
+    assert.equal(spy.calls.length, 0, "bot F21 off 时 runNow 不得被调用");
+
+    // bot F21 on → 200 + runNow
+    botOn = true;
+    const onRes = await postHook(server.port, rec.hookId, "payload", signedHeaders("payload"));
+    assert.equal(onRes.status, 200);
+    assert.equal(spy.calls.length, 1);
+  } finally {
+    await server.close();
+  }
+});

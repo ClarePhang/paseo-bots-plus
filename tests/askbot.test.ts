@@ -506,3 +506,32 @@ test("F13 v2：delegated chat 注入库 MCP 且保留 relay；target F13 关时�
   const offConfig = off.created[0].config as { mcpServers: Record<string, unknown> };
   assert.deepEqual(Object.keys(offConfig.mcpServers), ["bots-plus"], "F13 off 只注入 relay，不取库");
 });
+
+test("L2 DelegatedChats 有界与重建隔离：rebuild 清空旧映射/负缓存；byAgent/misses 容量有界", async () => {
+  const dc = new DelegatedChats();
+  dc.register("stale-agent", "bot_old");
+  await dc.resolve("miss-old", async () => ({ id: "miss-old", labels: {} }));
+  dc.rebuild([{ id: "fresh-agent", labels: { [ASKED_BY_LABEL]: "bot_ask", [BOT_LABEL]: "bot_new" } }]);
+  assert.equal(dc.lookup("stale-agent"), undefined, "rebuild 清空未在新清单中的旧映射");
+  assert.equal(dc.lookup("fresh-agent"), "bot_new");
+  // 负缓存也被 rebuild 清空：再次 resolve miss-old 会重新发起 refresh（命中回填）
+  let refreshed = 0;
+  assert.equal(await dc.resolve("miss-old", async (id) => { refreshed++; return { id, labels: { [ASKED_BY_LABEL]: "bot_ask", [BOT_LABEL]: "bot_x" } }; }), "bot_x");
+  assert.equal(refreshed, 1, "rebuild 清 misses：旧的负结果缓存不再阻挡 refresh");
+
+  // byAgent 超容量淘汰最旧，Map 尺寸有界
+  const d2 = new DelegatedChats();
+  for (let i = 0; i < 2150; i++) d2.register(`a-${i}`, "bot_b");
+  const internal2 = d2 as unknown as { byAgent: Map<string, unknown> }; // 测试观测私有 Map 尺寸
+  const byAgentSize = internal2.byAgent.size;
+  assert.ok(byAgentSize <= 2000, `byAgent 容量有界 ≤2000（实际 ${byAgentSize}）`);
+  assert.equal(d2.lookup("a-2149"), "bot_b", "最新登记保留");
+
+  // misses 超容量淘汰最旧，Set/Map 尺寸有界
+  const d3 = new DelegatedChats();
+  for (let i = 0; i < 2100; i++) {
+    await d3.resolve(`m-${i}`, async (id) => ({ id, labels: {} }));
+  }
+  const missesSize: number = (d3 as unknown as { misses: Map<string, number> }).misses.size;
+  assert.ok(missesSize <= 2000, `misses 容量有界 ≤2000（实际 ${missesSize}）`);
+});

@@ -1,5 +1,5 @@
 /** F34 Nightmare 失败复盘（手动触发）：聚合近期 failed/interrupted run → 模型复盘 → 雷区记忆
- * （memory/pitfalls/<id>.md）。补 /learn 只沉淀成功的缺口；requires F04+F17（flag 层门控）。
+ * （memory/pitfalls/<id>.md）。补成功沉淀（详情页表单按钮调 library.skills.learn，非 /learn 斜杠命令）未覆盖的失败缺口；requires F04+F17（flag 层门控）。
  * 纯函数式端口（memory/model 注入），便于单测；写路径由调用方审计。 */
 import type { DreamModelPort } from "./dream.ts";
 import type { RunRecord } from "./scheduler.ts";

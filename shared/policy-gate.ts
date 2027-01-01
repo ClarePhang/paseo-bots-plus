@@ -33,6 +33,7 @@ const KNOWN_MODES: Record<string, Record<string, true>> = {
 /** 危险（放宽/非审批系）档位：F10 下必须替换为安全兜底。 */
 const LOOSE_MODES: Record<string, true> = {
   full: true, fullAccess: true, bypassPermissions: true, acceptEdits: true, auto: true, "danger-full-access": true,
+  never: true, granular: true,
 };
 
 /** D·批 ④（F03 provider-aware）：各 provider 已验证的 providerOptions 键白名单。

@@ -64,46 +64,69 @@ function wildcardTest(pattern: string, value: string): boolean {
   return new RegExp(`^${source}$`).test(value);
 }
 
-function ruleMatches(rule: PolicyRule, tool: string, botId: string | undefined): boolean {
-  const toolHit = rule.tool === tool || (rule.paramPattern !== undefined && wildcardTest(rule.paramPattern, tool));
-  if (!toolHit) return false;
-  // botId 精确：规则限定 bot 时仅对该 bot 生效（botId 未知则不命中，fail-closed）。
-  return rule.botId === undefined || rule.botId === botId;
+function ruleMatches(rule: PolicyRule, tool: string, botId: string | undefined, server?: string, paramsText?: string): boolean {
+  if (rule.botId !== undefined && rule.botId !== botId) return false;
+  const qualified = server !== undefined ? `${server}/${tool}` : tool;
+  const toolHit = wildcardTest(rule.tool, tool) || (qualified !== tool && wildcardTest(rule.tool, qualified));
+  if (paramsText !== undefined) {
+    return toolHit && (rule.paramPattern === undefined || wildcardTest(rule.paramPattern, paramsText.slice(0, MAX_PARAMS_TEXT_CHARS)));
+  }
+  // 兼容未提供参数文本的旧调用：paramPattern 回退匹配 tool / server/tool 名。
+  return rule.paramPattern === undefined
+    ? toolHit
+    : wildcardTest(rule.paramPattern, tool) || (qualified !== tool && wildcardTest(rule.paramPattern, qualified));
+}
+
+const MAX_PARAMS_TEXT_CHARS = 32 * 1024;
+
+/** 序列化工具参数供 paramPattern 匹配（≤32KB；循环引用/不可序列化返回 undefined，绝不外泄正文到审计）。 */
+function serializeParamsText(input: unknown): string | undefined {
+  if (input === undefined) return undefined;
+  try {
+    const s = JSON.stringify(input);
+    return s === undefined ? undefined : s.slice(0, MAX_PARAMS_TEXT_CHARS);
+  } catch {
+    return undefined;
+  }
 }
 
 /** 策略判定：首条匹配规则生效；无匹配 → server=`bots-plus` 走显式分类表（P0-3），否则启发式 classifyTool。
  * read=allow、write/sensitive=ask；sensitive 规则命中 → 强制询问（02 §3.4 v1.1），cls=sensitive 供审批卡标注评级；
- * autoDenySensitive=true（默认关）时改自动拒绝并标注（deny-annotate）。 */
+ * 显式 rule.respond="deny-annotate" 或 autoDenySensitive=true 命中 sensitive 时 → deny-annotate。 */
 export function classifyWithSensitive(
   tool: string,
   policy: PolicyFile,
   botId?: string,
   server?: string,
+  paramsText?: string,
 ): { cls: RiskClass; respond: Decision } {
-  const rule = policy.rules.find((r) => ruleMatches(r, tool, botId));
+  const rule = policy.rules.find((r) => ruleMatches(r, tool, botId, server, paramsText));
   if (!rule) {
     const tableCls = server !== undefined ? BOT_TOOL_CLASSES[`${server}/${tool}`] : undefined;
     const cls = tableCls ?? classifyTool(tool);
-    return { cls, respond: cls === "read" ? "allow" : "ask" };
+    return { cls, respond: cls === "read" ? "allow" : cls === "sensitive" && policy.autoDenySensitive === true ? "deny-annotate" : "ask" };
   }
   if (rule.cls === "sensitive") {
-    return { cls: "sensitive", respond: policy.autoDenySensitive === true ? "deny-annotate" : "ask" };
+    const deny = policy.autoDenySensitive === true || rule.respond === "deny-annotate";
+    return { cls: "sensitive", respond: deny ? "deny-annotate" : "ask" };
   }
   return { cls: rule.cls, respond: rule.respond };
 }
 
-/** v1.3 兼容决策（无策略文件时的退化行为，走 classifyWithSensitive 空策略=启发式）：语义 02 §3.4——
- * read 且在 alwaysAllow 白名单且 f10 生效 → allow；write / sensitive / 未预批 → ask；
- * f10=false → 一律 ask（不自动 allow）。sensitive 经 cls 返回值标注。 */
+/** 权限决策：read 且在 alwaysAllow 白名单且 f10 生效且策略未强制 ask/deny → allow；
+ * write / sensitive / 未预批 / f10=false → ask；策略 deny-annotate（或 autoDenySensitive 命中）→ deny-annotate。 */
 export function decision(
   botJson: unknown,
   server: string | undefined,
   tool: string | undefined,
   f10: boolean,
+  policy: PolicyFile = { rules: [] },
+  paramsText?: string,
 ): { cls: RiskClass; respond: Decision } {
   const bot = botSchema.parse(botJson);
-  const { cls } = classifyWithSensitive(tool ?? "", { rules: [] }, bot.id, server);
-  const respond = f10 && cls === "read" && whitelistHit(bot, server, tool) ? "allow" : "ask";
+  const { cls, respond: ruleRespond } = classifyWithSensitive(tool ?? "", policy, bot.id, server, paramsText);
+  if (ruleRespond === "deny-annotate") return { cls, respond: "deny-annotate" };
+  const respond = f10 && cls === "read" && ruleRespond === "allow" && whitelistHit(bot, server, tool) ? "allow" : "ask";
   return { cls, respond };
 }
 
@@ -154,6 +177,7 @@ const KNOWN_MODES: Record<string, Record<string, true>> = {
 /** 危险（放宽/非审批系）档位：F10 下必须替换为安全兜底。acceptEdits/auto 自动批准写类，属绕过面。 */
 const LOOSE_MODES: Record<string, true> = {
   full: true, fullAccess: true, bypassPermissions: true, acceptEdits: true, auto: true, "danger-full-access": true,
+  never: true, granular: true,
 };
 /** Codex approval_policy 真实词表（providers/codex/options.js）：untrusted|on-request|never|granular。 */
 const CODEX_APPROVAL_SAFE: Record<string, true> = { untrusted: true, "on-request": true };
@@ -301,9 +325,16 @@ function serverFromMetadata(metadata: unknown): string | undefined {
 
 const NA: Pick<PermissionResolution, "toolResolved" | "questionKind"> = { toolResolved: false, questionKind: undefined };
 
-export function resolvePermission(request: PermissionRequestLike, bot: Bot, f10: boolean): PermissionResolution {
+export function resolvePermission(
+  request: PermissionRequestLike,
+  bot: Bot,
+  f10: boolean,
+  policy: PolicyFile = { rules: [] },
+  paramsText?: string,
+): PermissionResolution {
   const isToolCall = request.kind === "tool";
   const serverName = serverFromMetadata(request.metadata);
+  const effectiveParams = paramsText ?? serializeParamsText(request.input);
   // OMP ask 档 MCP 工具审批 = kind:"question"（F33 spike 钉死）：工具身份经 title 反解
   // mcp_bridge 确定性公式恢复（daemon mcp-bridge.js bridgeName）。仅对 bots-plus 已知工具反解
   // （候选集有界，12-hex 哈希命中=零误报）；反解不出 → 保持 n/a 落宿主 UI（fail-closed）。
@@ -313,7 +344,7 @@ export function resolvePermission(request: PermissionRequestLike, bot: Bot, f10:
     }
     const resolved = resolveOmpQuestionTool(request);
     if (resolved) {
-      const d = decision(bot, resolved.server, resolved.tool, f10);
+      const d = decision(bot, resolved.server, resolved.tool, f10, policy, effectiveParams);
       const serverQualified = bot.alwaysAllow.includes(`${resolved.server}/${resolved.tool}`);
       const autoAllow = d.respond === "allow" && serverQualified;
       return {
@@ -324,17 +355,16 @@ export function resolvePermission(request: PermissionRequestLike, bot: Bot, f10:
         tool: resolved.tool,
         serverName: resolved.server,
         cls: d.cls,
-        respond: autoAllow ? "allow" : "ask",
+        respond: d.respond === "deny-annotate" ? "deny-annotate" : autoAllow ? "allow" : "ask",
         autoAllow,
       };
     }
     // P2c v3：原生工具 question（lv7 实验钉死形态：name 仍=OMP select，title 首行
     // `Allow tool: write`，options 含 Approve）。反解命中 → toolResolved=true 进通知面
-    // （远程批准解锁）；**autoAllow 恒 false + respond 恒 ask**——native 永不自动应答
-    // （server 未限定=F09 白名单不可达，显式不依赖该巧合），分类走 classifyTool 前缀启发式。
+    // （远程批准解锁）；**autoAllow 恒 false**——native 永不自动应答；策略显式 deny-annotate 优先，否则 ask。
     const nativeTool = resolveOmpNativeQuestionTool(request);
     if (nativeTool) {
-      const d = decision(bot, undefined, nativeTool, f10);
+      const d = decision(bot, undefined, nativeTool, f10, policy, effectiveParams);
       return {
         requestId: request.id,
         isToolCall,
@@ -343,18 +373,19 @@ export function resolvePermission(request: PermissionRequestLike, bot: Bot, f10:
         tool: nativeTool,
         serverName: undefined,
         cls: d.cls,
-        respond: "ask",
+        respond: d.respond === "deny-annotate" ? "deny-annotate" : "ask",
         autoAllow: false,
       };
     }
     return { requestId: request.id, isToolCall, ...NA, tool: undefined, serverName, cls: "n/a", respond: "n/a", autoAllow: false };
   }
   const tool = typeof request.name === "string" ? request.name : undefined;
-  const d = decision(bot, serverName, tool, f10);
-  // 自动放行仅认可 server 限定白名单命中（显式意图）；裸名命中与启发式 read 均落宿主 ask（fail-closed）。
+  const d = decision(bot, serverName, tool, f10, policy, effectiveParams);
+  // 自动放行仅认可 server 限定白名单命中（显式意图）且策略未覆盖 ask/deny；裸名命中与启发式 read 均落宿主 ask（fail-closed）。
   const serverQualified = serverName !== undefined && tool !== undefined && bot.alwaysAllow.includes(`${serverName}/${tool}`);
   const autoAllow = isToolCall && d.respond === "allow" && serverQualified;
-  return { requestId: request.id, isToolCall, toolResolved: isToolCall, questionKind: undefined, tool, serverName, cls: d.cls, respond: autoAllow ? "allow" : "ask", autoAllow };
+  const respond = d.respond === "deny-annotate" ? "deny-annotate" : autoAllow ? "allow" : "ask";
+  return { requestId: request.id, isToolCall, toolResolved: isToolCall, questionKind: undefined, tool, serverName, cls: d.cls, respond, autoAllow };
 }
 
 // ── F25 OMP question 反解（F33 spike 硬约束；daemon 源码锚点：providers/omp/mcp-bridge.js bridgeName） ──

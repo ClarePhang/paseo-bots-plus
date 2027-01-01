@@ -1,12 +1,21 @@
 /** F31 团队包单文件导入（requires F12）：一个 JSON 包 = team + bots[]。
  * 安全语义（flags.md F31「导入面（默认全关+剥密钥）」）：
  *  - 全量预校验后一次性创建（任一 id 冲突/roster 非法即整体拒绝，不产生半成品）；
- *  - 每个 bot 强制：flags={}（导入默认全关）、channels={}（剥渠道密钥）、
- *    workspace/chat 运行态清空、archived/pinned 复位；
+ *  - 每个 bot 强制：非锁定 flag 显式 false 覆盖（防 flags={} 继承 host/默认开启）、routines 全 paused、
+ *    channels={}（剥渠道密钥）、workspace/chat 运行态清空、archived/pinned 复位；
+ *    锁定项 F11（审计先于动作，铁律 5 不可关闭）保持默认/host 继承为开启；
  *  - memberIds 必须与包内 bots 集合一致（自包含；lead ∈ memberIds）。
  * 格式：{ "format": "bots-plus-team-pack", "version": 1, "team": {...}, "bots": [...] } */
 import { z } from "zod";
 import { botSchemaWithIronLaws, SAFE_ID, type Bot } from "../shared/bot-schema.ts";
+import { FLAGS } from "../shared/flags.ts";
+
+/** F11 审计锁死（server/rpc/flags.ts E_F11_FORCE_OFF、design.md §flag off）：不可显式置 false。 */
+const LOCKED_FLAG_IDS: Record<string, true> = { F11: true };
+
+const IMPORT_DEFAULT_FLAGS: Record<string, boolean> = Object.fromEntries(
+  FLAGS.filter((f) => LOCKED_FLAG_IDS[f.id] !== true).map((f) => [f.id, false]),
+);
 
 export const teamPackSchema = z
   .object({
@@ -50,9 +59,10 @@ export function parseTeamPack(json: string, now: string): ParsedTeamPack {
       ...bot,
       schemaVersion: 1,
       revision: 0,
-      // 导入面一律收紧：flag 全关 + 渠道/工具授权/应用/目录 全部清空（外来包不得预授权）
-      flags: {},
+      // 导入面一律收紧：非锁定 flag 显式 false（非空 {} 继承）+ 全部 routines paused + 渠道/工具授权/应用/目录清空
+      flags: { ...IMPORT_DEFAULT_FLAGS },
       channels: {},
+      routines: bot.routines.map((r) => ({ ...r, enabled: false })),
       alwaysAllow: [],
       appRules: {},
       mcpServerIds: [],

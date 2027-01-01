@@ -1,10 +1,10 @@
 /** F24 teams 控制面 CRUD（teams.json 单文件；原子写+revision 乐观锁；roster 校验 fail-closed）。
  *  沿 registry.ts 惯例：RevisionConflict 同构、archived 拒改、nowIso 时间戳。
  *  roster 校验（本文件导出纯函数）：memberIds 必须指向 registry 中存在且未归档的 bot；leadId ∈ memberIds。 */
-import fs from "node:fs/promises";
 import path from "node:path";
 import type { Bot } from "../shared/bot-schema.ts";
-import { EMPTY_TEAMS_FILE, TEAM_ID_PATTERN, teamsFileSchema, type Team, type TeamsFile } from "../shared/teams-schema.ts";
+import { EMPTY_TEAMS_FILE, teamsFileSchema, type Team, type TeamsFile } from "../shared/teams-schema.ts";
+import { assertSafeId } from "./paths.ts";
 import { readJson, writeJsonAtomic } from "./storage.ts";
 import { nowIso } from "./time.ts";
 
@@ -41,9 +41,20 @@ export function teamsFile(dataRoot: string) {
   return path.join(dataRoot, "teams.json");
 }
 
-/** 运行时 id 校验（schema 类型层只在编译期；RPC/CLI 面需显式拒路径穿越 id）。单源=TEAM_ID_PATTERN（P3-1）。 */
-function assertSafeId(id: string): void {
-  if (!TEAM_ID_PATTERN.test(id)) throw new Error(`team id 只允许安全字符（路径段）：${JSON.stringify(id)}`);
+/** 防御纵深：team id、leadId、memberIds 全部过 SAFE_ID（paths.ts 单源）后才允许拼 registry/<id>.json 路径。 */
+function assertRosterIdsSafe(teamId: string, team: { leadId?: unknown; memberIds?: unknown }): void {
+  assertSafeId(teamId, "team id");
+  if (team.leadId !== undefined) {
+    if (typeof team.leadId !== "string") throw new Error("非法 leadId（路径段消毒拒绝）");
+    assertSafeId(team.leadId, "leadId");
+  }
+  if (team.memberIds !== undefined) {
+    if (!Array.isArray(team.memberIds)) throw new Error("非法 memberIds（路径段消毒拒绝）");
+    for (const m of team.memberIds) {
+      if (typeof m !== "string") throw new Error("非法 memberId（路径段消毒拒绝）");
+      assertSafeId(m, "memberId");
+    }
+  }
 }
 
 /** T2：teams.json 单文件 read-modify-write 的 per-dataRoot 串行队列——
@@ -73,6 +84,7 @@ function findTeam(file: TeamsFile, id: string): Team | undefined {
 
 /** roster 纯校验：给 bots 清单（registry 投影）核对 memberIds/leadId。 */
 export function validateRoster(teamId: string, team: { leadId: string; memberIds: string[] }, bots: readonly Pick<Bot, "id" | "archived">[]): void {
+  assertRosterIdsSafe(teamId, team);
   const alive = new Set(bots.filter((b) => !b.archived).map((b) => b.id));
   const missing = team.memberIds.filter((m) => !alive.has(m));
   const leadNotMember = !team.memberIds.includes(team.leadId);
@@ -80,6 +92,7 @@ export function validateRoster(teamId: string, team: { leadId: string; memberIds
 }
 
 async function assertRosterAgainstRegistry(dataRoot: string, teamId: string, team: { leadId: string; memberIds: string[] }): Promise<void> {
+  assertRosterIdsSafe(teamId, team);
   const registryDir = path.join(dataRoot, "registry");
   const ids = new Set<string>([...team.memberIds, team.leadId]);
   const bots: Pick<Bot, "id" | "archived">[] = [];
@@ -91,7 +104,7 @@ async function assertRosterAgainstRegistry(dataRoot: string, teamId: string, tea
 }
 
 export async function createTeam(dataRoot: string, input: Omit<Team, "revision" | "createdAt" | "updatedAt" | "archivedAt">): Promise<Team> {
-  assertSafeId(input.id);
+  assertRosterIdsSafe(input.id, input);
   return serialized(dataRoot, async () => {
     const file = await readTeams(dataRoot);
     if (findTeam(file, input.id)) throw new Error(`team 已存在：${input.id}`);
@@ -105,7 +118,7 @@ export async function createTeam(dataRoot: string, input: Omit<Team, "revision" 
 }
 
 export async function updateTeam(dataRoot: string, patch: Partial<Omit<Team, "id" | "revision" | "createdAt" | "updatedAt" | "archivedAt">> & { id: string }, expectedRevision: number): Promise<Team> {
-  assertSafeId(patch.id);
+  assertRosterIdsSafe(patch.id, patch);
   return serialized(dataRoot, async () => {
     const file = await readTeams(dataRoot);
     const current = findTeam(file, patch.id);
@@ -122,13 +135,14 @@ export async function updateTeam(dataRoot: string, patch: Partial<Omit<Team, "id
 
 /** 归档（archived=true，幂等 false）或恢复归档（archived=false，幂等 false；恢复前重校成员名册与跨团队唯一占位）。 */
 export async function archiveTeam(dataRoot: string, id: string, archived = true): Promise<boolean> {
+  assertSafeId(id, "team id");
   return serialized(dataRoot, async () => {
     const file = await readTeams(dataRoot);
     const current = findTeam(file, id);
     if (!current) return false;
     if (archived) {
       if (current.archivedAt !== null) return false;
-      const next: Team = { ...current, archivedAt: nowIso(), updatedAt: nowIso() };
+      const next: Team = { ...current, archivedAt: nowIso(), revision: current.revision + 1, updatedAt: nowIso() };
       await writeJsonAtomic(teamsFile(dataRoot), { schemaVersion: 1, teams: file.teams.map((t) => (t.id === id ? next : t)) });
       return true;
     }

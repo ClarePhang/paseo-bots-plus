@@ -84,6 +84,7 @@ test("L1 闭包不变量：默认/全关/全开/34 个单开组合均满足 effe
       const depsOk = f.requires.every((r) => effective[r]);
       assert.equal(effective[f.id], requested && depsOk, `组合下 ${f.id} 闭包不符`);
       if (!depsOk && requested) assert.ok(unmet[f.id]?.length, `${f.id} 依赖未满足却未记 unmet`);
+      if (!requested) assert.deepEqual(unmet[f.id] ?? [], [], `${f.id} 未请求开不应记 unmet`);
     }
   }
 });

@@ -321,8 +321,15 @@ export async function applyDream(
   const data: DreamCardData = parsedData.data;
   const archived: string[] = [];
   if (data.run.nextIndexLines !== null && data.run.nextIndexLines.length > 0) {
-    const applied = await deps.memory.applyIndex(data.run.nextIndexLines, data.run.shasumBefore);
-    if (!applied.applied) return { applied: false, reason: "conflict", archived: [] };
+    // M8③ 断点续跑：上次 attempt 已写索引但 pruneArchive 失败 → 索引已是目标内容时视为索引阶段完成，
+    // 直接续跑 pruneArchive（不再 CAS 恒 conflict）；目标格式与 writeMemoryIndex/applyIndexIfUnchanged 一致（尾换行）。
+    const targetIndex = data.run.nextIndexLines.join("\n");
+    if ((await deps.memory.readIndex()).replace(/\n+$/, "") !== targetIndex) {
+      const applied = await deps.memory.applyIndex(data.run.nextIndexLines, data.run.shasumBefore);
+      if (!applied.applied && (await deps.memory.readIndex()).replace(/\n+$/, "") !== targetIndex) {
+        return { applied: false, reason: "conflict", archived: [] };
+      }
+    }
   }
   if (data.run.pruneSuggestions.length > 0) {
     archived.push(...(await deps.memory.pruneArchive()));

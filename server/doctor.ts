@@ -25,14 +25,23 @@ export async function collectDoctor(input: {
 }): Promise<DoctorReport> {
   const defs = input.defs ?? FLAGS;
   const flags = computeFlags(input.botFlags, input.hostFlags, defs);
-  const auditTail = await tailLines(input.auditDir, 5);
-  const chainBrokenAt = await verifyChain(input.auditDir);
+  // M12②：doctor.run 挂载自动跑只校验最近 7 个日文件（日链彼此独立 prev=""）且内部让出事件循环；
+  // 全历史链校验保留在 scripts/self-check.ts LR-2 的 verifyChain(auditDir) 无界调用。
+  const [auditTail, chainResult] = await Promise.all([
+    tailLines(input.auditDir, 5),
+    verifyChain(input.auditDir, { maxDays: 7 }),
+  ]);
+  const auditIssue = chainResult === null
+    ? undefined
+    : typeof chainResult === "number"
+      ? `哈希链第 ${chainResult} 行损坏`
+      : `审计链校验失败（${chainResult}）`;
   return {
     flags,
     auditTail,
     circuitStates: input.circuitStates ?? {},
     bridgeHealth: {
-      ...(chainBrokenAt === null ? {} : { audit: `哈希链第 ${chainBrokenAt} 行损坏` }),
+      ...(auditIssue ? { audit: auditIssue } : {}),
       ...input.bridgeHealth,
     },
     unimplementedFlags: [],

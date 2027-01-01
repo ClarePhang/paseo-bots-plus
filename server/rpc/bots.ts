@@ -125,8 +125,15 @@ export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDep
     // History 快照（02-design §3.9 ③）：仅 RPC 更新路径计；executor/compat 直调 updateBot 不经过此处。
     // U 批修正：updateBot **成功之后**才捕获（失败的更新不留快照——快照记录的是 update 前状态，
     // update 失败则该状态并未被改写，无需版本），且 best-effort——快照故障不得阻断编辑。
-    const bot = await auditMutation("bots.update", { botId: patch.id, revision: expectedRevision }, async () =>
-      updateBot(registryDir, patch, expectedRevision));
+    const bot = await auditMutation("bots.update", { botId: patch.id, revision: expectedRevision }, async () => {
+      const updated = await updateBot(registryDir, patch, expectedRevision);
+      if (patch.flags && "F12" in patch.flags) {
+        await deps.cleanupF12InactiveSkillsSafe("bot", updated.id, "bots.update.F12").catch((e) =>
+          console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
+        );
+      }
+      return updated;
+    });
     try {
       await captureBotSnapshot(deps.historyDir, current.bot, Date.now());
     } catch (error) {
@@ -134,11 +141,6 @@ export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDep
     }
     await usageWrite({ flag: "F01", botId: bot.id, event: "metric", value: "update" });
     if (patch.mcpServerIds !== undefined) await deps.syncLibraryMcpSafe(context.paseo, bot.id, "bots.update");
-    if (patch.flags && "F12" in patch.flags) {
-      await deps.cleanupF12InactiveSkillsSafe("bot", bot.id, "bots.update.F12").catch((e) =>
-        console.warn("[skills] F12 关闭清理副本失败：", String(e).slice(0, 120)),
-      );
-    }
     deps.syncImTargetsSafe("bots.update");
     return { bot };
   });
@@ -150,19 +152,16 @@ export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDep
   });
 
   // walking skeleton：幂等建主聊天（text 可选：不传 text 仅初始化不发消息）→ 发 prompt。
+  // M18：整个 body 包 auditMutation——intent 先于 provisionForBot 落盘；无 text 纯初始化也有 intent+result 双行；审计不含 prompt 原文。
   server.handle(botsSendRpc, async ({ botId, text }, context) => {
-    const provisioned = await deps.provisionForBot(botId, context.paseo);
-    if (!text || text.trim().length === 0) {
+    return auditMutation("bots.send", { botId, hasText: text !== undefined }, async () => {
+      const provisioned = await deps.provisionForBot(botId, context.paseo);
+      if (!text || text.trim().length === 0) {
+        return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
+      }
+      await sendPrompt(context.paseo, provisioned.primaryChatId, text);
+      await usageWrite({ flag: "F02", botId, event: "triggered", outcome: "ok" });
       return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
-    }
-    await appendAudit(auditDir, {
-      ts: new Date().toISOString(),
-      actor: "user",
-      action: "bots.send",
-      payload: { botId, primaryChatId: provisioned.primaryChatId },
     });
-    await sendPrompt(context.paseo, provisioned.primaryChatId, text);
-    await usageWrite({ flag: "F02", botId, event: "triggered", outcome: "ok" });
-    return { workspaceId: provisioned.workspaceId, primaryChatId: provisioned.primaryChatId };
   });
 }

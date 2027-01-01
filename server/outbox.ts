@@ -3,6 +3,7 @@
  *  （design §3.5 B1 评估收口：决策面文件不依赖目录兜底）。
  *  防线⑦ allowlist：构造时只挑白名单字段（bot 名/短码/截断 title/routineId/失败数/expiresAt）——
  *  body/input/命令文本/工具输出**从不进入本模块**；通知失败降级 breadcrumb（审批卡仍在 UI，fail-open 合理）。 */
+import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   OUTBOX_CONTRACT_VERSION,
@@ -11,11 +12,18 @@ import {
   botsPlusOutboxV1,
   type OutboxEntry,
 } from "../shared/bots-contract.ts";
-import { readJson, writeJsonAtomic } from "./storage.ts";
+import { readJson, withFileLock, writeJsonAtomic } from "./storage.ts";
+import { contractDir } from "./paths.ts";
 import { nowIso } from "./time.ts";
 
-export function outboxFile(dataRoot: string) {
-  return path.join(dataRoot, "..", "bots-contract", "bots-plus-outbox.json");
+/** 跨插件契约文件：统一走 paths.contractDir（shadow patch 隔离生效，D5）。 */
+export function outboxFile(_dataRoot?: string) {
+  return path.join(contractDir, "bots-plus-outbox.json");
+}
+
+/** permission ref 契约映射（bots-plus-outbox/decisions ref 均 max 64）：>64 时确定性哈希摘要，永不截断成不同请求碰撞。 */
+export function permissionRefOf(requestId: string): string {
+  return requestId.length <= 64 ? requestId : `perm_${createHash("sha256").update(requestId, "utf8").digest("hex").slice(0, 40)}`;
 }
 
 const TITLE_MAX = 120;
@@ -44,30 +52,19 @@ function prune(entries: OutboxEntry[], now: number): OutboxEntry[] {
   return fresh.length > OUTBOX_MAX_ENTRIES ? fresh.slice(fresh.length - OUTBOX_MAX_ENTRIES) : fresh;
 }
 
-/** H1（2026-11-30 全量审查）：appendEntry 是 read-modify-write，通知可并发（permission hook `void`
- *  notifyPermission 与 approvals.propose 的 notifyApproval 重叠）——无锁会互相覆盖丢条目/seq 回退。
- *  per-file 进程内串行链（audit.ts/teams.ts 同款：链上存已吞错尾巴，错误只传当次调用方）。 */
-const appendChains = new Map<string, Promise<unknown>>();
-function serializedAppend<T>(file: string, op: () => Promise<T>): Promise<T> {
-  const prev = appendChains.get(file) ?? Promise.resolve();
-  const next = prev.then(() => op(), () => op());
-  const stored = next.then(() => undefined, () => undefined);
-  appendChains.set(file, stored);
-  void stored.finally(() => {
-    if (appendChains.get(file) === stored) appendChains.delete(file);
-  });
-  return next;
+/** H1：appendEntry 临界区本体（调用方必须已持有 file 锁，禁止在锁内再调 appendEntry 自死锁）。 */
+async function appendEntryUnlocked(file: string, entry: Omit<OutboxEntry, "seq">): Promise<OutboxEntry> {
+  const doc = await readOutbox(file);
+  const seq = doc.seq + 1;
+  const full: OutboxEntry = { ...entry, seq };
+  const kept = prune([...doc.entries, full], Date.parse(entry.ts));
+  await writeJsonAtomic(file, { version: OUTBOX_CONTRACT_VERSION, seq, entries: kept }, 0o600);
+  return full;
 }
 
+/** H1（2026-11-30 全量审查）：appendEntry 是 read-modify-write，通知可并发——withFileLock per-file 串行防覆盖/seq 回退。 */
 async function appendEntry(file: string, entry: Omit<OutboxEntry, "seq">): Promise<OutboxEntry> {
-  return serializedAppend(file, async () => {
-    const doc = await readOutbox(file);
-    const seq = doc.seq + 1;
-    const full: OutboxEntry = { ...entry, seq };
-    const kept = prune([...doc.entries, full], Date.parse(entry.ts));
-    await writeJsonAtomic(file, { version: OUTBOX_CONTRACT_VERSION, seq, entries: kept }, 0o600);
-    return full;
-  });
+  return withFileLock(file, () => appendEntryUnlocked(file, entry));
 }
 
 export interface ApprovalNotifyInput {
@@ -172,26 +169,30 @@ function sanitizeNotifyText(value: string): string {
 export async function notifyPermission(dataRoot: string, input: {
   botId: string; botName: string; agentId: string; requestId: string; tool: string; detail?: string; expiresAt: string;
 }): Promise<boolean> {
-  if (permissionNotified.has(input.requestId)) return false;
-  const detail = input.detail ? ` · ${sanitizeNotifyText(input.detail).replace(/\s+/g, " ").slice(0, 60)}` : "";
-  await appendEntry(outboxFile(dataRoot), {
-    kind: "permission-notify",
-    agentId: input.agentId.slice(0, 64),
-    botId: input.botId,
-    botName: sanitizeNotifyText(input.botName).slice(0, 80),
-    ref: input.requestId.slice(0, 64),
-    title: `Allow tool: ${sanitizeNotifyText(input.tool)}${detail}`.slice(0, TITLE_MAX),
-    routineId: null,
-    failures: null,
-    expiresAt: input.expiresAt,
-    ts: nowIso(),
+  const file = outboxFile(dataRoot);
+  return withFileLock(file, async () => {
+    // L1：查频控 + 落盘 + 记频控在同一 per-file 临界区（并发同 requestId 不双写）；落盘失败不记频控。
+    if (permissionNotified.has(input.requestId)) return false;
+    const detail = input.detail ? ` · ${sanitizeNotifyText(input.detail).replace(/\s+/g, " ").slice(0, 60)}` : "";
+    await appendEntryUnlocked(file, {
+      kind: "permission-notify",
+      agentId: input.agentId.slice(0, 64),
+      botId: input.botId,
+      botName: sanitizeNotifyText(input.botName).slice(0, 80),
+      ref: permissionRefOf(input.requestId),
+      title: `Allow tool: ${sanitizeNotifyText(input.tool)}${detail}`.slice(0, TITLE_MAX),
+      routineId: null,
+      failures: null,
+      expiresAt: input.expiresAt,
+      ts: nowIso(),
+    });
+    permissionNotified.add(input.requestId);
+    if (permissionNotified.size > PERMISSION_NOTIFIED_CAP) {
+      const oldest = permissionNotified.values().next().value;
+      if (oldest !== undefined) permissionNotified.delete(oldest);
+    }
+    return true;
   });
-  permissionNotified.add(input.requestId);
-  if (permissionNotified.size > PERMISSION_NOTIFIED_CAP) {
-    const oldest = permissionNotified.values().next().value;
-    if (oldest !== undefined) permissionNotified.delete(oldest);
-  }
-  return true;
 }
 
 /** 测试隔离：清 permission 通知频控。 */

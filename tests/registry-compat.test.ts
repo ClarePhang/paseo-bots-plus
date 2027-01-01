@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { archiveBot, createBot, getBot, updateBot, RevisionConflictError } from "../server/registry.ts";
+import { assertModeIdSafe, projectProviderOptions, safeModeId } from "../server/policy-gate.ts";
 import { exportUpstream, importUpstream } from "../server/compat.ts";
 
 function tmp() {
@@ -105,4 +106,43 @@ test("registry：create→get→update（revision+1）→冲突→archive", asyn
   assert.equal(await archiveBot(dir, "bot_a"), true);
   const archived = await getBot(dir, "bot_a", {});
   assert.equal(archived?.bot.archived, true);
+});
+
+test("H4：上游 0.15.2 exportBot 形状导入（options / archiveRunChat / timeZone）+ F10 clamp + 导出往返", async () => {
+  const fixture015 = path.join(new URL(".", import.meta.url).pathname, "fixtures", "upstream-bot-0.15.json");
+  const json = await fs.readFile(fixture015, "utf8");
+  const bot = importUpstream(json);
+  assert.equal(bot.provider, "codex");
+  assert.equal(bot.modeId, "never");
+  assert.deepEqual(bot.providerOptions, { approval_policy: "never", sandbox_mode: "workspace-write" });
+  assert.equal(bot.routines.length, 2);
+  assert.deepEqual(bot.routines[0]!.schedule, { daily: { time: "08:30", weekdays: [1, 2, 3, 4, 5] } }, "schedule.timeZone 已剥离，weekdays 保留");
+  assert.deepEqual(bot.routines[1]!.schedule, { cron: { expr: "0 9 * * 1" } });
+  assert.equal(bot.routines[0]!.deliveryMode, "reuse");
+  assert.equal(bot.routines[1]!.deliveryMode, "fresh");
+
+  // F10 clamp（与 server/rpc/system.ts compat.import 同口径）：modeId 拒绝 / 替换安全档；providerOptions 危险值剥离
+  assert.throws(() => assertModeIdSafe(bot.provider, bot.modeId, true), /clamp 规则①/);
+  assert.equal(safeModeId(bot.provider, bot.modeId, true), "untrusted");
+  const projected = projectProviderOptions(bot.provider, bot.providerOptions, true);
+  assert.deepEqual(projected.config, { sandbox_mode: "workspace-write" });
+  assert.ok(projected.stripped.includes("approval_policy"));
+
+  // exportUpstream 导出对象仍过严格 schema 且可二次导入；上游可选字段兼容（timeZone 省略合法）
+  const exported = exportUpstream(bot) as {
+    format: string;
+    version: number;
+    bot: {
+      options?: Record<string, unknown>;
+      routines: Array<{ enabled: boolean; archiveRunChat?: boolean; schedule: Record<string, unknown> }>;
+    };
+  };
+  assert.equal(exported.format, "paseo-bots");
+  assert.equal(exported.version, 2);
+  assert.deepEqual(exported.bot.options, bot.providerOptions);
+  assert.ok(exported.bot.routines.every((r) => r.enabled === false && r.archiveRunChat === false && !("timeZone" in r.schedule)));
+  const reimported = importUpstream(JSON.stringify(exported));
+  assert.deepEqual(reimported.providerOptions, bot.providerOptions);
+  assert.deepEqual(reimported.routines[0]!.schedule, bot.routines[0]!.schedule);
+  assert.deepEqual(reimported.routines[1]!.schedule, bot.routines[1]!.schedule);
 });

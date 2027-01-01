@@ -69,10 +69,10 @@ import { historyDir } from "./server/history.ts";
 import { buildRoutineSuccessNotification } from "./server/routine-notify.ts";
 import { loadHostFlags } from "./server/host-flags.ts";
 import { sharedConnection, closeSharedConnection } from "./server/daemon-client.ts";
-import { assertModeIdSafe, assertProviderOptionsSafe, resolvePermission } from "./server/policy-gate.ts";
+import { assertModeIdSafe, assertProviderOptionsSafe, resolvePermission, loadPolicyFile, type PolicyFile } from "./server/policy-gate.ts";
 import { BOT_LABEL, ROUTINE_ID_LABEL, createFreshRoutineChat, provisionPrimaryChat, sendPrompt } from "./server/executor.ts";
 import { Relay, type RelayBotEntry } from "./server/relay.ts";
-import { notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure } from "./server/outbox.ts";
+import { notifyApproval, notifyDecisionReceipt, notifyPermission, notifyRoutineFailure, permissionRefOf } from "./server/outbox.ts";
 import { consumeDecisions, loadNotified, newDecisionsState, persistNotified, recordNotified } from "./server/decisions.ts";
 import { botTools, createDelegationPort, DelegatedChats, permissionAllowResponse, resolveDelegatedOwner } from "./server/askbot.ts";
 import type { BotTargetEntry } from "./server/bridges/paseo-im.ts";
@@ -177,17 +177,49 @@ export default function contribute(server: PluginServerContext) {
     ),
   );
 
-  /** §3.4 审计口径：intent + result 两行（结果回写审计）。fn 抛错时 result.ok=false 并原样上抛。 */
+  /** §3.4 审计口径：intent + result 两行。intent 落盘失败阻断业务动作（审计先于动作）；
+   * 业务已执行后 result 审计 I/O 失败只告警不改报 ok:false、不抛错诱导调用方重试（M11）。 */
   const auditMutation = async <T>(action: string, payload: Record<string, unknown>, fn: () => Promise<T>): Promise<T> => {
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "intent", payload });
+    const writeResult = async (extra: Record<string, unknown>) => {
+      try {
+        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "result", payload: { ...payload, ...extra } });
+      } catch (auditError) {
+        console.warn(`[audit] ${action} result audit write failed: ${auditError instanceof Error ? auditError.name : "unknown"}`);
+      }
+    };
     try {
       const result = await fn();
-      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "result", payload: { ...payload, ok: true } });
+      await writeResult({ ok: true });
       return result;
     } catch (error) {
-      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action, phase: "result", payload: { ...payload, ok: false, error: String(error).slice(0, 200) } });
+      await writeResult({ ok: false, error: String(error).slice(0, 200) });
       throw error;
     }
+  };
+
+  // F10 策略文件（M4）：dataRoot/policy.json 存在时按 mtime 缓存加载；损坏/读取异常 fail-closed 为仅人工 ask（不自动 allow）。
+  const policyFilePath = path.join(dataRoot, "policy.json");
+  let policyCache: { mtimeMs: number | null; policy: PolicyFile; failClosed: boolean } = { mtimeMs: null, policy: { rules: [] }, failClosed: false };
+  const loadActivePolicy = async (): Promise<{ policy: PolicyFile; failClosed: boolean }> => {
+    let mtimeMs: number | null = null;
+    try {
+      mtimeMs = (await fs.stat(policyFilePath)).mtimeMs;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { policy: { rules: [] }, failClosed: true };
+      if (policyCache.mtimeMs !== null) policyCache = { mtimeMs: null, policy: { rules: [] }, failClosed: false };
+      return { policy: { rules: [] }, failClosed: false };
+    }
+    if (policyCache.mtimeMs === mtimeMs) return { policy: policyCache.policy, failClosed: policyCache.failClosed };
+    try {
+      const policy = await loadPolicyFile(policyFilePath);
+      policyCache = { mtimeMs, policy, failClosed: false };
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "policyGate", action: "policy.loaded", payload: { rules: policy.rules.length, autoDenySensitive: policy.autoDenySensitive === true } }).catch(() => {});
+    } catch {
+      policyCache = { mtimeMs, policy: { rules: [] }, failClosed: true };
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "policyGate", action: "policy.load-error", payload: { failClosed: true } }).catch(() => {});
+    }
+    return { policy: policyCache.policy, failClosed: policyCache.failClosed };
   };
 
   // ── M2（2026-11-30 全量审查）：F15/F17 off 语义落地（仅全局生效，host 生效值即最终值）──
@@ -218,7 +250,7 @@ export default function contribute(server: PluginServerContext) {
     const secretsMap = await loadMcpSecretsMap(entries);
     return buildLibraryMcpServers(bot, entries, secretsMap).servers;
   };
-  /** 存量主聊天热同步（审计先于动作；失败不阻断配置编辑，新 chat 仍带最新配置）。 */
+  /** 库 MCP 配置同步状态检查（审计先于动作；新 chat 仍带最新配置，存量会话不虚报热同步成功）。 */
   const syncLibraryMcpSafe = async (api: PaseoApi, botId: string, trigger: string): Promise<void> => {
     const host = await hostFlags();
     const row = await getBot(registryDir, botId, host);
@@ -237,7 +269,7 @@ export default function contribute(server: PluginServerContext) {
         row.bot,
         { f13: eff("F13", true), f33: eff("F33") },
       );
-      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "library.mcp.sync", phase: "result", payload: { ...base, ok: result.synced, serverNames: result.serverNames, skipped: result.skipped } });
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "library.mcp.sync", phase: "result", payload: { ...base, ok: true, hotSynced: result.synced, reason: result.reason, requiresReprovision: result.requiresReprovision, serverNames: result.serverNames, skipped: result.skipped } });
     } catch (error) {
       await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "user", action: "library.mcp.sync", phase: "result", payload: { ...base, ok: false, error: String(error).slice(0, 200) } });
       console.warn(`[mcp] 主聊天库注入热同步失败（新 chat 仍带配置）：bot=${botId} ${String(error).slice(0, 160)}`);
@@ -376,8 +408,8 @@ export default function contribute(server: PluginServerContext) {
       // P2c：requestId 代批——存活校验（pendingPermissions 挂起中，防线③）+F33 双查之二（C2：off=不代批）
       // +P1-4 应答载荷=既有 permissionAllowResponse（question→answers 载荷；tool→裸 allow；null=选项缺 Approve
       // 不猜应答落人工）。P2-a：false/抛错由读方统一补 rejected{reason:not-pending} 审计+receipt。
-      respondPermission: async (requestId, approve) => {
-        const hit = permissionAgentByRequest.get(requestId);
+      respondPermission: async (notifiedRef, approve) => {
+        const hit = permissionAgentByRequest.get(notifiedRef);
         if (!hit) return { ok: false, reason: "not-pending" };
         const host = await hostFlags();
         const f33 = computeFlags((await getBot(registryDir, hit.botId, host))?.bot.flags ?? {}, host).find((f) => f.id === "F33")?.effective ?? false;
@@ -385,6 +417,7 @@ export default function contribute(server: PluginServerContext) {
         const conn = await sharedConnection();
         const ref = conn.api.agents.ref(hit.agentId);
         const snap = await ref.refresh().catch(() => null);
+        const requestId = hit.requestId;
         const pending = snap?.agent.pendingPermissions?.find((p) => p.id === requestId);
         if (pending) {
           const response = approve ? permissionAllowResponse(pending) : { behavior: "deny" as const };
@@ -471,10 +504,11 @@ export default function contribute(server: PluginServerContext) {
         }, (botId) => getBot(registryDir, botId, host));
     const bot = row?.bot ?? freshRow?.bot ?? delegatedOwner;
     if (!bot) return;
-    const f10 = computeFlags(bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
-    // C2（P2c）：F33 kill-switch——off=不转发远程批准（本处不发通知；decisions 读方 respondPermission 再查=双查之二）。
+    const f10Base = computeFlags(bot.flags, host).find((f) => f.id === "F10")?.effective ?? true;
+    const { policy, failClosed: policyFailClosed } = await loadActivePolicy();
+    const f10 = f10Base && !policyFailClosed;
+    const d = resolvePermission(request, bot, f10, policy);
     const f33 = computeFlags(bot.flags, host).find((f) => f.id === "F33")?.effective ?? false;
-    const d = resolvePermission(request, bot, f10);
     // P2c v3：question 未反解时记录原始 name/title 首行（原生工具 question 形态观测面——反解
     // 扩展的上线验证依据；title 截断防审计膨胀，禁记 input/metadata 正文）。
     const qTitle = d.isToolCall ? undefined : (request.title ?? "").split(/\r?\n/, 1)[0]?.trim().slice(0, 120) || undefined;
@@ -501,6 +535,14 @@ export default function contribute(server: PluginServerContext) {
         await usageWrite({ flag: "F09", botId: bot.id, event: "triggered", outcome: "ok", value: "whitelist-auto-allow" });
       }
     }
+    // M4 auto-deny（可选 policy.json autoDenySensitive / deny-annotate 规则）：先审计（上方已落）后自动拒绝，
+    // 不推远程代批、不转 interrupted（拒绝结果直接回给模型继续）。
+    if (d.respond === "deny-annotate") {
+      const conn = await sharedConnection();
+      await conn.api.agents.ref(agent.id).respondToPermission({ requestId: d.requestId, response: { behavior: "deny" as const } });
+      await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "policyGate", action: "permission.autoDeny", payload: { botId: bot.id, agentId: agent.id, requestId: d.requestId, tool: d.tool, server: d.serverName } });
+      return;
+    }
     // 铁律 3 置位：OMP ask 写审批 = kind:"question"（A 批烟测钉死）→ 例行期间等人工，立即 interrupted 转人工；
     // tool 型 write/sensitive → notePermission 登记，permission.after allow 才置位（deny 不置位，核销语义）。
     // interruptPendingByQuestion 对 delegated chat 无 pending（pending 仅例行 dispatch 登记）→ no-op 无害（P0-1 注记，防后人当缺陷修）。
@@ -517,7 +559,8 @@ export default function contribute(server: PluginServerContext) {
       if (d.toolResolved && !d.autoAllow && (d.cls === "write" || d.cls === "sensitive") && f33) {
         // P2c v2：expiresAt=24h 长效通知（与 turn 挂起窗解耦——迟到批准走 resume 联动，见 respondPermission）。
         const expiresAt = new Date(Date.now() + 24 * 3600_000).toISOString();
-        permissionAgentByRequest.set(d.requestId, { agentId: agent.id, botId: bot.id });
+        const permRef = permissionRefOf(d.requestId);
+        permissionAgentByRequest.set(permRef, { agentId: agent.id, botId: bot.id, requestId: d.requestId });
         if (permissionAgentByRequest.size > 200) {
           const oldest = permissionAgentByRequest.keys().next().value;
           if (oldest !== undefined) permissionAgentByRequest.delete(oldest);
@@ -533,7 +576,7 @@ export default function contribute(server: PluginServerContext) {
           expiresAt,
         }).then((written) => {
           if (written) {
-            recordNotified(decisionsState, d.requestId, expiresAt);
+            recordNotified(decisionsState, permRef, expiresAt);
             void persistNotified(decisionsState, dataRoot).catch(() => {});
           }
         }).catch((error) => {
@@ -621,7 +664,7 @@ export default function contribute(server: PluginServerContext) {
   // ── P2b 第二步：decisions 读方状态（notifiedRefs=防线③数据源；30s 轮询在 approvals 构造后启动）──
   // P2c：permission requestId→{agentId,botId} 映射（notify 时登记；重启丢失=fail-closed 不代批——挂起期短+rejected
   // 审计留痕，可接受）。botId 供 respondPermission 的 F33 双查（C2）与 receipt 反查 bot 名。
-  const permissionAgentByRequest = new Map<string, { agentId: string; botId: string }>();
+  const permissionAgentByRequest = new Map<string, { agentId: string; botId: string; requestId: string }>();
   // P2c v3：requestId→cls（permission.after 归因 delegated 写置位的门；重启丢失=不置位）。
   const permissionClsByRequest = new Map<string, string>();
   const decisionsState = newDecisionsState();
@@ -724,6 +767,8 @@ export default function contribute(server: PluginServerContext) {
       .flatMap((r) => {
         const f05 = computeFlags(r.bot.flags, host).find((f) => f.id === "F05")?.effective ?? true;
         const f18 = computeFlags(r.bot.flags, host).find((f) => f.id === "F18")?.effective ?? true;
+        const f06On = computeFlags(r.bot.flags, host).find((f) => f.id === "F06")?.effective ?? true;
+        const f07On = computeFlags(r.bot.flags, host).find((f) => f.id === "F07")?.effective ?? true;
         if (!f05) {
           // paused：仍进 refs（present 集合）以保持熔断闩语义，但 tick 跳过触发（L7 修复）
           return r.bot.routines
@@ -734,6 +779,8 @@ export default function contribute(server: PluginServerContext) {
               agentId: r.bot.routineChatId ?? r.bot.primaryChatId ?? null,
               paused: true,
               f18,
+              f06On,
+              f07On,
               routine: {
                 id: rt.id,
                 name: rt.name,
@@ -755,6 +802,8 @@ export default function contribute(server: PluginServerContext) {
             agentId: r.bot.routineChatId ?? r.bot.primaryChatId ?? null,
             paused: false,
             f18,
+            f06On,
+            f07On,
             routine: {
               id: rt.id,
               name: rt.name,
@@ -806,12 +855,16 @@ export default function contribute(server: PluginServerContext) {
       if (!rt) return null;
       const f05 = computeFlags(row.bot.flags, host).find((f) => f.id === "F05")?.effective ?? true;
       const f18 = computeFlags(row.bot.flags, host).find((f) => f.id === "F18")?.effective ?? true;
+      const f06On = computeFlags(row.bot.flags, host).find((f) => f.id === "F06")?.effective ?? true;
+      const f07On = computeFlags(row.bot.flags, host).find((f) => f.id === "F07")?.effective ?? true;
       return {
         botId: row.bot.id,
         botName: row.bot.name,
         agentId: row.bot.routineChatId ?? row.bot.primaryChatId ?? null,
         paused: !f05,
         f18,
+        f06On,
+        f07On,
         routine: {
           id: rt.id,
           name: rt.name,
@@ -924,40 +977,58 @@ export default function contribute(server: PluginServerContext) {
     },
     now: () => new Date(),
   });
-  // ── P2：webhook（F21；127.0.0.1 随机高位端口；secret 一次性展示，轮换经 secrets store）──
-  // F21 kill-switch（§3.2：OFF=不建端口/不注册桥）：关闭时不监听、不签发 secret。
+  // ── P2：webhook（F21；127.0.0.1 随机高位端口；secret 一次性展示或经 webhook.rotate-secret 轮换）──
+  // F21 两级语义（裁定 Q3）：host F21 off=不监听端口；bot F21=false=请求过 HMAC 后返回 403 不触发。
   const f21On = async (): Promise<boolean> => {
     const host = await hostFlags();
     return computeFlags({}, host).find((f) => f.id === "F21")?.effective ?? false;
   };
+  const webhookBotEnabled = async (botId: string): Promise<boolean> => {
+    const host = await hostFlags();
+    const row = await getBot(registryDir, botId, host);
+    if (!row || row.bot.archived) return false;
+    return computeFlags(row.bot.flags, host).find((f) => f.id === "F21")?.effective ?? false;
+  };
   const webhookSecrets = fileSecretsStore(secretsDir);
-  const webhook = new WebhookServer({ scheduler, secrets: webhookSecrets });
+  const webhook = new WebhookServer({ scheduler, secrets: webhookSecrets, isBotEnabled: webhookBotEnabled });
+  const rotateWebhookSecret: RpcHandlerDeps["rotateWebhookSecret"] = async (botId, routineId) => {
+    const row = await getBot(registryDir, botId, await hostFlags());
+    const rt = row?.bot.routines.find((r) => r.id === routineId);
+    if (!row || row.bot.archived || !rt || !isWebhookSchedule(rt.schedule)) return null;
+    const ensured = await webhookSecrets.ensure(botId, routineId);
+    const rotated = await webhookSecrets.rotate(ensured.record.hookId);
+    if (!rotated) return null;
+    return { hookId: rotated.hookId, secret: rotated.secret, rotatedAt: rotated.createdAt };
+  };
   let webhookStarted = false;
   const startWebhook = async (): Promise<void> => {
     if (webhookStarted) return;
     const hookable = (await enabledRoutines()).filter((ref) => !ref.paused && isWebhookSchedule(ref.routine.schedule));
-    for (const ref of hookable) {
-      const { record, created } = await webhookSecrets.ensure(ref.botId, ref.routine.id);
-      if (created) {
-        // M5（2026-11-30 全量审查）：secret 不写持久化插件日志（paseo plugin logs 长期可读，"仅此一次展示"
-        // 名不副实）——改写一次性展示文件（0600），日志只记路径；用户读取并删除后即消失。
-        const displayFile = path.join(secretsDir, "hooks", `${record.hookId}.display`);
-        await fs.mkdir(path.dirname(displayFile), { recursive: true });
-        await fs.writeFile(displayFile, `hookId=${record.hookId}\nbot=${ref.botId}\nroutine=${ref.routine.id}\nsecret=${record.secret}\n`, { encoding: "utf8", mode: 0o600 });
-        console.warn(`[webhook] 新签发 hook ${record.hookId}（${ref.botId}/${ref.routine.id}）——secret 写入 ${displayFile}（0600，读取后请删除该文件）`);
-        await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.secret-issued", payload: { hookId: record.hookId, botId: ref.botId, routineId: ref.routine.id } });
+    await auditMutation("webhook.start", { hooks: hookable.length }, async () => {
+      for (const ref of hookable) {
+        const { record, created } = await webhookSecrets.ensure(ref.botId, ref.routine.id);
+        if (created) {
+          // 审计先于展示文件落盘；secret 明文不写审计或持久化插件日志。
+          await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.secret-issued", payload: { hookId: record.hookId, botId: ref.botId, routineId: ref.routine.id } });
+          const displayFile = path.join(secretsDir, "hooks", `${record.hookId}.display`);
+          await fs.mkdir(path.dirname(displayFile), { recursive: true });
+          await fs.writeFile(displayFile, `hookId=${record.hookId}\nbot=${ref.botId}\nroutine=${ref.routine.id}\nsecret=${record.secret}\n`, { encoding: "utf8", mode: 0o600 });
+          console.warn(`[webhook] 新签发 hook ${record.hookId}（${ref.botId}/${ref.routine.id}）——secret 写入 ${displayFile}（0600，读取后请删除该文件）`);
+        }
       }
-    }
-    await webhook.start();
-    webhookStarted = true;
-    console.warn(`[webhook] listening 127.0.0.1:${webhook.port}（webhook 型 routine ${hookable.length} 个）`);
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.start", payload: { port: webhook.port, hooks: hookable.length } });
+      await webhook.start();
+      webhookStarted = true;
+      console.warn(`[webhook] listening 127.0.0.1:${webhook.port}（webhook 型 routine ${hookable.length} 个）`);
+      return { ok: true };
+    });
   };
   const stopWebhook = async (): Promise<void> => {
     if (!webhookStarted) return;
-    await webhook.close();
-    webhookStarted = false;
-    await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "webhook", action: "webhook.stop", payload: {} });
+    await auditMutation("webhook.stop", {}, async () => {
+      await webhook.close();
+      webhookStarted = false;
+      return { ok: true };
+    });
   };
   void (async () => {
     try {
@@ -973,7 +1044,7 @@ export default function contribute(server: PluginServerContext) {
 
 
 
-  // ── A1 领域拆分：46 个 handler 迁 server/rpc/*（纯移动；deps=共享闭包显式契约）──
+  // ── A1 领域拆分：49 个 RPC handler 在 server/rpc/*（deps=共享闭包显式契约）──
   const rpcDeps: RpcHandlerDeps = {
     registryDir,
     dataRoot,
@@ -1006,6 +1077,7 @@ export default function contribute(server: PluginServerContext) {
     f24On,
     startWebhook,
     stopWebhook,
+    rotateWebhookSecret,
   };
   registerBotsRpc(server, rpcDeps);
   registerTeamsRpc(server, rpcDeps);

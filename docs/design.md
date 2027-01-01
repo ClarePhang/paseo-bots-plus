@@ -88,7 +88,7 @@ soul: |                         # = 上游 soul；bots+ 追加工作区纪律条
                                 #   同因失败第二次即固化脚本 / 承重声明同轮验证
 mcpServerIds: [fetch]           # = 上游（从共享库授权）
 alwaysAllow: ["fetch/get"]      # = 上游（精确到 "server/tool" 的免批表）
-skillIds: [poster-audit]        # = 上游（SHA 评审门）
+skillIds: [poster-audit]        # 上游兼容保留字段（现行 F12 注入以库级 entry.enabled + 评审通过为准，不按 skillIds 过滤）
 apps: []                        # = 上游 Composio toolkit slugs（F30 开时生效）
 appRules: {}                    # = 上游（tools: "all"|"read"|[]，account）
 voice: { name: null, readReplies: false }  # = 上游（F29 开时生效）
@@ -129,12 +129,21 @@ $PASEO_HOME/plugin-data/bots-plus/
   registry/<botId>.json    # v1.4：bot 配置记录移入控制面（原 bots/<id>/bot.json；乐观锁 revision + schemaVersion）
   journal/<botId>.ndjson   # v1.4：undo before 快照移入控制面（KEEP=200，沿上游 server/journal.ts——上游特意放 bot 目录外）
   runs/<botId>/<routineId>/YYYY-MM-DD.jsonl  # v1.4：运行记录移入控制面（停因 + writeOccurred；对接 F17/F18/F19）
-  library.json             # 技能/MCP 共享库（含 reviewedSha 评审门，沿上游）
+  library/                 # 技能与 MCP 共享库根目录（技能索引 library/library.json + skills/<id>/，含 reviewedSha 评审门）
+  approvals/<botId>/<cardId>.json  # F08 提案卡持久化（含 applyState 幂等重试状态）
+  history/<botId>/         # bot 配置 revision 历史快照
+  relay.json               # F33 relay 状态 {port, secret}（0600）
+  policy.json              # 可选：F10 参数模式/敏感策略规则（不存在=仅默认分类；损坏时 fail-closed 禁自动 allow）
   teams.json               # F24 团队（logo/leadId/memberIds/instructions，沿上游 TeamFile）
   secrets/<id>.json        # 0600；write-only（UI 只见 configured 布尔）
   audit/YYYYMMDD/YYYYMMDD.jsonl   # F11 审计：append-only + 哈希链（prev-hash，防意外/局部篡改；不对抗同 UID 恶意 agent），审计行先于动作
   refs/<botId>.json        # F26 lastReferencedAt（终审决策：控制面，防 bot 改写归档信号；memory 注入/读取时更新）
   usage/YYYY-Www.jsonl     # F15 用量事件（v1.2 扩展 schema，见 03 固化管线）
+  decisions-consumed.json  # 审批决策 consumed 去重集（私有，留 dataRoot）
+  decisions-notified.json  # 已通知 ref 防线③白名单（私有，修复后留 dataRoot）
+  # 跨插件共享契约文件位于 $PASEO_HOME/plugin-data/bots-contract/（契约内共享，非私有数据）：
+  #   paseo-im-targets.json（→paseo-im）、bots-plus-outbox.json（→paseo-im 通知）、
+  #   paseo-im-decisions.json（paseo-im→ 决策回写）、observatory-export.json（observatory→ 停因只读导出）
   # —— 数据面 = bot workspace cwd（P1-1 选项 a；仅 bot 可编辑内容）——
   bots/<botId>/workspace/
     memory/MEMORY.md       # F04/F26：索引 ≤200 行（dream-skill 策略；bot 可编辑=设计意图）
@@ -172,7 +181,7 @@ const FlagDef = z.object({
 - **解析序与生效闭包（v1.3）**：`effective = requested && all(requires 的 effective)`——requires 未满足时，即使被显式置 on 该 flag **也不生效**，doctor 报 requiresUnmet（杜绝"关 F11 仍跑 F08/F09"）。
 - **requires 语义**：启用带未满足依赖的 flag 时**不自动级联开启**（fail-closed），doctor 报告缺口 + UI 提案卡提示，由用户显式开启依赖。
 - **kill-switch 语义**：OFF = 代码路径完全不启动（不建定时器/订阅/端口，不注册桥），数据保留。
-- **flag off 语义落地（2026-11-30 全量审查 M2/M3）**：F11 **锁死**（显式 off 被 flags.set 拒绝——铁律 5"审计先于动作"优先于矩阵 off 语义）；F15 off 不写 usage JSONL、F17 off 不读 observatory 停因桥（此前 off 完全 no-op，与"运行时权威"相悖）；F22/F27/F28/F30/F32 矩阵在册但无运行时实现（F12/F13/F14/F19/F31/F34 已于 2026-12-09 接线）——`doctor.run` 增 `unimplementedFlags` 标注（UI 同步提示），避免"开了没效果"误导。
+- **flag off 语义落地（2026-11-30 M2/M3；2027-01-02 复核更新）**：F11 **锁死**（显式 off 被 flags.set 拒绝——审计先于动作铁律优先于矩阵 off 语义）；F15 off 不写 usage JSONL、F17 off 不读 observatory 停因桥；F01 off 锁定身份/Soul/Playbook 编辑器、F08 off 使提案卡 propose/decide fail-closed（`E_F08_OFF`）；6 个未实现占位 flag（F22/F27/F28/F30/F32 及语音项）已于 2026-12-30 退役出矩阵（`doctor.unimplementedFlags` 现恒为 `[]`）。
 - **用量事件（F15，v1.3 对齐 03 schema）**：按 03「固化管线」的事件 schema 写 `usage/`（`event: enabled|triggered|disabled|metric` 等）；**判定规则以 03 固化管线为单一事实源**（30 天首评/60 天复评；四档量化；F26 预排晋级含 15 任务对照）。
 - **doctor（F16）**：`doctor.run` RPC 返回 `{ flags: [{id, effective, source, requiresUnmet}], auditTail, circuitStates, bridgeHealth }`；UI 呈现 + JSON 导出。
   - **低危扫尾评估批注（2026-11-18；11-18 advisor 事实更正）——doctor.run 的 `botFlags` 固定传 `{}`**：doctor 的 flags 视图只反映 host 级 effective，bot 级覆盖不进报告（advisor 11-11 低危；同条「bridgeHealth 只看 flag 不看桥实际状态」已随 `9a8a92a` mtime 新鲜度闭合）。**评估**：完整修复=doctor.run 增可选 `botId` 输入+doctor 屏消费（0.5 人日，RPC 契约加性变更）；收益=bot 级覆盖生效时的诊断保真。**现状（生产只读实测更正）**：9 bot 中 8 个已有 bot 级 flags 覆盖（F19/F24/F25/F33），但覆盖值与 host 生效值恰好一致→「报告零偏差」今天仍成立；**触发条件**：首个产生**实际差异**的 bot 级覆盖（覆盖值≠host 生效值）即触发修复。
@@ -206,7 +215,7 @@ stateDiagram-v2
 ```
 
 **五条铁律**（来源标注）：
-1. **skip-if-running**：scheduled/manual 例行运行在上轮未结束时跳过；webhook 例行允许多实例并发（上游语义，F06）。
+1. **skip-if-running（单飞）**：所有触发源（scheduled / manual `runNow` / webhook / retry）对同一 `(botId, routineId)` 共享互斥与单飞占位——上轮未结束时跳过（F06 skip 或 `agent-busy`），webhook 不豁免单飞（并发受 webhook 入口限流 ≤3 约束，但不并发跑同一 routine）。F06 关闭时关闭 F06 跳过语义，互斥/单飞安全占位仍防同一运行态并发写。
 2. **熔断**：连败 10 次自动停用 + 提案卡；频率下限 15 分钟、每 bot 上限 20 个 routine（OpenBot 三参数，F07）。
 3. **无隐式重试**：不确定结果的外部写入后绝不自动补写；崩溃 → Interrupted，人工审阅副作用后显式 Retry（openmuse/OpenDots，F19）。**F18 自动重试仅适用于未产生副作用的失败**（v1.2 消解与铁律 3 的冲突）；**判定机制（v1.4 三层设计；11-19 全量审查收敛口径：现行=①②两层，③条件性）**：① policyGate 在 permission.before 应答写请求时置位；② `permission.after` 对账逐条核销；③ `turn.after` 从 SDK history 扫描本回合写类工具兜底——**仅 grants 投影 provider（claude/codex/opencode，executor supportsToolGrants）+F09 写白名单组合需要**；生产 fleet 全 omp（不投影 grants，写类必经 permission 事件→①②覆盖），③未实装、实装排期见 p0-log 11-19 节。F18 仅在 `writeOccurred=false` 时自动重试，否则转 Interrupted/人工。
 4. **租约**：每次运行持租约（executor 内存 + 运行记录落盘）；daemon 重启后从运行记录恢复状态判定，孤儿运行标 Interrupted。**权限等待超时（2026-12-27）**：除 30min 租约兜底外，若本 run 持有效内存占位且 run 开始后有未完结权限请求持续超 `permissionWaitTimeoutMs`（默认 5min，<=0 禁用）→ tick 将其提前对账为 `interrupted`（`permission-wait-timeout`），回收 `pendingByAgent` 单飞占位、写审计 `scheduler.permission-wait-timeout`；不计熔断失败、不自动重试，晚到的 `turn.after` 因状态已非 running 被忽略。无权限请求的长思考 turn 与插件 reload 后无内存占位的 run 均不受此项影响（交 30min 租约）。
@@ -250,8 +259,8 @@ sequenceDiagram
 
 **v1.1 注记（吸收 DeepSeek 备选方案，评估结论见 execution 附录 B）**：
 
-- **风险三级**：读写二分上叠加 `sensitive` 档（发消息/删除/支付类）：强制询问 + 审批卡标注评级（safe/moderate/sensitive）与推荐决策；策略文件粒度细化到 `(tool, 参数模式, botId)`。
-- **auto-deny（可选，默认关）**：`agent.permission.before` 是 notification 不能阻塞"到达用户"，但插件可经 SDK `respondToPermission` **自动应答**（paseo-bots 自动放行同机制，sources/scout-1）。sensitive 类可配置插件自动拒绝；因与用户审批 UI 竞态，默认关、显式开启。（本条原仅"拒绝放宽 providerOptions"的 clamp 表述，**v1.3 已扩为三条规则，见 v1.3 注记**）
+- **风险三级与策略文件**：读写二分上叠加 `sensitive` 档；可选策略文件 `$PASEO_HOME/plugin-data/bots-plus/policy.json`（`policyFileSchema` 校验，strict）格式：`{ rules: [{ tool, paramPattern?, botId?, cls: "read"|"write"|"sensitive", respond: "allow"|"ask"|"deny-annotate" }], autoDenySensitive?: boolean }`。规则按数组顺序首条命中：`rule.tool` 匹配工具名或 `server/tool`（精确或 `*` 通配），`paramPattern` 在提供工具入参时匹配序列化后的 `request.input` JSON（≤32KB，不入审计/日志），未提供入参时回落匹配工具名/`server/tool`。文件不存在=仅默认分类表；文件损坏/校验失败 fail-closed 关闭自动放行（全落人工 `ask`）并写 `policy.load-error` 审计。
+- **auto-deny（可选，默认关）**：策略规则 `respond: "deny-annotate"` 或 `autoDenySensitive: true` 命中 sensitive 规则时，插件经 `respondToPermission({behavior:"deny"})` 自动拒绝（先写审计再应答，不推远程代批、不中断 turn）。即使规则声明 `respond:"allow"`，自动放行也仍仅限 `F10` 开启 + `cls==="read"` + bot `alwaysAllow` 含 `server/tool` 白名单（显式 `respond:"ask"` 可压过白名单自动放行，规则永不放大写/敏感工具自动放行权）。
 - **钩子名勘误（P1 实现依据）**：以 paseo.sh/docs/plugins/hooks（0.14 起 `server.addHook` API）为准——现行名 `agent.turn.before / agent.turn.after / agent.permission.before / agent.permission.after`；上游 paseo-bots 用的 `turn_started/turn_ended/permission_requested` 是 0.9.2 旧名。**`agent.turn.after` 的 `timeline` 字段已废弃恒空**，取历史一律走 SDK——上游 issue #7（routine 卡正文恒空）即此根因。
 - **平台原生能力注记（v1.3 改写）**：`agent.create.before` 只能改**调用方提供**的全局 config（payload 拿不到 bot 身份），**不能按 bot 区分**；per-bot 的 systemPrompt（=soul）/toolPolicy/mcpServers/labels 由 bots+ 自己调 `agents.create` 写入；`agent.open.before` 的 labels 只读、只能改 env/tools/mcpServers；agent/workspace `metadata`（插件前缀键）可冗余存 `bots-plus.bot` 便于诊断。
 - **clamp 三条规则（v1.3，F10 开启时全部生效）**：① `modeId`：只允许审批类档位（ask 系），拒绝 auto-allow 类；② `toolPolicy.preapproved`：只允许由 F09 `alwaysAllow` 白名单派生的集合，拒绝任意预批；③ `providerOptions.approval_policy`：拒绝比当前更宽松的值（如 Codex `never`）。三条在创建/更新 bot 的白名单校验中强制执行，spike③ 按此矩阵测试。
@@ -276,7 +285,7 @@ sequenceDiagram
 |---|---|---|---|
 | paseo-im（F20） | bots+ ↔ paseo-im 双向契约 | **paseo-im 增加版本化 target**（绑定 bots+ 暴露的 chat/agent id，或新增 target kind；**target 携带 `sensitiveCheck` 标志=F23 开关状态**）；bots+ 只注册 bot 会话路由到该 target；**F23 出站检查由 paseo-im 发送侧承载**（bots+ 不自建拦截，F23 机制来源改为 paseo-im） | 多实例同 channel 名 → **启动即报错**（不静默竞速）；生命周期 breadcrumb 日志默认级别可见；双方契约测试入库 |
 | agent-observatory（F17） | observatory → bots+（**版本化只读导出（文件契约 bots-contract/）**） | 停因/需要处理事件经版本化只读导出（文件契约）订阅；routine 失败卡带停因（额度/空轮/未收尾/打转/卡住）；**不读其私有 plugin-data 文件** | 桥断开时 routine 照跑，失败原因标记"停因不可得"（降级不阻塞）；契约测试入库 |
-| webhook（F21） | 外部 → 127.0.0.1 随机高位端口 → routine | 只暴露 `/health` + `/hooks/<id>`；secret 一次性展示可轮换（OpenMausBot 样板）；**限流沿上游：10 次/分钟、并发未完成 ≤3、body ≤256KB、文本 ≤48k**；签名 header + 日志脱敏（v1.2 补齐） | webhook routine 并发允许但受上限约束（铁律 1 例外） |
+| webhook（F21） | 外部 → 127.0.0.1 随机高位端口 → routine | 只暴露 `/health` + `/hooks/<id>`；secret 首次写 0600 `.display` 文件（或经 `webhook.rotate-secret` RPC 轮换一次性返回，审计不含 secret）；**限流沿上游：10 次/分钟、并发未完成 ≤3、body ≤256KB、文本 ≤48k**；HMAC 签名 + 日志脱敏；host F21=监听总开关，bot F21=false 在 HMAC 通过后返回 403 不触发 | 同一 routine 走铁律 1 单飞（不允许多实例并发，重复触发返回 skipped `agent-busy`） |
 
 > **F17 传输勘误（p0-log 11-11 勘误，实证）**：SDK 无插件间 RPC 面——上表「导出 RPC」为 v1.2 原措辞，实际落地=**版本化只读导出（文件契约 `bots-contract/`**，observatory 原子写导出、bots+ 容错读、契约测试入库）；本表措辞已按此收敛。
 
@@ -312,6 +321,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `memory.logs.list/read/delete` | P1 ✅（2026-12-11 F04 日志面） | 聊天日志 `logs/chats/YYYY-MM-DD.md` 只读浏览 + 按日删除（删除走审计）；写入=调度终态 `appendLog`（RPC 不提供写，避免日志成为第二套记忆写路径） |
 | `library.skills.list/add/review/enable/learn`、`library.mcp.list/add/review/enable` | P1 ✅（2026-12-09 接线批） | 共享库 + 双哈希评审门（F12/F13/F14）；`list` 输出附 `reviewCurrent`（当前磁盘/配置是否对得上评审基线，skills 另附 `body` 供评审前阅读正文）；`library.mcp.test` 不设独立 RPC，手动探测见下行 |
 | `library.mcp.probe` | P1 ✅（2026-12-27） | 显式手动探测 MCP `tools/list` 工具快照写回库（F13 门控 + 审计；stdio 无 shell、http 限 https/回环，超时/2MB/200 工具上限；写回后指纹变化须重新评审才恢复注入；含 envKeys 的条目暂不探测） |
+| `webhook.rotate-secret` | 2027-01-02 审查修复批 | F21 webhook secret 轮换（校验目标为未归档 bot 的 webhook routine；存储层 `ensure`+`rotate`；新 secret 仅一次性返回给已认证客户端，审计载荷仅 `{botId, routineId}` 且不含 secret；配合 bot 详情例行分区轮换按钮） |
 | `approvals.decide` | P1 | 提案卡/审批卡处置 |
 | `learn.capture` | P1 | F14（`/learn` 入口在聊天侧） |
 | `dream.run` | P2 手动 → P3 自动 | F26（D-1 选项 1 路线） |
@@ -321,7 +331,7 @@ F18（重试固化）实现：routine 失败 → F17 桥取停因 → 同因（�
 | `runs.tail` | **P3b 前置（第 17 RPC）** | run 历史尾部只读（§3.9.2 方案 C 数据源；实现后进下方全集锚） |
 | `usage.weekly` | **P4（第 25 RPC）** | F15 宿主级周聚合 + 评审建议（§3.16） |
 
-**RPC 全集（LD-4 校验锚，2026-12-27 实测 45 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly` `library.skills.list` `library.skills.add` `library.skills.review` `library.skills.enable` `library.skills.learn` `library.mcp.list` `library.mcp.add` `library.mcp.review` `library.mcp.enable` `routines.retry` `teams.import` `nightmare.run` `memory.list` `memory.read` `memory.write` `memory.undo` `memory.logs.list` `memory.logs.read` `memory.logs.delete` `library.mcp.probe` `library.mcp.secret.set` `library.skills.import` `routines.trigger`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）、接线批 +library.skills.*×5 + library.mcp.*×4（F12/F13/F14）、F19 批 +routines.retry、F31 批 +teams.import、F34 批 +nightmare.run、F04 批 +memory.*×4 +memory.logs.*×3、F13 探测批 +library.mcp.probe；`nightmare.run` 已接线（F34 批，2026-12-09））。
+**RPC 全集（LD-4 校验锚，2027-01-02 实测 49 法；T 批起 design-check 按此行校验代码↔文档同源）**：`bots.list` `bots.get` `bots.create` `bots.update` `bots.archive` `bots.send` `flags.list` `flags.set` `doctor.run` `compat.import-upstream` `compat.export-upstream` `audit.tail` `approvals.pending` `approvals.decide` `approvals.propose` `dream.run` `dream.apply` `teams.create` `teams.list` `teams.get` `teams.update` `teams.archive` `routines.status` `runs.tail` `usage.weekly` `library.skills.list` `library.skills.add` `library.skills.review` `library.skills.enable` `library.skills.learn` `library.mcp.list` `library.mcp.add` `library.mcp.review` `library.mcp.enable` `routines.retry` `teams.import` `nightmare.run` `memory.list` `memory.read` `memory.write` `memory.undo` `memory.logs.list` `memory.logs.read` `memory.logs.delete` `library.mcp.probe` `library.mcp.secret.set` `library.skills.import` `routines.trigger` `webhook.rotate-secret`（C 批 +approvals.{pending,decide}、E 批 +dream.{run,apply}、F24 批 +teams.*×5、P3b 前置件批 +routines.status/runs.tail、P2b 批 +approvals.propose（管理面发卡）、P4 批 +usage.weekly（F15 周评审）、接线批 +library.skills.*×5 + library.mcp.*×4（F12/F13/F14）、F19 批 +routines.retry、F31 批 +teams.import、F34 批 +nightmare.run、F04 批 +memory.*×4 +memory.logs.*×3、F13 探测批 +library.mcp.probe；2027-01-02 审查修复批 +webhook.rotate-secret（F21 secret 轮换）；`nightmare.run` 已接线（F34 批，2026-12-09））。
 
 ### 3.7 工程结构与规范（D9）
 
@@ -614,7 +624,7 @@ $BOTS_PLUS_DIR/
 - **契约（法数不变 46，向后兼容）**：`bots.archive` 与 `teams.archive` 入参由 `idInput` 扩为 `z.object({ id, archived: z.boolean().default(true) }).strict()`——旧调用方只传 `{ id }` 行为与默认值完全不变，仍为插件自身 RPC（非 `bots-contract.ts` 跨插件文件契约，无需 paseo-im 联动）。
 - **服务端状态机**：
   - `archiveBot(registryDir, id, archived = true)`：`archived=true` 置 `archived` 与 `pinned=false`；`archived=false` 清 `archived`（不走 `updateBot` 的「已归档拒改」限制）；仅当目标态未成立时写盘并递增 `revision`，幂等返回 `true` 不空涨 revision。handler 经 `auditMutation("bots.archive", { botId, archived }, ...)` 审计先行并调 `syncImTargetsSafe`。
-  - `archiveTeam(dataRoot, id, archived = true)`：归档分支保持原有幂等 `false` 语义；恢复分支（`archived=false`）在已未归档时幂等返回 `false`，否则在串行锁内**先跑 `assertRosterAgainstRegistry`（成员须仍存在且未归档）与 `assertMemberUniqueness`（成员未被其它活跃 team 占用）**，通过后才写 `archivedAt=null` 并 `revision+1`（失败零落盘）。F24 门控保持两向均生效。
+  - `archiveTeam(dataRoot, id, archived = true)`：状态真实迁移时返回 `true` 并 `revision+1`，幂等无变化时返回 `false` 不涨 revision（归档与恢复同一口径）。归档分支写 `archivedAt`；恢复分支（`archived=false`）在已未归档时幂等返回 `false`，否则在串行锁内**先跑 `assertRosterAgainstRegistry`（成员 SAFE_ID 合法、仍存在且未归档）与 `assertMemberUniqueness`（成员未被其它活跃 team 占用）**，通过后才写 `archivedAt=null`（失败零落盘）。F24 门控保持两向均生效。
 - **UI 入口与收尾**：
   - Bot 归档/恢复：左列 `BotRowCard` kebab（窄屏/分栏共用 `rowMenu`）与详情头部 kebab 均有「归档 bot / 恢复 bot」（已归档行菜单隐藏 pin 项）；归档弹 destructive 确认（文案明示可恢复与聊天保留），恢复无需确认；成功后刷新列表/详情、清理 device `pinnedBots` 中该 id、若当前选中行被隐藏则切回概览。
   - **菜单上下文（关键）**：`bots` 与 `bot-detail` 的 `MenuProvider` 挂在 `index.client.tsx` 的 screen 注册外层，组件内部不再自包 `MenuProvider`——保证屏幕本体的 `useMenu()` 与子行读同一 context（否则本体读到 `createContext` 默认空函数导致 kebab 点击无响应）。

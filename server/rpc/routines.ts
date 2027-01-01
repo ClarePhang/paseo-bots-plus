@@ -1,7 +1,7 @@
 // server/rpc/routines.ts
 /** A1 领域拆分：routines.status / runs.tail / routines.retry——自 index.server.ts 纯移动。 */
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { routinesRetryRpc, routinesStatusRpc, routinesTriggerRpc, runsTailRpc } from "../../shared/contracts.ts";
+import { routinesRetryRpc, routinesStatusRpc, routinesTriggerRpc, runsTailRpc, webhookRotateSecretRpc } from "../../shared/contracts.ts";
 import { computeFlags } from "../flag-engine.ts";
 import { getBot, listBots } from "../registry.ts";
 import { tailRuns, type RunRecord } from "../scheduler.ts";
@@ -80,5 +80,17 @@ export function registerRoutinesRpc(server: PluginServerContext, deps: RpcHandle
       const r = await deps.scheduler.triggerManual(botId, routineId);
       return { ok: r.ok, triggered: r.triggered, reason: r.reason };
     });
+  });
+  // L4 webhook.rotate-secret：审计仅记 {botId, routineId} 与 ok/hookId（外层 auditMutation 也只写 payload，不序列化 fn 返回值）；
+  // secret 经闭包外带返回给已认证调用方，绝不进入 intent/result 审计行，也不写 .display 明文文件。
+  server.handle(webhookRotateSecretRpc, async ({ botId, routineId }) => {
+    const rotatedBox: { value: { hookId: string; secret: string; rotatedAt: string } | null } = { value: null };
+    await auditMutation("webhook.rotate-secret", { botId, routineId }, async () => {
+      const r = await deps.rotateWebhookSecret(botId, routineId);
+      if (!r) throw new Error(`webhook hook 不存在或未启用：${botId}/${routineId}`);
+      rotatedBox.value = r;
+      return { ok: true, hookId: r.hookId };
+    });
+    return rotatedBox.value!;
   });
 }

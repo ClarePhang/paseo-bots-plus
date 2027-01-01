@@ -21,20 +21,24 @@ export function registerApprovalsRpc(server: PluginServerContext, deps: RpcHandl
         body: c.input.body,
         createdAt: c.createdAt,
         status: c.status,
-        applyError: c.applyState === "failed" ? (c.applyError ?? "failed") : null,
+        applyError: c.status === "approved" && c.applyState !== "applied" ? (c.applyError ?? "failed") : null,
       })),
     };
   });
   server.handle(approvalsProposeRpc, async ({ botId, kind, title, body }) => {
     if (!(await deps.f08On())) throw bizError("E_F08_OFF", "F08 未启用：提案卡面 fail-closed（开启后重试）");
-    const card = await approvals.propose({ botId, kind, title, body });
-    return { cardId: card.cardId, createdAt: card.createdAt };
+    return deps.auditMutation("approvals.propose", { botId, kind, titleLength: title.length, bodyLength: body.length }, async () => {
+      const card = await approvals.propose({ botId, kind, title, body });
+      return { cardId: card.cardId, createdAt: card.createdAt };
+    });
   });
 
   server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
     if (!(await deps.f08On())) throw bizError("E_F08_OFF", "F08 未启用：提案卡面 fail-closed（开启后重试）");
-    const result = await decideAndApplyApproval({ approvals, applyMemory: applyMemoryForCard }, { cardId, approve, note });
-    await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.applyState === "failed" ? "fail" : result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status, applyState: result.applyState, applyReason: result.applyReason } });
-    return result;
+    return deps.auditMutation("approvals.decide", { cardId, approve, hasNote: note !== undefined }, async () => {
+      const result = await decideAndApplyApproval({ approvals, applyMemory: applyMemoryForCard }, { cardId, approve, note });
+      await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.applyState === "failed" ? "fail" : result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status, applyState: result.applyState, applyReason: result.applyReason } });
+      return result;
+    });
   });
 }

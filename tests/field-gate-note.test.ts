@@ -21,8 +21,9 @@ test("fieldGateNote：flag 开时无提示、关时归字段（D1-A 后无未实
 test("flags.list 契约含可选 requested（default 兜底解析通过）且不改变 RPC 法数语义", () => {
   const parsed = flagsListRpc.output.parse({
     flags: [
-      { id: "F25", effective: false, source: "bot", requiresUnmet: ["F33"] },
+      { id: "F25", effective: false, source: "bot", requiresUnmet: [] },
       { id: "F03", requested: true, effective: true, source: "bot", requiresUnmet: [] },
+      { id: "F24", requested: true, effective: false, source: "bot", requiresUnmet: ["F33"] },
     ],
   });
   assert.equal(parsed.flags[0]!.requested, false, "缺省 requested 走 schema 默认");

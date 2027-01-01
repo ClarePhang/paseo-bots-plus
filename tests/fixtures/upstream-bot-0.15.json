@@ -1,0 +1,48 @@
+{
+  "format": "paseo-bots",
+  "version": 2,
+  "bot": {
+    "name": "Upstream Codex Bot",
+    "title": "Upstream 0.15.2 Export",
+    "description": "上游 0.15.2 exportBot 输出形状（ExportV2Schema：bot.options + routines[].archiveRunChat/sameChat + schedule.timeZone）",
+    "avatar": { "seed": "upstream15", "style": "blob", "palette": null, "shape": "circle", "imageUrl": null },
+    "soul": "upstream 0.15.2 soul",
+    "provider": "codex",
+    "model": "gpt-5.2-codex",
+    "modeId": "never",
+    "thinkingOptionId": "high",
+    "options": { "approval_policy": "never", "sandbox_mode": "workspace-write" },
+    "routines": [
+      {
+        "id": "rt-daily-tz",
+        "name": "morning-brief",
+        "prompt": "生成晨报",
+        "enabled": false,
+        "schedule": { "kind": "daily", "time": "08:30", "timeZone": "Asia/Shanghai", "weekdays": [1, 2, 3, 4, 5] },
+        "resultsChatId": null,
+        "sameChat": true,
+        "archiveRunChat": false,
+        "createdAt": "2026-12-20T08:00:00.000Z"
+      },
+      {
+        "id": "rt-cron-tz",
+        "name": "weekly-review",
+        "prompt": "周一复盘",
+        "enabled": false,
+        "schedule": { "kind": "cron", "expression": "0 9 * * 1", "timeZone": "Europe/Berlin" },
+        "resultsChatId": null,
+        "sameChat": false,
+        "archiveRunChat": true,
+        "createdAt": "2026-12-20T08:05:00.000Z"
+      }
+    ],
+    "playbooks": [
+      { "id": "pb-report", "name": "晨报模板", "triggers": ["晨报"], "instructions": "按要点输出" }
+    ]
+  },
+  "skills": [
+    { "id": "brief-notes", "description": "晨报资料索引", "source": "local" }
+  ],
+  "mcpServers": [],
+  "files": {}
+}

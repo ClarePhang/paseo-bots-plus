@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- 新增 `webhook.rotate-secret` RPC 与 bot 详情例行区「轮换 webhook secret」入口（现行 RPC 全集由 48 增至 **49**，LD-4 与契约全集锚已同步）；新 secret 仅一次性返回给已认证客户端，不落 `.display` 文件、不进审计。
+- 新增 `policy.json`（`$PASEO_HOME/plugin-data/bots-plus/policy.json`）运行时策略加载：`paramPattern` 匹配序列化工具参数，支持显式 `ask` 与 `deny-annotate` / `autoDenySensitive` 自动拒绝（损坏时 fail-closed 禁自动放行）。
+
+### Fixed
+
+- **`bots.update` 窄 patch 清配置（Critical）**：剥离 `botPatchInput` 字段默认值并 `.strict()`，`registry.updateBot` 仅合并显式非 `undefined` 键；宽 `expectedRevision` 乐观锁在 per-file 锁内校验，杜绝窄更新清空 `model/routines/flags/channels`。
+- **F10 clamp 绕过**：Codex `never`、`granular` 纳入 `LOOSE_MODES`（服务端与客户端共享表同步）。
+- **F31 团队包默认关**：导入 bot 的非锁定 flag 显式写 `false`（F11 审计锁保持默认开启），导入 routines 强制 `enabled:false`。
+- **上游兼容导入**：兼容上游 ≥0.11/0.15.x 导出中的 `bot.options`（映射 `providerOptions`）、`sameChat`（映射 `deliveryMode`）、`archiveRunChat` 与日程 `timeZone` 字段，导出形状可往返。
+- **安全边界**：MCP HTTP 探测禁跟随重定向、拒 URL userinfo、校验非空 `egress` 白名单（注入与探测双侧）；技能物化写盘拒跟随/覆写外部符号链接；team `leadId/memberIds` 在 schema 与存储层双重 `SAFE_ID` 校验。
+- **调度与审批**：统一 manual/webhook/retry/tick 同例行互斥单飞；`steer` 回合归属、fresh `prepareError` 重复计败与 `runNow` 终态回报修正；审批 `memory-write` 失败与崩溃缺口可幂等重放，IM 回执按真实写回结果回报，`applyDream` 部分失败可续跑 `pruneArchive`；F06/F07 开关接入调度器。
+- **并发与存储**：registry/flags/library-mcp 读改写全部纳入 `withFileLock` 并配 UUID 临时文件名；记忆 `undoLast` 同步快照并校验白名单文件名；MCP 配置变更不再向 `setOptions({mcpServers})` 虚报热同步成功（如实返回需新会话）；daemon 重启后直连凭据与共享连接可自动重连。
+- **审计与性能**：外部 mutation RPC 统一 `auditMutation` 意图/结果双行且子审计先于父 `ok:true`；`auditMutation` 结果审计 I/O 失败不再误报业务 `ok:false`；审计读取错误（EACCES 等）不再误报健康；`tailLines` 反向限量读、Doctor 校验限近 7 天且让出事件循环；`Relay.close()` 增加宽限超时不再永久挂起。
+- **Web 与详情展示**：默认关闭 flag 的 `requiresUnmet` 不再误报（Doctor 默认 `hasIssues` 不再误报）；详情熔断键与审计 JSON `botId` 精确过滤；办公室 feed 订阅受 F24 门控、办公室搜索与重试终态轮询修复；私有 `decisions-notified.json` 归位 `dataRoot`、桥共享文件统一走 `contractDir`、权限通知 ref 超 64 字符改确定性短 ref 并原子去重。
+- **工具链守卫**：重写影子同步脚本（staging 先 patch 验证后切换、参数传路径不依赖 `~` 展开）；`self-check` LR-5 按 run 生命周期重叠判双发且失败非零退出；冒烟/验收脚本连接与错误断言修正、加生产安全闸；`check-redaction` 修复 `-z` 路径、正则 `lastIndex` 与 `_` 元数据键跳过并在本地规则仅通用组时显式告警；LD-4/LD-5/i18n 静态检查收紧。
+
+### Documentation
+
+- 归档全量审查报告至 `docs/research/sources/audit-report-main-2027-01-02.md`；同步 `design.md`、`flags.md`、`self-test.md`、`AGENTS.md`、`OVERVIEW*`、`README*` 中 RPC 数、权限自动应答边界、铁律 1 单飞、存储布局、flag off 行为、策略文件格式与 LR 判据；历史评估稿加「历史快照」横幅。
+
 ## [0.1.0-rc.5] - 2027-01-01
 
 > 预发布版本（pre-release）：面向早期试用与反馈，API 与配置格式在 0.1.0 正式版前仍可能调整。

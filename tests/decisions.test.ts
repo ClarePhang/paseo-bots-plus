@@ -1,10 +1,22 @@
 /** P2b 第二步 decisions 读方测试：七防线四检矩阵（notified-ref/去重/expiresAt/代批+receipt+审计）。 */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import fsSync from "node:fs";
+import { after, beforeEach, test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { consumeDecisions, decisionsConsumedFile, decisionsFile, newDecisionsState, recordNotified } from "../server/decisions.ts";
+
+const home = fsSync.mkdtempSync(path.join(os.tmpdir(), "bp-dec-home-"));
+process.env.PASEO_HOME = home;
+const { consumeDecisions, decisionsConsumedFile, decisionsFile, loadNotified, newDecisionsState, persistNotified, recordNotified } = await import("../server/decisions.ts");
+const { contractDir, dataRoot } = await import("../server/paths.ts");
+
+after(() => {
+  fsSync.rmSync(home, { recursive: true, force: true });
+});
+beforeEach(async () => {
+  await fs.rm(decisionsFile(), { force: true });
+});
 
 function tmpRoot() {
   return fs.mkdtemp(path.join(os.tmpdir(), "bp-dec-"));
@@ -198,4 +210,32 @@ test("P1-6 持久化去重：processed 落盘往返（重启不重放）+滚动�
   assert.equal(capped.length, 200);
   assert.ok(!capped.includes("d-hist-0000"), "最旧被裁");
   assert.ok(capped.includes("d-persist-02abcd"), "新条目在留");
+});
+
+test("M8② 卡 status=applied 但 applied=false（写回 sha 冲突）：receipt(applied=false) 不报已执行 + decision.apply-failed 审计", async () => {
+  const root = await tmpRoot();
+  await seedDecisions(root, [entry("d-conflict-01", "card-conflict")]);
+  const state = newDecisionsState();
+  recordNotified(state, "card-conflict", "");
+  const base = makeDeps(root);
+  const deps = { ...base.deps, decide: async () => ({ applied: false, status: "applied" as const }) };
+  assert.equal(await consumeDecisions(state, deps), 1);
+  assert.deepEqual(base.receipts, [{ ref: "card-conflict", behavior: "allow", applied: false }], "applied=false 必须回执未生效");
+  const audit = await readAuditAll(base.auditDir);
+  assert.match(audit, /"action":"decision.apply-failed"/);
+});
+
+test("H2/D5：decisionsFile 在 contractDir；decisions-notified.json 私有文件落 dataRoot 而非 contractDir", async () => {
+  assert.equal(decisionsFile(), path.join(contractDir, "paseo-im-decisions.json"));
+  assert.equal(decisionsFile(path.join(os.tmpdir(), "elsewhere")), path.join(contractDir, "paseo-im-decisions.json"));
+  const root = path.join(home, "plugin-data", "bots-plus");
+  const state = newDecisionsState();
+  recordNotified(state, "card-notified-persist", "2027-01-03T00:00:00.000Z");
+  await persistNotified(state, root);
+  assert.ok(fsSync.existsSync(path.join(root, "decisions-notified.json")), "decisions-notified.json 应在 dataRoot 下");
+  assert.ok(!fsSync.existsSync(path.join(contractDir, "decisions-notified.json")), "私有文件不得落 contractDir");
+  assert.equal(decisionsConsumedFile(root), path.join(root, "decisions-consumed.json"));
+  const restored = newDecisionsState();
+  await loadNotified(restored, root);
+  assert.equal(restored.notifiedRefs.get("card-notified-persist"), "2027-01-03T00:00:00.000Z");
 });
