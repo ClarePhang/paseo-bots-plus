@@ -1462,3 +1462,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 实现：宿主对插件 RPC 默认 `daemon.manage`（Owner 专属），协作者打开插件时满屏拒绝红字。新增 `owner-gate-model.ts` 纯匹配器（`/not authorized for plugin rpc/i`，容忍 Request failed/requestType/code 包装）+ `owner-gate.tsx` 说明卡；8 处接线（工作台/详情/审批/Doctor/办公室 + Flags/库/兼容三设置 Tab 错误位）。匹配器拆 `.ts` 的原因：Node strip-types 载不进 `.tsx`（已有约定：纯逻辑进 `.ts`、组件进 `.tsx`）。
 - 踩坑：client 互导 `.tsx` 模块必须写显式 `.tsx` 扩展——写 `.ts` 时 `tsc` 能解析（模块解析映射到 .tsx）但 daemon esbuild `Could not resolve`（production reload 失败一次即发现）；与既有 `common.tsx` 导入约定一致。
 - 验证：575 tests（+4）、双 tsconfig 0、i18n 805 键、LD-1..5 PASS、脱敏 0；reload running；无头只读冒烟 Owner 路径正常（无误判门卡、pageerror 0，截图 `plugin-data/bots-plus/ui-review-owner-gate/`）。真实协作者会话 E2E 未跑（避免改动真实访问控制配置），由宿主拒绝消息原文+单测变体覆盖。
+
+## A2 E2E 基建（2027-01-01，Q61 C）
+- 落地：`npm run e2e`（`scripts/e2e/run.mjs` + `browser.mjs`）——daemon 层隔离（临时 home+随机端口+目录源安装断言 running，任何机器可跑），浏览器层可选（本机 daemon 只读冒烟：清弹窗/工作台渲染/无误判门卡/pageerror=0，`E2E_PLAYWRIGHT_CORE`/`E2E_CHROMIUM` 缺失时降级跳过退出码 0）。历次无头踩坑规则全部内置（弹窗 role=dialog 精确匹配、What's new 几何关闭、自有文本节点定位、坐标点击、finally 清理）。
+- 踩坑三连：①`paseo daemon run` 以 spawn 起跑时 stdio 全 ignore 立即退出——必须保留可写管道（日志落 home 文件便于诊断）；②子进程 kill 只杀 CLI 包装，daemon worker 由 supervisor 托管——清理必须 `paseo daemon stop` 兜底再删 home；③目录源 `plugin add` 信任+安装+加载一体完成即 running（git 源在旧版宿主才需重启，本次目录源无需）；④全新 home 的 Web UI 无配对会话呈空白页——浏览器层只能对本机运行中 daemon 只读冒烟，隔离 daemon 层与浏览器层是两回事。
+- 验证：本机全链路通过（含浏览器层）与降级模式（仅 daemon 层）均退出码 0；不进默认 `npm test` 与 CI。

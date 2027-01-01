@@ -9,7 +9,8 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "self-check": "node --experimental-strip-types scripts/self-check.ts",
     "design-check": "node --experimental-strip-types scripts/design-check.ts",
-    "rpc-smoke": "node --experimental-strip-types scripts/rpc-smoke.mts"
+    "rpc-smoke": "node --experimental-strip-types scripts/rpc-smoke.mts",
+    "e2e": "node scripts/e2e/run.mjs"
   },
   "devDependencies": {
     "@getpaseo/client": "0.23.0",

@@ -727,3 +727,12 @@ $BOTS_PLUS_DIR/
 - **实现**：新增 `client/owner-gate-model.ts`（纯匹配器 `isOwnerGateError` 类型守卫，大小写不敏感识别宿主拒绝消息、容忍 `errorText` 前后传输包装残片；未命中 fail-open 走既有错误呈现）与 `client/owner-gate.tsx`（`OwnerGate` 居中说明卡：标题/正文/指引双语 + `AlertTriangle` 图标 + 等宽诊断行保留原始错误）。接线 8 处：Bots 工作台（`bots.error`）、Bot 详情（`detail.error`，嵌入与独立页同源）、审批页（`pending.error`）、Doctor（doctor.run 错误态）、办公室面板（`bots.error`）、设置四 Tab 的列表错误位（Flags / 库 skills+mcp / 兼容导入导出）。匹配器组件分离是为了 Node 单测只能载入 `.ts`（`.tsx` 含 JSX 不可 strip-types 载入）。
 - **门禁**：新增 `tests/owner-gate.test.ts` 4 例（宿主原始/剥壳/带 code 变体命中、普通错误与空值不误判、双语键齐备且 en 无中文、8 文件接线锚点）→ 全量 **575 tests**、双 tsconfig 0 错、i18n **805 键**、LD-1..5 PASS（46 RPC）、脱敏 0。
 - **边界**：真实协作者会话下的门卡 E2E 未跑（需要真实 daemon 的协作者账号与配对流程，避免改动真实访问控制配置）；匹配正确性由宿主 runtime.js 源码的拒绝消息原文与单测变体覆盖。Owner 路径回归通过（无头只读冒烟：工作台/审批正常渲染、无误判门卡、pageerror 0）。
+
+### 3.33 A2 可重复隔离 E2E 回归集（2027-01-01）
+
+- **形态**：`scripts/e2e/run.mjs`（编排）+ `scripts/e2e/browser.mjs`（浏览器断言），`npm run e2e` 手动跑，**不进默认 `npm test` 与 CI**。两层：
+  1. **daemon 层（任何机器可跑）**：临时目录独立 PASEO_HOME（随机空闲端口 + `$schema`/`version` 从真实 home 只投影这两项 + `pluginsEnabled: true`）→ `paseo daemon run` 子进程（stdio 必须保留可写管道，全 ignore 会立即退出）→ `paseo plugin add <本仓目录>`（真实信任/安装路径，目录源安装即加载 running，无需重启）→ `plugin ls` 断言 running → 清理（子进程 kill + `daemon stop` 兜底 supervisor worker + 删 home）。
+  2. **浏览器层（可选，`E2E_PLAYWRIGHT_CORE` + `E2E_CHROMIUM` 齐备才跑，缺失退出码 0）**：对本机运行中 daemon（默认 `http://127.0.0.1:6767/`，可 `E2E_BASE_URL` 覆盖）做**只读冒烟**——全新浏览器 profile，按 p0-log 踩坑规则清弹窗（role=dialog 内精确 允许/Allow、What's new 按右上角几何关闭）、断言侧栏入口可见/工作台渲染/无误判 Owner 权限门卡/`pageerror=0`。
+- **隔离边界（如实）**：daemon 层完全隔离（独立 home+端口，零真实数据）；浏览器层无法对隔离 daemon 做（全新 home 的 Web UI 无配对会话，页面空白），故沿历次验收脚本形态对本机 daemon 只读断言、零改动。
+- **排障记录**：隔离 daemon UI 空白是配对会话缺失，不是插件问题；`paseo daemon run` 以 spawn 起跑时 stdio 全 ignore 会立即退出（需可写管道落日志）；子进程 kill 只杀 CLI 包装，worker 由 supervisor 托管须 `daemon stop` 兜底。
+- **验证**：本机全链路通过（daemon 层 running + 浏览器层四断言 + 清理，退出码 0）；无浏览器环境降级为 daemon 层并通过。
