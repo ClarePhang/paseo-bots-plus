@@ -100,6 +100,7 @@ import { registerApprovalsRpc } from "./server/rpc/approvals.ts";
 import { registerSystemRpc } from "./server/rpc/system.ts";
 import type { RpcHandlerDeps } from "./server/rpc/context.ts";
 import { randomUUID } from "node:crypto";
+import { bizError } from "./shared/biz-error.ts";
 
 const hostFlagsFile = path.join(dataRoot, "flags.json");
 const libraryDir = path.join(dataRoot, "library");
@@ -423,8 +424,8 @@ export default function contribute(server: PluginServerContext) {
     const task = prev.then(async () => {
       const host = await hostFlags();
       const row = await getBot(registryDir, botId, host);
-      if (!row) throw new Error(`bot 不存在：${botId}`);
-      if (row.bot.archived) throw new Error(`bot 已归档，拒绝初始化聊天：${botId}`);
+      if (!row) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${botId}`, { id: botId });
+      if (row.bot.archived) throw bizError("E_BOT_ARCHIVED_PROVISION", `bot 已归档，拒绝初始化聊天：${botId}`, { id: botId });
       const botFlags = computeFlags(row.bot.flags, host);
       const f10 = botFlags.find((f) => f.id === "F10")?.effective ?? true;
       const f33 = botFlags.find((f) => f.id === "F33")?.effective ?? false;

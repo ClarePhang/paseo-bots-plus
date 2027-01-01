@@ -11,7 +11,8 @@ import { errorText, MONO_FONT, MONO_PROPS } from "./controls/native.ts";
 import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 import { FlagOffNote } from "./bots-screen.tsx";
 import { useRpcPoll } from "./use-rpc-poll.ts";
-import { BRIDGE_OFF_SENTINEL, bridgeStatusKind, circuitTone, flagStatusKind, summarizeDoctor } from "./doctor-model.ts";
+import { BRIDGE_OFF_SENTINEL, bridgeStatusKind, circuitTone, flagStatusKind, localizeDoctorDetail, summarizeDoctor } from "./doctor-model.ts";
+import { getActiveLocale } from "../shared/locales.ts";
 
 type DoctorReport = RpcOutput<typeof doctorRunRpc>;
 type Colors = PluginScreenProps["theme"]["colors"];
@@ -129,7 +130,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
           <Text style={{ color: theme.colors.foreground, fontSize: 13, flex: 1 }}>{label}</Text>
           <Text style={{ color: kind === "warn" ? theme.colors.statusWarning : theme.colors.foregroundMuted, fontSize: 12 }}>{statusLabel}</Text>
         </View>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginLeft: 16 }}>{value}</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginLeft: 16 }}>{localizeDoctorDetail(value, getActiveLocale() === "en")}</Text>
       </View>
     );
   };
@@ -180,7 +181,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
                   <View style={{ padding: 12, gap: 4 }}>
                     <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "700", marginBottom: 4 }}>{t("doctor.section.attention")}</Text>
                     {summary.auditBroken ? (
-                      <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{report.bridgeHealth.audit}</Text>
+                      <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{localizeDoctorDetail(report.bridgeHealth.audit, getActiveLocale() === "en")}</Text>
                     ) : null}
                     {summary.daemonExposureWarn ? (
                       <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>
@@ -258,7 +259,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
                   <View style={{ padding: 12, gap: 2 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
                       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: summary.auditBroken ? theme.colors.statusDanger : theme.colors.statusSuccess }} />
-                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{summary.auditBroken ? report.bridgeHealth.audit : t("doctor.audit.chainOk")}</Text>
+                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{summary.auditBroken ? localizeDoctorDetail(report.bridgeHealth.audit, getActiveLocale() === "en") : t("doctor.audit.chainOk")}</Text>
                     </View>
                     {report.auditTail.map((line, i) => (
                       <Text key={i} {...MONO_PROPS} style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontFamily: MONO_FONT, paddingVertical: 1 }} selectable>

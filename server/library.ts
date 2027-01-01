@@ -9,6 +9,7 @@ import path from "node:path";
 import { SAFE_ID } from "../shared/bot-schema.ts";
 import { ensureDir, readJson, writeJsonAtomic } from "./storage.ts";
 import { readRegularFileSafe } from "./file-guard.ts";
+import { bizError } from "../shared/biz-error.ts";
 
 const MAX_SKILL_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -172,7 +173,7 @@ export async function addSkill(
   return serialized(libraryDir, async () => {
   assertSkillId(input.id);
   const index = await readIndex(libraryDir);
-  if (index.some((e) => e.id === input.id)) throw new Error(`skill 已存在：${input.id}`);
+  if (index.some((e) => e.id === input.id)) throw bizError("E_SKILL_EXISTS", `skill 已存在：${input.id}`, { id: input.id });
   const description = (input.description ?? "").slice(0, 1024);
   const bodyPath = path.join("skills", input.id, "SKILL.md");
   const file = path.join(libraryDir, bodyPath);

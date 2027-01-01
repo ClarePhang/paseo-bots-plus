@@ -61,3 +61,15 @@ export function summarizeDoctor(input: {
     hasIssues: circuitWarnCount > 0 || bridgeWarnCount > 0 || auditBroken || flagUnmetCount > 0 || daemonExposureWarn,
   };
 }
+
+/** 展示层本地化：服务端 bridgeHealth/audit 诊断明细在英文界面下转英文；status 分类仍以原值判定（先判后译）。 */
+export function localizeDoctorDetail(value: string, isEnglish: boolean): string {
+  if (!isEnglish) return value;
+  const audit = /哈希链第\s*(\d+)\s*行损坏/.exec(value);
+  if (audit) return `Audit hash chain is broken at line ${audit[1]}`;
+  if (value === BRIDGE_OFF_SENTINEL) return "Not enabled";
+  const stale = /stale（(\d+)h 未更新/.exec(value);
+  if (stale) return `Contract file stale (${stale[1]}h since last update; peer may not be consuming or writing)`;
+  if (value.includes("missing（")) return "Contract file missing (peer plugin bridge has not run)";
+  return value;
+}

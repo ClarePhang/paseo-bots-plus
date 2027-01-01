@@ -1477,3 +1477,13 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：新增 `library.skills.import`（46→47 RPC，LD-4 全集行、README/OVERVIEW 计数与网络披露同步；paseo-im 双 tsconfig 0 错）。`server/skill-import.ts` 严格 URL 白名单（github/skills.sh https）+ 加固 git 浅拉（空 gitconfig/hooks、禁 credential helper/ext/file 协议、超时、finally 删临时目录）+ realpath 包含校验 + O_NOFOLLOW 有界读 + 自写 frontmatter 解析（服务端不引 `yaml`）。导入走 `addSkill(origin:"import")` → pending 未评审草稿 + scanHits，须 review+enable 才注入；重复跳过、审计双行。UI 在技能库加 outline「从 URL 导入」次按钮与默认折叠卡。
 - 边界与踩坑：单文件 SKILL.md 导入不含附带脚本资源（已在 UI/OVERVIEW 明示）；`parseSkillSource` 的 `blob/.../SKILL.md` 路径会去掉文件名取目录；placeholder 不能含中文（check-i18n 未翻译文案门禁），格式示例放 hint。
 - 验证：581 tests（+6）、本仓+paseo-im 双 typecheck、i18n 812 键、LD-1..5（LD-4 47 RPC）、脱敏 0；真实 git 拉取 skills.sh/anthropics/skills/pdf 到临时目录实测成功（未落用户库）；reload running；无头只读 UI 冒烟通过（pageerror=0，截图 `plugin-data/bots-plus/ui-review-c2/`）。
+
+## 服务端 i18n 精选子集（2027-01-01）
+- 落地：25 个高频业务报错码（bot/team 不存在与重复、归档拒改/拒启、乐观锁冲突、flag 门关闭、entry 不存在、MCP 秘密配置/白名单、记忆 CAS/文件名、F06-F19-F26-F34-F04-F11-F12 门）经 `bizError` 在消息尾部附 `[BPE:CODE:params]` 标记；中文原文前缀保留（存量测试与 isRevisionConflict 指纹不受影响），客户端 `errorText` 统一调 `localizeServer lon` → `localizeServerError`（zh 剥回原中文，en 查 `t("srvErr.*")` 模板插值，未知码 fail-open）。Doctor `localizeDoctorDetail` 在展示层翻译 stale/missing/审计损坏文本。词典 +25 键（837 键），RPC 契约不变（47 法）。
+- 设计取舍：宿主 RPC 跨进程只传 `error.message`（自定义字段丢失，已核实 daemon 源码），故用编码后缀而非 Error 自定义属性；通知文案不纳入精选子集（OS 弹窗/IM 代收买人语言上下文不统一）；`stopReason`/审计字段不本地化以免破坏存储态解析。
+- 踩坑：注释里写示例字面 `t("...")` 会被 `check- i18n.mjs` 正则误扫为缺失键——注释避免写带引号的 t("...") 示例。
+- 验证：typecheck 双配置 0、585 tests、i18n 837 键、LD-1..5 PASS（47 RPC）、ss-redaction 0；生产 reload running。
+
+## 服务端 i18n 精选子集（2027-01-01）
+- 落地：25 个高频业务错误码以 `bizError` 在消息尾附 `[BPE:CODE:params]` 标记，中文原文前缀保留（测试正则与客户端 `isRevisionConflict` 指纹均不破）；客户端 `errorText` 汇聚调 `localizeServerError`（zh 剥回原中文，en 按 `srvErr.*` 模板插值，未知码 fail-open）。Doctor `localizeDoctorDetail` 展示层英化 stale/missing/哈希链损坏。词典 837 键（+25）；RPC 47 不变。通知文案与 stopReason/审计持久字段不做（前者无接收者语言上下文，后者改动破坏字符串判定）。顺带把 rc.3 后误回填进 `[0.1.0-rc.3]` 的 4 条 changelog 条目移回新 `Unreleased` 段。
+- 踩坑：注释里写示例 `t("...")` 字面会被 check-i18n 正则扫成缺失键；批量 python 替换断言/导入路径不要留占位字符串，先 assert 后写盘再跑 tsc。

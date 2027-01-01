@@ -15,6 +15,7 @@ import { getBot } from "../registry.ts";
 import { listJournalSummaries, listMemoryFiles, memoryPaths, memorySha256, readMemoryFile, undoLast, undoMemoryEntry, writeMemoryFile } from "../memory.ts";
 import { appendChatLog, deleteChatLog, listChatLogDays, readChatLog } from "../logs.ts";
 import type { RpcHandlerDeps } from "./context.ts";
+import { bizError } from "../../shared/biz-error.ts";
 
 export function registerMemoryRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
   const { hostFlags, registryDir, dataRoot, auditMutation } = deps;
@@ -23,9 +24,9 @@ export function registerMemoryRpc(server: PluginServerContext, deps: RpcHandlerD
   const memoryGate = async (botId: string) => {
     const host = await hostFlags();
     const row = await getBot(registryDir, botId, host);
-    if (!row) throw new Error(`bot 不存在：${botId}`);
+    if (!row) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${botId}`, { id: botId });
     const f04 = computeFlags(row.bot.flags, host).find((f) => f.id === "F04")?.effective ?? true;
-    if (!f04) throw new Error("F04 未启用：记忆面 fail-closed（开启后重试）");
+    if (!f04) throw bizError("E_F04_OFF", "F04 未启用：记忆面 fail-closed（开启后重试）");
     return memoryPaths(botId, dataRoot);
   };
   server.handle(memoryListRpc, async ({ botId }) => {

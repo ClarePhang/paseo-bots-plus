@@ -6,6 +6,7 @@ import { computeFlags, type FlagState } from "./flag-engine.ts";
 import { nowIso } from "./time.ts";
 import { readJson, writeJsonAtomic } from "./storage.ts";
 import { assertSafeId } from "./paths.ts";
+import { bizError } from "../shared/biz-error.ts";
 
 export class RevisionConflictError extends Error {
   readonly botId: string;
@@ -13,7 +14,7 @@ export class RevisionConflictError extends Error {
   readonly actual: number;
 
   constructor(botId: string, expected: number, actual: number) {
-    super(`bots.update 乐观锁冲突：bot=${botId} expected=${expected} actual=${actual}`);
+    super(bizError("E_BOT_REVISION_CONFLICT", `bots.update 乐观锁冲突：bot=${botId} expected=${expected} actual=${actual}`, { id: botId, expected: String(expected), actual: String(actual) }).message);
     this.botId = botId;
     this.expected = expected;
     this.actual = actual;
@@ -85,7 +86,7 @@ export async function createBot(registryDir: string, input: Omit<Bot, "revision"
   if (status.kind === "corrupt") {
     throw new Error(`registry 文件存在但不可解析（${input.id}.json）——请先修复/备份后再创建，拒绝静默覆盖`);
   }
-  if (status.kind === "ok") throw new Error(`bot 已存在：${input.id}`);
+  if (status.kind === "ok") throw bizError("E_BOT_EXISTS", `bot 已存在：${input.id}`, { id: input.id });
   const ts = nowIso();
   const bot = botSchemaWithIronLaws.parse({ ...input, revision: 0, createdAt: ts, updatedAt: ts });
   return writeBot(registryDir, bot);
@@ -102,11 +103,11 @@ export async function updateBot(
     throw new Error(`registry 文件损坏（${patch.id}.json），拒绝更新——请先修复`);
   }
   const current = status.kind === "ok" ? status.bot : null;
-  if (!current) throw new Error(`bot 不存在：${patch.id}`);
+  if (!current) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${patch.id}`, { id: patch.id });
   if (current.revision !== expectedRevision) {
     throw new RevisionConflictError(patch.id, expectedRevision, current.revision);
   }
-  if (current.archived) throw new Error(`bot 已归档，拒绝更新：${patch.id}`); // M5：归档后不可再改
+  if (current.archived) throw bizError("E_BOT_ARCHIVED_UPDATE", `bot 已归档，拒绝更新：${patch.id}`, { id: patch.id }); // M5：归档后不可再改
   // createdAt 建档后不可变（advisor 低危：patch spread 可覆盖——服务端字段在 merge 后强制回写）
   const merged = botSchemaWithIronLaws.parse({ ...current, ...patch, id: patch.id, revision: current.revision + 1, createdAt: current.createdAt, updatedAt: nowIso() });
   return writeBot(registryDir, merged);

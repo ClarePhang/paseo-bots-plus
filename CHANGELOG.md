@@ -2,13 +2,23 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本遵循语义化版本（预发布阶段）。
 
+## [Unreleased]
+
+### Added
+
+- **服务端精选错误与 Doctor 诊断双语化**：25 类高频业务报错（bot/团队不存在、归档拒绝、乐观锁冲突、功能开关门控、MCP 秘密配置与键白名单、记忆冲突/文件名等）在英文界面下显示为英文提示；Doctor 桥接过期/缺失与审计链损坏明细在英文界面下英文化（内部状态判定仍基于原值）。编码标记附在报错尾部、中文前缀保留，中文界面原样显示。
+
+- **协作者友好权限空态**：宿主对插件 RPC 默认仅 Owner 可调用；协作者账号打开 Bots+ 时不再满屏拒绝红字，各主界面改为友好的「需要 Owner 权限」说明卡（含处置指引与原始错误诊断行）。
+- **服务端领域拆分**：46 个 RPC handler 从单文件入口（约 1600 行）按领域迁至 `server/rpc/` 九模块（bots/teams/routines/flags/library/memory/dream/approvals/system），共享依赖显式化为 `RpcHandlerDeps` 契约；纯移动重构，契约与审计/调度不变量不变。
+- **技能来源 URL 导入（C2）**：技能库支持从 `github.com`（仓库根 / tree/blob 目录）与 `skills.sh` 链接导入 SKILL.md（新 RPC `library.skills.import`，总数 46→47）；仅 https 白名单与加固浅克隆（隔离临时目录、禁凭据提示/钩子/ext 协议），导入即 `pending` 待评审草稿（带注入扫描结果、重复跳过），须评审并启用才生效。
+- **可重复隔离 E2E 回归集**：`npm run e2e`（不进默认测试与 CI）——daemon 层在独立 home + 随机端口从本仓目录真实安装并断言插件运行（任何机器可跑），浏览器层可选地对本机 daemon 做只读冒烟（弹窗清理、工作台渲染、权限门卡无误判、页面零 JS 错误），历次无头验收踩坑规则全部内置。
+
 ## [0.1.0-rc.3] - 2027-01-01
 
 > 预发布版本（pre-release）：面向早期试用与反馈，API 与配置格式在 0.1.0 正式版前仍可能调整。
 
 ### Added
 
-- **协作者友好权限空态**：宿主对插件 RPC 默认仅 Owner 可调用；协作者账号打开 Bots+ 时不再满屏拒绝红字，各主界面改为友好的「需要 Owner 权限」说明卡（含处置指引与原始错误诊断行）。
 - **界面语言设置**：内置简体中文与英文，默认跟随 Paseo 应用语言（未支持的宿主语言回落英文），可在 Bots+ 设置 → 常规中按设备固定语言并立即生效；订阅宿主语言变更并重挂载界面子树。
 - **双栏工作台与设置中心**：宽屏左侧 300px 可折叠 bot 列表列（搜索、概览/团队切换、行内固定/预设/归档菜单、例行异常计数）+ 右栏概览/内嵌详情/团队视图，窄屏回退单栏；设置中心收敛为单入口并改为五项左竖导航（常规 / Flags / 技能与 MCP 库 / 预设 / 上游兼容导入导出），用量评审收纳为 Flags 底部默认折叠卡。
 - **Bot 详情两级设置导航**：分区行卡片列表 → 二级详情页，一次只挂载当前分区内容；支持按 `params.section` 直达分区。
@@ -21,9 +31,6 @@
 - **例行独立会话投递模式（fresh-per-run）**：例行新增 `deliveryMode`（默认 `reuse` 兼容旧行为；`fresh` 每次运行创建带归属标签的独立例行会话，终态自动归档且失败不回落共享聊天；`runs.tail` 的聊天链接指向本次会话）。
 - **例行成功可选的 Paseo 原生通知**：例行新增 `notifyOnSuccess` 开关（默认关）；开启后成功终态发送一条 Paseo 通知（标题含 bot/例行名，正文为脱敏折叠的最后回复摘要，空摘要用兜底文案，key 按 runId 去重，点击直达 bot 详情例行分区）；失败/取消不发成功通知，通知异常不影响 run 终态。
 - **Provider 模型目录 compactSnapshot 兼容**：宿主仅返回紧凑形态快照时按 `thinkingSets` 展开模型目录，完整与紧凑并存时保留完整 `entries`。
-- **服务端领域拆分**：46 个 RPC handler 从单文件入口（约 1600 行）按领域迁至 `server/rpc/` 九模块（bots/teams/routines/flags/library/memory/dream/approvals/system），共享依赖显式化为 `RpcHandlerDeps` 契约；纯移动重构，契约与审计/调度不变量不变。
-- **技能来源 URL 导入（C2）**：技能库支持从 `github.com`（仓库根 / tree/blob 目录）与 `skills.sh` 链接导入 SKILL.md（新 RPC `library.skills.import`，总数 46→47）；仅 https 白名单与加固浅克隆（隔离临时目录、禁凭据提示/钩子/ext 协议），导入即 `pending` 待评审草稿（带注入扫描结果、重复跳过），须评审并启用才生效。
-- **可重复隔离 E2E 回归集**：`npm run e2e`（不进默认测试与 CI）——daemon 层在独立 home + 随机端口从本仓目录真实安装并断言插件运行（任何机器可跑），浏览器层可选地对本机 daemon 做只读冒烟（弹窗清理、工作台渲染、权限门卡无误判、页面零 JS 错误），历次无头验收踩坑规则全部内置。
 - **开源门面与自动化**：GitHub Actions CI 双 job（typecheck/测试/i18n/设计门禁/脱敏 + manifest 契约）；双语宣传图接入 manifest `media`；完整中文 README 与文档导航归档。
 
 ### Changed

@@ -4,6 +4,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { approvalsDecideRpc, approvalsPendingRpc, approvalsProposeRpc } from "../../shared/contracts.ts";
 import { decideAndApplyApproval } from "../approval-coordinator.ts";
 import type { RpcHandlerDeps } from "./context.ts";
+import { bizError } from "../../shared/biz-error.ts";
 
 export function registerApprovalsRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
   const { approvals, applyMemoryForCard, usageWrite } = deps;
@@ -25,13 +26,13 @@ export function registerApprovalsRpc(server: PluginServerContext, deps: RpcHandl
     };
   });
   server.handle(approvalsProposeRpc, async ({ botId, kind, title, body }) => {
-    if (!(await deps.f08On())) throw new Error("F08 未启用：提案卡面 fail-closed（开启后重试）");
+    if (!(await deps.f08On())) throw bizError("E_F08_OFF", "F08 未启用：提案卡面 fail-closed（开启后重试）");
     const card = await approvals.propose({ botId, kind, title, body });
     return { cardId: card.cardId, createdAt: card.createdAt };
   });
 
   server.handle(approvalsDecideRpc, async ({ cardId, approve, note }) => {
-    if (!(await deps.f08On())) throw new Error("F08 未启用：提案卡面 fail-closed（开启后重试）");
+    if (!(await deps.f08On())) throw bizError("E_F08_OFF", "F08 未启用：提案卡面 fail-closed（开启后重试）");
     const result = await decideAndApplyApproval({ approvals, applyMemory: applyMemoryForCard }, { cardId, approve, note });
     await usageWrite({ flag: "F08", botId: "__approvals__", event: "metric", outcome: result.applyState === "failed" ? "fail" : result.status === "applied" ? "ok" : "fail", value: { cardId, approve, status: result.status, applyState: result.applyState, applyReason: result.applyReason } });
     return result;

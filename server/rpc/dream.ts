@@ -15,6 +15,7 @@ import { sharedConnection } from "../daemon-client.ts";
 import { workspaceDir } from "../paths.ts";
 import { appendAudit } from "../audit.ts";
 import type { RpcHandlerDeps } from "./context.ts";
+import { bizError } from "../../shared/biz-error.ts";
 
 export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
   const { hostFlags, registryDir, dataRoot, auditDir, runsDir, usageDir, auditMutation, usageWrite, approvals } = deps;
@@ -27,7 +28,7 @@ export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDe
   };
   const dreamDepsFor = async (botId: string): Promise<DreamDeps> => {
     const row = await getBot(registryDir, botId, {});
-    if (!row) throw new Error(`bot 不存在：${botId}`);
+    if (!row) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${botId}`, { id: botId });
     const conn = await sharedConnection();
     return {
       botId,
@@ -39,11 +40,11 @@ export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDe
     };
   };
   server.handle(dreamRunRpc, async ({ botId }) => {
-    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    if (!(await f26On(botId))) throw bizError("E_F26_OFF", "F26 未启用（dream 默认关，手动开验证）");
     return runDream(await dreamDepsFor(botId));
   });
   server.handle(dreamApplyRpc, async ({ botId, cardId }) => {
-    if (!(await f26On(botId))) throw new Error("F26 未启用（dream 默认关，手动开验证）");
+    if (!(await f26On(botId))) throw bizError("E_F26_OFF", "F26 未启用（dream 默认关，手动开验证）");
     // M5（11-19 全量审查 P2-3）：applyDream 执行 MEMORY.md 重写+归档搬移（真实破坏性写）——
     // intent 先于动作入审计链（哈希链与 teams/flags 同构；result 由 usage F15 run 面另记）。
     await appendAudit(auditDir, { ts: new Date().toISOString(), actor: "dream", action: "dream.apply", payload: { botId, cardId } });
@@ -56,11 +57,11 @@ export function registerDreamRpc(server: PluginServerContext, deps: RpcHandlerDe
   server.handle(nightmareRunRpc, async ({ botId }) => {
     const host = await hostFlags();
     const row = await getBot(registryDir, botId, host);
-    if (!row) throw new Error(`bot 不存在：${botId}`);
+    if (!row) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${botId}`, { id: botId });
     const f34 = computeFlags(row.bot.flags, host).find((f) => f.id === "F34")?.effective ?? false;
-    if (!f34) throw new Error("F34 未启用：nightmare 复盘 fail-closed（开启后重试）");
+    if (!f34) throw bizError("E_F34_OFF", "F34 未启用：nightmare 复盘 fail-closed（开启后重试）");
     const model = row.bot.dreamModel ?? row.bot.model;
-    if (!model) throw new Error(`bot ${botId} 缺少模型，无法复盘`);
+    if (!model) throw bizError("E_NIGHTMARE_NO_MODEL", `bot ${botId} 缺少模型，无法复盘`, { id: botId });
     const conn = await sharedConnection();
     const modelPort = daemonDreamModel(conn, { provider: row.bot.provider, model, cwd: (await import("../paths.ts")).workspaceDir(botId) });
     const pitfallDir = path.join(memoryPaths(botId, dataRoot).workspaceDir, "memory", "pitfalls");

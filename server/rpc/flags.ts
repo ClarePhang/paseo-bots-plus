@@ -7,6 +7,7 @@ import { computeFlags } from "../flag-engine.ts";
 import { loadHostFlags, saveHostFlag } from "../host-flags.ts";
 import { getBot, updateBot } from "../registry.ts";
 import type { RpcHandlerDeps } from "./context.ts";
+import { bizError } from "../../shared/biz-error.ts";
 
 export function registerFlagsRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
   const { hostFlags, registryDir, hostFlagsFile, auditMutation, usageWrite } = deps;
@@ -27,10 +28,10 @@ export function registerFlagsRpc(server: PluginServerContext, deps: RpcHandlerDe
   });
 
   server.handle(flagsSetRpc, async ({ scope, botId, id, value }) => {
-    if (!FLAG_BY_ID.has(id)) throw new Error(`未知 flag：${id}`);
+    if (!FLAG_BY_ID.has(id)) throw bizError("E_FLAG_UNKNOWN", `未知 flag：${id}`, { id });
     // M2（2026-11-30 全量审查）：F11 锁死——审计先于动作是铁律 5，允许显式 off 等于给绕过面留门
     // （flags.md off 语义改为"不允许关闭"；value=null 清覆盖回落默认 on 仍允许）。
-    if (id === "F11" && value === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
+    if (id === "F11" && value === false) throw bizError("E_F11_FORCE_OFF", "F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
     const previous = scope === "host"
       ? (await loadHostFlags(hostFlagsFile))[id] ?? null
       : (await getBot(registryDir, botId ?? "", {}))?.bot.flags[id] ?? null;

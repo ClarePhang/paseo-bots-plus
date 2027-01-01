@@ -7,6 +7,7 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Alert, Platform } from "react-native";
+import { localizeServerError } from "../srv-error-i18n.ts";
 
 export type Colors = PluginScreenProps["theme"]["colors"];
 
@@ -59,11 +60,11 @@ function parseColor(color: string): Rgba | null {
 /** A thrown error as one readable line: without Paseo's RPC wrapper ("Request failed: … requestType=… code=…") or a trailing period. */
 export function errorText(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  return raw
+  const stripped = raw
     .replace(/^Request failed:\s*/, "")
     .replace(/\s+requestType=\S+(\s+code=\S+)?\s*$/, "")
-    .trim()
-    .replace(/\.$/, "");
+    .trim();
+  return localizeServerError(stripped).trim().replace(/\.$/, "");
 }
 
 /** Blend two colours (`weight` of `a`); returns `a` when either can't be parsed. */

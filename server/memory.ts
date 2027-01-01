@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ensureDir, readJson, writeJsonAtomic } from "./storage.ts";
 import { nowIso } from "./time.ts";
+import { bizError } from "../shared/biz-error.ts";
 
 /** MEMORY.md 行数哨兵（dream-skill 策略：索引 ≤200 行）。 */
 export const MAX_INDEX_LINES = 200;
@@ -222,7 +223,7 @@ export async function touchRefs(mp: MemoryPaths, keys: string[], now: Date): Pro
 export function resolveMemoryFile(mp: MemoryPaths, name: string): string {
   if (name === "MEMORY.md") return memoryIndexFile(mp);
   const match = /^topics\/([A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md)$/.exec(name);
-  if (!match) throw new Error(`非法记忆文件名：${name}`);
+  if (!match) throw bizError("E_MEMORY_NAME_INVALID", `非法记忆文件名：${name}`, { name });
   return path.join(mp.workspaceDir, MEMORY_DIR, "topics", match[1]);
 }
 
@@ -381,7 +382,7 @@ export async function writeMemoryFile(mp: MemoryPaths, name: string, text: strin
   return serialized(mp, async () => {
     const before = await fs.readFile(file, "utf8").catch(() => "");
     if (opts?.expectedSha256 !== undefined && sha256Hex(before) !== opts.expectedSha256) {
-      throw new Error("记忆文件已被其他操作修改（revision 不符）——未写入，请刷新查看后重试");
+      throw bizError("E_MEMORY_CAS_CONFLICT", "记忆文件已被其他操作修改（revision 不符）——未写入，请刷新查看后重试");
     }
     await appendJournalUnlocked(mp, {
       ts: nowIso(),

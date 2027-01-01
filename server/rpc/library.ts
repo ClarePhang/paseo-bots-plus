@@ -23,9 +23,10 @@ import { listBots } from "../registry.ts";
 import { appendAudit } from "../audit.ts";
 import { fetchSkillSource } from "../skill-import.ts";
 import type { RpcHandlerDeps } from "./context.ts";
+import { bizError } from "../../shared/biz-error.ts";
 
 const requireFlag = (on: boolean, id: string) => {
-  if (!on) throw new Error(`${id} 未启用：library 面 fail-closed（开启后重试）`);
+  if (!on) throw bizError("E_LIB_FLAG_OFF", `${id} 未启用：library 面 fail-closed（开启后重试）`, { flag: id });
 };
 
 export function registerLibraryRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
@@ -52,7 +53,7 @@ export function registerLibraryRpc(server: PluginServerContext, deps: RpcHandler
       if (enabled) await enableSkill(libraryDir, id);
       else await disableSkill(libraryDir, id);
       const skill = (await listSkills(libraryDir)).find((e) => e.id === id);
-      if (!skill) throw new Error(`skill 不存在：${id}`);
+      if (!skill) throw bizError("E_SKILL_NOT_FOUND", `skill 不存在：${id}`, { id });
       return { skill };
     });
   });
@@ -134,12 +135,12 @@ export function registerLibraryRpc(server: PluginServerContext, deps: RpcHandler
   server.handle(libraryMcpProbeRpc, async ({ id }) => {
     requireFlag(await deps.f13On(), "F13");
     const entry = (await listMcp(libraryDir)).find((srv) => srv.id === id);
-    if (!entry) throw new Error(`MCP 不存在：${id}`);
+    if (!entry) throw bizError("E_MCP_NOT_FOUND", `MCP 不存在：${id}`, { id });
     const doc = await mcpSecrets.get(id);
     const missingEnv = entry.envKeys.filter((k) => !doc.env[k]);
     const missingHdr = (entry.headerKeys ?? []).filter((k) => !doc.headers[k]);
     if (missingEnv.length > 0 || missingHdr.length > 0) {
-      throw new Error(`秘密值未配置齐（缺 env: ${missingEnv.join(",") || "无"}；header: ${missingHdr.join(",") || "无"}）——请先在「密钥」中填写`);
+      throw bizError("E_MCP_SECRET_INCOMPLETE", `秘密值未配置齐（缺 env: ${missingEnv.join(",") || "无"}；header: ${missingHdr.join(",") || "无"}）——请先在「密钥」中填写`, { env: missingEnv.join(",") || "-", hdr: missingHdr.join(",") || "-" });
     }
     const env = Object.fromEntries(entry.envKeys.map((k) => [k, doc.env[k]]));
     const headers = Object.fromEntries((entry.headerKeys ?? []).map((k) => [k, doc.headers[k]]));
@@ -177,11 +178,11 @@ export function registerLibraryRpc(server: PluginServerContext, deps: RpcHandler
       { id, envKeys: Object.keys(env ?? {}).sort(), headerKeys: Object.keys(headers ?? {}).sort() },
       async () => {
         const entry = (await listMcp(libraryDir)).find((srv) => srv.id === id);
-        if (!entry) throw new Error(`MCP 不存在：${id}`);
+        if (!entry) throw bizError("E_MCP_NOT_FOUND", `MCP 不存在：${id}`, { id });
         const badEnv = Object.keys(env ?? {}).filter((k) => !entry.envKeys.includes(k));
         const badHdr = Object.keys(headers ?? {}).filter((k) => !(entry.headerKeys ?? []).includes(k));
         if (badEnv.length > 0 || badHdr.length > 0) {
-          throw new Error(`密钥键不在条目白名单（envKeys/headerKeys）内，已拒绝：${[...badEnv, ...badHdr].join(", ")}`);
+          throw bizError("E_MCP_SECRET_KEY_DENIED", `密钥键不在条目白名单（envKeys/headerKeys）内，已拒绝：${[...badEnv, ...badHdr].join(", ")}`, { keys: [...badEnv, ...badHdr].join(", ") });
         }
         const saved = await mcpSecrets.set(id, { ...(env !== undefined ? { env } : {}), ...(headers !== undefined ? { headers } : {}) });
         return { ok: true as const, configured: configuredSecretKeys(entry, saved) };

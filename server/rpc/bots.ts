@@ -18,6 +18,7 @@ import { captureBotSnapshot } from "../history.ts";
 import { assertModeIdSafe, assertProviderOptionsSafe } from "../policy-gate.ts";
 import { sendPrompt } from "../executor.ts";
 import type { RpcHandlerDeps } from "./context.ts";
+import { bizError } from "../../shared/biz-error.ts";
 
 export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDeps): void {
   const { hostFlags, registryDir, dataRoot, auditMutation, usageWrite, auditClampRejected, auditDir } = deps;
@@ -45,7 +46,7 @@ export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDep
   server.handle(botsGetRpc, async ({ id }) => {
     const host = await hostFlags();
     const row = await getBot(registryDir, id, host);
-    if (!row) throw new Error(`bot 不存在：${id}`);
+    if (!row) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${id}`, { id });
     return {
       bot: row.bot,
       effectiveFlags: Object.fromEntries(row.flags.map((f) => [f.id, f.effective])),
@@ -60,7 +61,7 @@ export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDep
     delete (input as Record<string, unknown>).routineChatId;
     const f10 = computeFlags(input.flags ?? {}, host).find((f) => f.id === "F10")?.effective ?? true;
     // review 复核①：F11 锁死同样约束 bots.create 的 flags 载荷（仅拦显式 false；历史存储值不在此拦）。
-    if ((input.flags ?? {})["F11"] === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
+    if ((input.flags ?? {})["F11"] === false) throw bizError("E_F11_FORCE_OFF", "F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
     const poCheck = assertProviderOptionsSafe(input.provider, input.providerOptions, f10);
     if (poCheck.strippedKeys.length > 0) {
       await auditClampRejected({ botId: input.id, key: "providerOptions", valueKind: poCheck.strippedKeys.join(","), provider: input.provider });
@@ -95,7 +96,7 @@ export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDep
   server.handle(botsUpdateRpc, async ({ bot: patch, expectedRevision }, context) => {
     const host = await hostFlags();
     const current = await getBot(registryDir, patch.id, {});
-    if (!current) throw new Error(`bot 不存在：${patch.id}`);
+    if (!current) throw bizError("E_BOT_NOT_FOUND", `bot 不存在：${patch.id}`, { id: patch.id });
     // server-owned 字段不接受客户端写入（provision 管辖）
     delete (patch as Record<string, unknown>).workspaceId;
     delete (patch as Record<string, unknown>).primaryChatId;
@@ -103,7 +104,7 @@ export function registerBotsRpc(server: PluginServerContext, deps: RpcHandlerDep
     const mergedFlags = { ...current.bot.flags, ...(patch.flags ?? {}) };
     // review 复核①：F11 锁死同样约束 bots.update 的 flags patch（仅拦 patch 显式引入的 false；
     // 历史存储值不拦——否则会让遗留 bot 的所有编辑失败）。
-    if (patch.flags && patch.flags["F11"] === false) throw new Error("F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
+    if (patch.flags && patch.flags["F11"] === false) throw bizError("E_F11_FORCE_OFF", "F11 审计为铁律（先于动作+哈希链），不允许显式关闭");
     const f10 = computeFlags(mergedFlags, host).find((f) => f.id === "F10")?.effective ?? true;
     // M7（2026-11-30 全量审查）：provider 切换时 clamp 基准必须是目标 provider——用旧 provider 校验
     // 会错误拒绝合法配置（omp→codex 带 approval_policy），也可能放过对旧 provider 危险的值。
