@@ -1487,3 +1487,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 ## 服务端 i18n 精选子集（2027-01-01）
 - 落地：25 个高频业务错误码以 `bizError` 在消息尾附 `[BPE:CODE:params]` 标记，中文原文前缀保留（测试正则与客户端 `isRevisionConflict` 指纹均不破）；客户端 `errorText` 汇聚调 `localizeServerError`（zh 剥回原中文，en 按 `srvErr.*` 模板插值，未知码 fail-open）。Doctor `localizeDoctorDetail` 展示层英化 stale/missing/哈希链损坏。词典 837 键（+25）；RPC 47 不变。通知文案与 stopReason/审计持久字段不做（前者无接收者语言上下文，后者改动破坏字符串判定）。顺带把 rc.3 后误回填进 `[0.1.0-rc.3]` 的 4 条 changelog 条目移回新 `Unreleased` 段。
 - 踩坑：注释里写示例 `t("...")` 字面会被 check-i18n 正则扫成缺失键；批量 python 替换断言/导入路径不要留占位字符串，先 assert 后写盘再跑 tsc。
+
+## C2 多文件技能资源跟随与评审（2027-01-01）
+- 落地：技能库从「单文件 SKILL.md」升级为「SKILL.md + 目录内脚本/文档资源」全量入评审门（`skills/<id>/files/` 存储；`resources` 清单 sha + `reviewedResourcesSha` 评审基线；review/enable/materialize/listSkillsDetailed 四处同口径字节级核验；物化 `.bots-plus.json` 支持资源哈希清单，清理只删哈希未变的自写文件并自底向上清 rmdir）。导入采集排除隐藏文件/symlink/node_modules，限 24 文件/单 256KB/总 2MB。单测抓到并修复 `listSkillsDetailed` 只比清单 sha 不比磁盘字节的假阳性 reviewCurrent。
+- 踩坑：汇总 `library.json` 与单条 `meta.json` 双写——测试篡改清单只改 meta.json 不触发 listSkills 路径；测试要改真实读源（本例两者都改）。非 UTF-8 二进制资源哈希必须直接 sha Buffer（不可 toString("utf8") 再 hash）。
+- 验证：589 tests（+4）、paseo-im 双 tsc 0（skillEntrySchema 加 default 字段）、i18n 837 键、LD-4 47 RPC、脱敏 0；reload running；真实拉取 anthropics/skills/pdf 带 11 个附属文件（仅临时目录）。

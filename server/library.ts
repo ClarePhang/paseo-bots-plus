@@ -27,6 +27,10 @@ export interface SkillEntry {
   /** 评审门：导入/learn 产出默认 null，review 一致后才可 enable。 */
   reviewedSha: string | null;
   reviewedDescriptionSha: string | null;
+  /** C2 多文件资源：相对 files/ 根的路径 + 内容 sha（不含 SKILL.md）；无资源为 []。 */
+  resources: Array<{ path: string; sha256: string }>;
+  /** 资源清单整体哈希的评审基线（改动任一资源文件即失配）。 */
+  reviewedResourcesSha: string | null;
   enabled: boolean;
   origin: SkillOrigin;
   /** 自然语言注入扫描命中（模式 id；仅告警，评审面展示）。 */
@@ -51,11 +55,14 @@ function metaFile(libraryDir: string, id: string) {
 
 /** 旧条目（接线前手工试验数据）补齐默认字段，避免 RPC 输出校验失败。 */
 function normalizeEntry(entry: SkillEntry): SkillEntry {
+  const resources = Array.isArray(entry.resources) ? entry.resources : [];
   return {
     ...entry,
     description: entry.description ?? "",
     descriptionSha: entry.descriptionSha ?? "",
     reviewedDescriptionSha: entry.reviewedDescriptionSha ?? null,
+    resources,
+    reviewedResourcesSha: entry.reviewedResourcesSha ?? (resources.length === 0 ? resourceManifestSha(resources) : null),
     origin: entry.origin ?? "manual",
     scanHits: entry.scanHits ?? [],
     bodyPath: entry.bodyPath ?? path.join("skills", entry.id, "SKILL.md"),
@@ -112,6 +119,52 @@ export function hashText(text: string): string {
   return crypto.createHash("sha256").update(text).digest("hex");
 }
 
+/** 资源相对路径安全校验（posix 形态、禁绝对路径/.. 段/反斜杠/隐藏段，不与 SKILL.md/meta.json 同名）。 */
+function isInsideRoot(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+export function isSafeResourcePath(rel: string): boolean {
+  if (typeof rel !== "string" || !rel || rel.length > 200) return false;
+  if (rel.startsWith("/") || rel.includes("\\") || /^[A-Za-z]:/.test(rel)) return false;
+  const segs = rel.split("/");
+  return segs.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !seg.startsWith("."));
+}
+
+function resourceManifestSha(resources: Array<{ path: string; sha256: string }>): string {
+  const canon = [...resources]
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map((r) => `${r.path}:${r.sha256}`)
+    .join("\n");
+  return hashText(canon);
+}
+
+export const MAX_SKILL_RESOURCES = 24;
+export const MAX_SKILL_RESOURCE_BYTES = 512 * 1024;
+
+function resourceFilesDir(libraryDir: string, id: string): string {
+  return path.join(libraryDir, "skills", id, "files");
+}
+
+/** 资源清单 sha 是否等于评审基线（新资源在评审前 reviewedResourcesSha=null，即使为空也须先 review）。 */
+function resourceReviewMatches(entry: SkillEntry): boolean {
+  return entry.reviewedResourcesSha !== null && entry.reviewedResourcesSha === resourceManifestSha(entry.resources);
+}
+
+/** 读取并校验磁盘上的资源字节与登记 sha 一致（O_NOFOLLOW，无跟随符号链接）。 */
+async function readVerifiedResource(libraryDir: string, entry: SkillEntry, r: { path: string; sha256: string }): Promise<Buffer | null> {
+  if (!isSafeResourcePath(r.path)) return null;
+  try {
+    const buf = await readRegularFileSafe(path.join(resourceFilesDir(libraryDir, entry.id), r.path), MAX_SKILL_RESOURCE_BYTES);
+    if (!buf) return null;
+    const sha = crypto.createHash("sha256").update(buf).digest("hex");
+    return sha === r.sha256 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
 /** SKILL.md 组装：frontmatter 只放规范必填的 name/description，正文原样。 */
 export function composeSkillMd(id: string, description: string, body: string): string {
   const desc = description.replaceAll("\n", " ").trim();
@@ -154,9 +207,16 @@ export async function listSkillsDetailed(libraryDir: string): Promise<Array<Skil
       if (!raw) { out.push({ ...entry, body: "", reviewCurrent: false }); continue; }
       const body = raw.toString("utf8");
       const fileSha = crypto.createHash("sha256").update(raw).digest("hex");
+      let resourcesOk = entry.reviewedResourcesSha !== null && entry.reviewedResourcesSha === resourceManifestSha(entry.resources);
+      if (resourcesOk) {
+        for (const r of entry.resources) {
+          if (!(await readVerifiedResource(libraryDir, entry, r))) { resourcesOk = false; break; }
+        }
+      }
       const reviewCurrent = entry.reviewedSha !== null
         && entry.reviewedSha === fileSha
-        && entry.reviewedDescriptionSha === hashText(entry.description);
+        && entry.reviewedDescriptionSha === hashText(entry.description)
+        && resourcesOk;
       out.push({ ...entry, body, reviewCurrent });
     } catch {
       out.push({ ...entry, body: "", reviewCurrent: false });
@@ -168,17 +228,35 @@ export async function listSkillsDetailed(libraryDir: string): Promise<Array<Skil
 /** addSkill：SKILL.md 落盘 + 双 sha + 注入扫描 + enabled=false（待评审）。 */
 export async function addSkill(
   libraryDir: string,
-  input: { id: string; title: string; description?: string; body: string; origin?: SkillOrigin },
+  input: { id: string; title: string; description?: string; body: string; origin?: SkillOrigin; resources?: Array<{ path: string; data: Buffer }> },
 ): Promise<SkillEntry> {
   return serialized(libraryDir, async () => {
   assertSkillId(input.id);
   const index = await readIndex(libraryDir);
   if (index.some((e) => e.id === input.id)) throw bizError("E_SKILL_EXISTS", `skill 已存在：${input.id}`, { id: input.id });
+  const rawResources = input.resources ?? [];
+  if (rawResources.length > MAX_SKILL_RESOURCES) throw new Error(`技能资源文件超过上限（${MAX_SKILL_RESOURCES}）`);
+  const resources: Array<{ path: string; sha256: string }> = [];
+  const seenRes = new Set<string>();
+  for (const r of rawResources) {
+    if (!isSafeResourcePath(r.path)) throw new Error(`非法技能资源路径：${r.path}`);
+    if (seenRes.has(r.path)) throw new Error(`技能资源路径重复：${r.path}`);
+    if (!Buffer.isBuffer(r.data) || r.data.byteLength > MAX_SKILL_RESOURCE_BYTES) throw new Error(`资源文件超过大小上限：${r.path}`);
+    seenRes.add(r.path);
+    resources.push({ path: r.path, sha256: crypto.createHash("sha256").update(r.data).digest("hex") });
+  }
   const description = (input.description ?? "").slice(0, 1024);
   const bodyPath = path.join("skills", input.id, "SKILL.md");
   const file = path.join(libraryDir, bodyPath);
   await ensureDir(path.dirname(file));
   await fs.writeFile(file, composeSkillMd(input.id, description, input.body), "utf8");
+  const resDir = resourceFilesDir(libraryDir, input.id);
+  for (const r of rawResources) {
+    const target = path.join(resDir, r.path);
+    if (!isInsideRoot(resDir, target)) throw new Error(`资源路径越界：${r.path}`);
+    await ensureDir(path.dirname(target));
+    await fs.writeFile(target, r.data);
+  }
   const entry: SkillEntry = {
     id: input.id,
     title: input.title,
@@ -187,6 +265,8 @@ export async function addSkill(
     descriptionSha: hashText(description),
     reviewedSha: null,
     reviewedDescriptionSha: null,
+    resources,
+    reviewedResourcesSha: null,
     enabled: false,
     origin: input.origin ?? "manual",
     scanHits: scanSkillText(`${description}\n${input.body}`),
@@ -209,7 +289,10 @@ export async function reviewSkill(
   if (current !== entry.sha256) {
     throw new Error(`评审门：内容与登记 sha 不一致（导入后被修改），需重新导入：${id}`);
   }
-  await writeEntry(libraryDir, { ...entry, reviewedSha: current, reviewedDescriptionSha: entry.descriptionSha });
+  for (const r of entry.resources) {
+    if (!(await readVerifiedResource(libraryDir, entry, r))) throw new Error(`评审门：资源文件被修改或缺失，需重新导入：${r.path}`);
+  }
+  await writeEntry(libraryDir, { ...entry, reviewedSha: current, reviewedDescriptionSha: entry.descriptionSha, reviewedResourcesSha: resourceManifestSha(entry.resources) });
   return { reviewedSha: current, reviewedDescriptionSha: entry.descriptionSha };
   });
 }
@@ -225,6 +308,10 @@ export async function enableSkill(libraryDir: string, id: string): Promise<void>
   // description 以当前 meta 值重算后对比评审基线：meta 被单独篡改即拒（内容 sha 覆盖 SKILL.md，双保险）
   if (entry.reviewedDescriptionSha === null || entry.reviewedDescriptionSha !== hashText(entry.description)) {
     throw new Error(`评审门：description 与评审基线不一致（rug-pull），需重新评审：${id}`);
+  }
+  if (!resourceReviewMatches(entry)) throw new Error(`评审门：资源清单与评审基线不一致，需重新评审：${id}`);
+  for (const r of entry.resources) {
+    if (!(await readVerifiedResource(libraryDir, entry, r))) throw new Error(`评审门：资源文件已变更，禁止启用：${r.path}`);
   }
   await writeEntry(libraryDir, { ...entry, enabled: true });
   });
@@ -258,7 +345,7 @@ export async function learnCapture(
  * （与宿主 `npx skills add` 同款目录约定）。安全语义：
  *  - 每次复制前**复验评审门**（内容 sha + description 基线）——防 enable 后篡改或手写 index 绕过；
  *  - id/bodyPath 双重校验，越界一律跳过（手写 library.json 不能把宿主任意文件拷进 bot）；
- *  - 清单 .bots-plus.json 记录本插件写入的 id→sha：失效条目只删"仍是我们写的那份"，用户改过则保留。 */
+ *  - 清单 .bots-plus.json 记录本插件写入的 id→sha（或新版 {sha,resources}）：失效条目只删"仍是我们写的那份"，用户改过则保留。 */
 export async function materializeSkills(
   libraryDir: string,
   workspaceDir: string,
@@ -266,8 +353,13 @@ export async function materializeSkills(
 ): Promise<{ copied: number; removed: number; skipped: string[] }> {
   const skillsRoot = path.join(workspaceDir, ".claude", "skills");
   const manifestPath = path.join(skillsRoot, ".bots-plus.json");
-  const previous = (await readJson<Record<string, string>>(manifestPath)) ?? {};
-  const next: Record<string, string> = {};
+  type PrevEntry = { sha: string; resources: Record<string, string> };
+  const rawPrev = (await readJson<Record<string, string | PrevEntry>>(manifestPath)) ?? {};
+  const previous: Record<string, PrevEntry> = {};
+  for (const [k, v] of Object.entries(rawPrev)) {
+    previous[k] = typeof v === "string" ? { sha: v, resources: {} } : (v && typeof v === "object" && typeof v.sha === "string" ? { sha: v.sha, resources: v.resources ?? {} } : { sha: "", resources: {} });
+  }
+  const next: Record<string, PrevEntry> = {};
   const skipped: string[] = [];
   let copied = 0;
   // onlyCleanup（F12 off 清理路径）：不复制、且先前无清单时不创建任何目录/文件
@@ -302,35 +394,91 @@ export async function materializeSkills(
       skipped.push(entry.id);
       continue;
     }
+    // 资源门控：先核评审基线再读字节——未评审/篡改/符号链接任一不满足整技能跳过（宁可少注入不带病注入）
+    if (!resourceReviewMatches(entry)) {
+      skipped.push(entry.id);
+      continue;
+    }
+    const resourceBytes: Array<{ path: string; data: Buffer }> = [];
+    let resOk = true;
+    for (const r of entry.resources) {
+      const buf = await readVerifiedResource(libraryDir, entry, r);
+      if (!buf) { resOk = false; break; }
+      resourceBytes.push({ path: r.path, data: buf });
+    }
+    if (!resOk) {
+      skipped.push(entry.id);
+      continue;
+    }
     const targetDir = path.join(skillsRoot, entry.id);
     await ensureDir(targetDir);
     await fs.writeFile(path.join(targetDir, "SKILL.md"), text, "utf8");
-    next[entry.id] = sha;
+    const writtenRes: Record<string, string> = {};
+    for (const rb of resourceBytes) {
+      const target = path.join(targetDir, rb.path);
+      if (!isInsideRoot(targetDir, target)) continue;
+      await ensureDir(path.dirname(target));
+      await fs.writeFile(target, rb.data);
+      writtenRes[rb.path] = crypto.createHash("sha256").update(rb.data).digest("hex");
+    }
+    next[entry.id] = { sha, resources: writtenRes };
     copied += 1;
   }
   // 撤掉上次写入但现已失效的副本（disable / 越界 / 评审失效）；用户改过的副本保留
   let removed = 0;
-  for (const [id, sha] of Object.entries(previous)) {
-    if (id in next) continue;
+  for (const [id, prev] of Object.entries(previous)) {
+    const targetDir = path.join(skillsRoot, id);
+    if (id in next) {
+      // 仍启用：清理已下线/不再登记的资源文件（只删与上次写入哈希一致的）
+      for (const [rp, rsha] of Object.entries(prev.resources)) {
+        if (rp in next[id]!.resources || !isSafeResourcePath(rp)) continue;
+        const rf = path.join(targetDir, rp);
+        if (!isInsideRoot(targetDir, rf)) continue;
+        try {
+          const b = await fs.readFile(rf);
+          if (crypto.createHash("sha256").update(b).digest("hex") === rsha) await fs.unlink(rf);
+        } catch { /* 不存在 */ }
+      }
+      continue;
+    }
     // 清单在 bot workspace 内（bot 可写）：删除前必须复验 id 形态与路径边界
     try {
       assertSkillId(id);
     } catch {
       continue;
     }
-    if (typeof sha !== "string") continue;
-    const file = path.join(skillsRoot, id, "SKILL.md");
+    // 先清理附属资源（哈希仍等于上次写入才删，用户改过的保留），再处理 SKILL.md
+    for (const [rp, rsha] of Object.entries(prev.resources)) {
+      if (!isSafeResourcePath(rp)) continue;
+      const rf = path.join(targetDir, rp);
+      if (!isInsideRoot(targetDir, rf)) continue;
+      try {
+        const b = await fs.readFile(rf);
+        if (crypto.createHash("sha256").update(b).digest("hex") === rsha) await fs.unlink(rf);
+      } catch { /* 不存在 */ }
+    }
+    const file = path.join(targetDir, "SKILL.md");
     const rel = path.relative(skillsRoot, file);
     if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
     try {
       const text = await fs.readFile(file, "utf8");
-      if (hashText(text) !== sha) continue;
-      await fs.unlink(file);
-      await fs.rmdir(path.join(skillsRoot, id)).catch(() => {});
-      removed += 1;
+      if (hashText(text) === prev.sha) {
+        await fs.unlink(file);
+        removed += 1;
+      }
     } catch {
-      // 已不存在：无需处理
+      // SKILL.md 已不存在：无需处理
     }
+    // 自底向上清理空目录（rmdir 仅删空目录，不会误删用户保留文件；非目录项跳过）
+    const pruneEmpty = async (dir: string): Promise<void> => {
+      try {
+        for (const ent of await fs.readdir(dir, { withFileTypes: true })) {
+          if (ent.isDirectory() && !ent.isSymbolicLink()) await pruneEmpty(path.join(dir, ent.name));
+        }
+        await fs.rmdir(dir).catch(() => {});
+      } catch { /* 目录已不存在 */ }
+    };
+    await pruneEmpty(targetDir);
   }
   await ensureDir(skillsRoot);
   await writeJsonAtomic(manifestPath, next);

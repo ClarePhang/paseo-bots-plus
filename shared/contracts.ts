@@ -421,6 +421,8 @@ export const skillEntrySchema = z.object({
   origin: skillOriginSchema,
   scanHits: z.array(z.string()),
   bodyPath: z.string(),
+  resources: z.array(z.object({ path: z.string(), sha256: z.string() })).default([]),
+  reviewedResourcesSha: z.string().nullable().default(null),
 });
 export type SkillEntryWire = z.output<typeof skillEntrySchema>;
 

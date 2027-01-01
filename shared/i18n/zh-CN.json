@@ -806,7 +806,7 @@
   "owner.gate.hint": "请联系 Owner 调整权限，或改用 Owner 账号打开 Bots+。",
   "library.import.toggle": "从 URL 导入",
   "library.import.source": "来源 URL",
-  "library.import.source.hint": "支持 GitHub 仓库/tree/blob 链接或 skills.sh/<owner>/<repo>/<name>。导入后为待评审草稿，须评审并启用才生效；仅导入 SKILL.md 正文，不附带脚本资源。",
+  "library.import.source.hint": "支持 GitHub 仓库/tree/blob 链接或 skills.sh/<owner>/<repo>/<name>。导入后为待评审草稿，连同目录内脚本/文档资源一起纳入评审，须评审并启用才生效（资源变更会导致评审失效）。",
   "library.import.action": "拉取并导入",
   "library.import.done": "已导入 {count} 个待评审技能（请逐条评审后启用）",
   "library.import.skipped": "跳过 {count} 项：{detail}",

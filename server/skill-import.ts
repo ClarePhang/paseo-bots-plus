@@ -24,6 +24,9 @@ const LINK_PART = /^[\w.-]+$/;
 export const IMPORT_MAX_SKILLS = 30;
 export const IMPORT_MAX_FILE_BYTES = 256 * 1024;
 export const IMPORT_MAX_DEPTH = 6;
+export const IMPORT_MAX_RESOURCE_FILES = 24;
+export const IMPORT_MAX_RESOURCE_BYTES = 256 * 1024;
+export const IMPORT_MAX_RESOURCE_TOTAL_BYTES = 2 * 1024 * 1024;
 
 export interface SkillLink {
   /** 归一后的 git 仓库 URL（https://github.com/<owner>/<repo>.git）。 */
@@ -136,6 +139,8 @@ export interface SkillCandidate {
   id: string;
   description: string;
   body: string;
+  /** 附带的脚本/模板/参考文档（相对技能根目录的 posix 路径，不含 SKILL.md）。 */
+  resources: Array<{ path: string; data: Buffer }>;
 }
 
 export interface FetchedSkills {
@@ -151,6 +156,34 @@ export interface FetchSkillOptions {
   exec?: ExecLike;
   /** 单测指定临时根目录父级。 */
   tmpParent?: string;
+}
+
+/** 采集技能目录内的附带资源（排除 SKILL.md/隐藏文件目录/node_modules，拒符号链接，限量限大小）。 */
+export async function collectSkillResources(skillDir: string): Promise<Array<{ path: string; data: Buffer }>> {
+  const out: Array<{ path: string; data: Buffer }> = [];
+  let total = 0;
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > IMPORT_MAX_DEPTH) return;
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (e.name.startsWith(".") || e.name === "node_modules" || e.isSymbolicLink()) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        await walk(full, depth + 1);
+      } else if (e.isFile() && e.name !== "SKILL.md") {
+        if (out.length >= IMPORT_MAX_RESOURCE_FILES) throw new Error(`技能 ${path.basename(skillDir)} 附属文件超过 ${IMPORT_MAX_RESOURCE_FILES} 个上限`);
+        const rel = path.relative(skillDir, full).split(path.sep).join("/");
+        const buf = await readRegularFileSafe(full, IMPORT_MAX_RESOURCE_BYTES);
+        if (!buf) continue;
+        total += buf.byteLength;
+        if (total > IMPORT_MAX_RESOURCE_TOTAL_BYTES) throw new Error(`技能 ${path.basename(skillDir)} 附属文件总大小超上限`);
+        out.push({ path: rel, data: buf });
+      }
+    }
+  }
+  await walk(skillDir, 0);
+  return out;
 }
 
 /** 加固 git 拉取 + 解析候选 SKILL.md（临时目录 finally 清理）。 */
@@ -210,7 +243,14 @@ export async function fetchSkillSource(source: string, opts?: FetchSkillOptions)
           skipped.push({ id: parsed.name, reason: "来源内同名技能重复" });
           continue;
         }
-        candidates.push({ id: parsed.name, description: parsed.description, body: parsed.body });
+        let resources: Array<{ path: string; data: Buffer }> = [];
+        try {
+          resources = await collectSkillResources(dir);
+        } catch (error) {
+          skipped.push({ id: parsed.name, reason: error instanceof Error ? error.message.slice(0, 160) : "附属资源超限或不可读" });
+          continue;
+        }
+        candidates.push({ id: parsed.name, description: parsed.description, body: parsed.body, resources });
       } catch (error) {
         skipped.push({ id: path.basename(dir), reason: error instanceof Error ? error.message.slice(0, 160) : "读取失败" });
       }

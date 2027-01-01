@@ -74,7 +74,7 @@ export function registerLibraryRpc(server: PluginServerContext, deps: RpcHandler
       }
       try {
         const entry = await auditMutation("library.skills.import", { id: c.id, source, revision: fetched.revision }, async () =>
-          addSkill(libraryDir, { id: c.id, title: c.id, description: c.description, body: c.body, origin: "import" }));
+          addSkill(libraryDir, { id: c.id, title: c.id, description: c.description, body: c.body, origin: "import", resources: c.resources.map((r) => ({ path: r.path, data: r.data })) }));
         imported.push(entry);
         existing.add(c.id);
       } catch (error) {

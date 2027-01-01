@@ -806,7 +806,7 @@
   "owner.gate.hint": "Ask the Owner to adjust permissions, or open Bots+ with an Owner account.",
   "library.import.toggle": "Import from URL",
   "library.import.source": "Source URL",
-  "library.import.source.hint": "Supports GitHub repo/tree/blob links or skills.sh/<owner>/<repo>/<name>. Imports land as pending drafts and must be reviewed and enabled before use; only the SKILL.md body is imported, not bundled scripts.",
+  "library.import.source.hint": "Supports GitHub repo/tree/blob links or skills.sh/<owner>/<repo>/<name>. Imports land as pending drafts; scripts/docs bundled in the skill folder are included in the review gate, and you must review and enable them before use.",
   "library.import.action": "Fetch and import",
   "library.import.done": "Imported {count} skill(s) pending review (review then enable)",
   "library.import.skipped": "Skipped {count}: {detail}",
