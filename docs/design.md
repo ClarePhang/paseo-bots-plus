@@ -335,7 +335,7 @@ $BOTS_PLUS_DIR/
                            # v1.2：>= 加上界（官方 >= 会接受未来 breaking release）；下限对齐 paseo-im 的 >=0.15.2；
                            # 2026-12-05 起去上界（沿 paseo-im 0.19.1 实证：高下载量插件全部只写下界；直连改宿主加载
                            # server/daemon-client.ts——握手永远匹配运行中 daemon，兼容由门禁 tests/install-shape.test.ts 守护）
-                           # build 字段沿 paseo-im 的 TS 源码发布模式（安装时 npm ci），P0 冒烟验证
+                           # 无 build：仅用宿主注入库，安装期不执行 npm ci（见 §3.26）
   package.json / tsconfig.json / tsconfig.client.json   # 双 tsconfig，沿 paseo-im 模式
   index.client.tsx / index.server.ts                    # 双入口，default export contribute + cleanup
   shared/                  # contracts.ts / flags.ts / bot-schema.ts / events.ts
@@ -348,7 +348,7 @@ $BOTS_PLUS_DIR/
                            # flags-settings.tsx（Settings 面）/ use-rpc-poll.ts（E 批实落命名；原规划 bots-panel/bot-detail/doctor-page 已合并整理）
   tests/                   # 顶层 tests/ 目录：*.test.ts（node --test，假传输注入，沿 paseo-im 门禁）
   locales/                 # en.json / zh-CN.json（i18n 完整性检查入门禁：键集/引用/AST 硬编码扫描）
-  docs/flags.md            # 34 行全矩阵（P0 产出；母本=flags.md v1.2）
+  docs/flags.md            # 28 项实装 flag 矩阵（早期 34 项与退役方向见 docs/roadmap.md）
 ```
 
 **门禁**（沿 paseo-plugins 系约定；独立 repo 先跑**本地门禁脚本**，远端 CI 可选）：`npm run typecheck`（双 tsconfig）→ `npm test`（node --test）→ `npm run check:i18n` → `paseo plugin install $BOTS_PLUS_DIR && paseo plugin ls`（要求 running 无 error）→ 冒烟（doctor JSON + 一次聊天往返）。
@@ -756,15 +756,9 @@ $BOTS_PLUS_DIR/
 
 - **范围（精选子集）**：① 用户最常触发的 25 个业务报错码（bot/team 不存在或重复、归档 bot 编辑/初始化拒绝、乐观锁冲突、未知 flag、F11 强关拒绝、F24/F31/F12-F13-F14/F04/F19/F34/F26/F08 flag 门关闭、技能/MCP 不存在与重复、MCP 秘密值未配齐/键超白名单、记忆非法文件名/CAS 冲突、nightmare 缺模型）；② Doctor `bridgeHealth`/`audit` 诊断明细（stale/missing/审计哈希链损坏）在展示层英文化。通知推送文案（OS 弹窗/Telegram 代批）**不纳入**：接收者语言上下文不在服务端且无统一接收者，作为后续可选项（需 host 级通知语言设置）。`stopReason`、审计 action、状态 JSON 等持久/协议字段不随语言变化。
 - **机制（`shared/biz-error.ts` + `client/srv-error-i18n.ts`）**：宿主跨进程只传 `error.message`（自定义 Error 属性被丢弃，已核实 runtime.js/session.js），故编码内嵌于消息尾部 ` [BPE:<CODE>:<encodeURIComponent(JSON params)>]`（无 params 时 `[BPE:<CODE>]`）。**原有中文前缀原样保留**：服务端测试的中文正则/子串断言与客户端 `isRevisionConflict`（「乐观锁冲突」指纹）全部不受影响。客户端统一错误出口 `errorText`（`client/controls/native.ts`，39 处调用点全汇聚）剥壳后调用 `localizeServerError`：zh 界面直接剥标记回原中文；en 界面查显式 `t("srvErr.*")` 模板表插值；未知 code/解析失败 fail-open 回原中文。词典新增 25 键（`zh-CN` + `en` 均含，en 无中文；总 **837 键**）。
+- **变更落点**：`shared/biz-error.ts`（编码/解码纯函数）；`client/srv-error-i18n.ts`（模板映射）；服务端打标文件 `server/registry.ts`（含 `RevisionConflictError`）、`server/library.ts`、`server/memory.ts`、`index.server.ts` 与 `server/rpc/{bots,teams,flags,library,memory,dream,approvals,routines}.ts`。
 - **Doctor 明细（`client/doctor-model` → `localizeDoctorDetail`）**：先以原值判状态（`bridgeStatusKind` 逻辑不变），仅展示文本在英文界面翻译 `stale`/`missing`/`哈希` 损坏文案，不改动桥接健康状态判定。
-- **验证**：新增 `tests/srv-error-i18n.test.ts` 4 条等价用例见 `tests/srv-error-i18n.test.ts`（tag 往返含特殊字符、zh/en/未知码 fallback、Doctor 明细翻译、静态完整性守卫：扫描全部 server 文件的 `bizError` 码确保中英词典与 switch 映射齐全且 `errorText` 已接线）→ 全量 **585 tests**、双 tsconfig 0、i18n 837 键、LD-1..5 PASS（**47 RPC 不变，无契约变更**）、脱敏 0。
-
-### 3.36 服务端 i18n 精选子集（2027-01-01）
-
-- **范围**：① 25 个高频业务错误码（bot/team 不存在与重复、归档拒改/拒初始化、乐观锁冲突、未知 flag、F11 强关拒绝、F24/F31/F12/F13/F14/F04/F19/F34/F26/F08 flag 门关闭、skill/MCP 不存在与 skill 重复、MCP 秘密值未配齐/键超白名单、记忆非法文件名/CAS 冲突、nightmare 缺模型）；② Doctor `bridgeHealth`/`audit` 诊断明细（stale/missing/审计哈希链损坏）在展示层英文化。**不纳入**：通知推送文案（OS 弹窗/Telegram 代批无统一接收者语言上下文）与持久/协议字段（`stopReason`、审计 action、state.json 等——改动会破坏存储态与字符串匹配）。
-- **机制（`shared/biz-error.ts` + `client/srv-error-i18n.ts`）**：宿主插件 RPC 跨进程只传 `error.message`（自定义属性丢失，已核实 daemon runtime/session 源码），故编码内嵌消息尾部 ` [BPE:<CODE>:<encodeURIComponent(JSON)>]`。**中文原文前缀原样保留**：服务端测试中文正则断言与客户端 `isRevisionConflict`（「乐观锁冲突」指纹）不受影响。客户端统一错误出口 `errorText`（`client/controls/native.ts`，全站 39 处错误呈现汇聚）剥壳后调 `localizeMessage` 无：`localizeServerError`——zh 直接剥标记回原中文；en 查显式 `t("srvErr.*")` 模板表插值；未知 code/解析失败 fail-open 回原中文。`localizeDoctorDetail` 在展示层英文化诊断明细（`bridgeStatusValue` 状态判定仍在翻译前按原值完成，doctor 内部状态分类不读本地化文本）。词典 +25 键（总计 **837 键**）。无 RPC 契约变更（47 法不变）。
-- **变更落点**：`shared/biz-error.ts`（编码/解码纯函数）；`client/srv-error-i18n.ts`（模板映射）；服务端打标文件 `server/registry.ts`（含 `RevisionConflictError`）、`server/library.ts`（skill 重复）、`server/memory.ts`（文件名/CAS）、`index.server.ts`（provision 解析 `provisionForBot` 处两抛点）与 `server/rpc/{bots,teams,flags,library,memory,dream,approvals,routines}.ts`。
-- **验证**：`tests/srv-error-i18n.test.ts` 4 例（编码往返含特殊字符/中文、`localizeServerError` zh/en/fallback、Doctor 明细英化、静态完整性扫描全部 server 文件 `bizError` 码确保中英键与 switch 分支齐全且 `errorText` 接线）→ 全量 **585 tests**、双 tsconfig 0、i18n 837 键、LD-1..5 PASS（LD-4 47 RPC）、脱敏 0；reload `running`。
+- **验证**：新增 `tests/srv-error-i18n.test.ts` 4 例（tag 往返含特殊字符、zh/en/未知码 fallback、Doctor 明细翻译、静态完整性守卫：扫描全部 server 文件的 `bizError` 码确保中英词典与 switch 映射齐全且 `errorText` 已接线）→ 全量 **585 tests**、双 tsconfig 0、i18n 837 键、LD-1..5 PASS（**47 RPC 不变，无契约变更**）、脱敏 0。
 
 ### 3.37 C2 多文件技能资源跟随与评审（2027-01-01）
 
@@ -781,3 +775,10 @@ $BOTS_PLUS_DIR/
 - **契约（47→48 法）**：新增 `routinesTriggerRpc`（`routines.trigger`，input `{ botId, routineId }` SAFE_ID，output `{ ok, triggered, reason }`）。LD-4 全集行、README（48 RPCs）、双语 OVERVIEW RPC 计数同步，paseo-im 双侧 typecheck 通过。handler 位于 `server/rpc/routines.ts`。
 - **UI**：两处入口共用 `runs.trigger.*` 文案（双语 +6 键，现 **843 键**）——① 例行列表行 kebab 菜单新增首项「立即运行」（`RoutineEditor` 接收 `client`，点击调 RPC 并按 reason 弹本地化 toast，无需展开运行历史）；② `RunHistorySection` 头部右侧「立即运行」按钮（带 running 加载态，触发后刷新运行列表）。注意非 Owner 协作者已被 `daemon.manage` 门拒（协作者权限空态），Owner 手动触发是有意动作。
 - **验证**：`tests/manual-trigger.test.ts` 5 例（manual 立即投递到例行聊天且运行中 tick 单飞不并发、完成后当日未跑 scheduled 槽仍可触发；已消费槽不被手动试跑重开；`rt.enabled=false` 可试跑且 tick 不触发；F05/busy/not-found 拒绝原因；契约 SAFE_ID）→ 全量 **594 tests**、双 tsconfig 0、i18n 843 键、LD-1..5 PASS（LD-4 **48 RPC**）、脱敏 0；paseo-im 双 tsconfig 0；生产 reload `running`。实机无头验收：`bot_test_1` 临时置 1 条停用例行 → 运行历史卡「立即运行」按钮渲染、行 kebab 菜单展开含「立即运行」（截图 `plugin-data/bots-plus/ui-review-trigger/`），**全程未点触发零模型调用**，结束后 `updateBot` 恢复原空例列表（`routines.length===0` 已核验）。
+
+### 3.39 待开发盘点纠偏与技能导入 i18n/审计收口（2027-01-01）
+
+- **盘点纠偏**：`docs/roadmap.md` 重写剩余事项清单（区分上架收口、可选开发候选、长期样本/特殊环境验证、跨仓与上游依赖，剔除已完成的 C2 多文件资源、A1 拆分、A2 E2E 等陈旧条目）；`OVERVIEW.md`/`OVERVIEW.zh-CN.md` 修正网络与子进程段「只读取 SKILL.md」的过时表述（§3.37 已改为导入附属资源文件到待评审草稿）；清理 `docs/design.md` 重复的 §3.36 段及 §3.7 中 `build`/`34 行矩阵` 陈旧注释；修正 `server/skill-import.ts` 头注「只导入正文不复制脚本」的过时边界说明。
+- **技能导入 i18n（无契约变更，仍 48 RPC）**：`server/skill-import.ts` 与 `server/rpc/library.ts` 的 URL 白名单、frontmatter、批量/资源上限、路径、git 拉取失败与 `skipped` 跳过原因共新增 **21 个 `E_SKILL_*` 错误码**（词典 843→**864 键**）。git 拉取失败包装为 `E_SKILL_IMPORT_FETCH`，detail 剥离临时目录绝对路径并截断 120 字。`skipped` 不经 `errorText` 出口，故在 `client/library-settings.tsx` 导入汇总展示处直接调 `localizeServerError`。
+- **截断保标签与审计闭环**：新增 `clipBizMessage`（`shared/biz-error.ts`）在 160 字截断 `skipped` reason 时保留尾部 `[BPE:...]` 标签（原 `.slice(0,160)` 会把参数编码切坏）。`library.skills.import` 原先手动写 `library.skills.fetch` intent 后若拉取抛错会漏写 result 行；现补 try/catch，失败写 `phase:"result", ok:false` 后原样抛出，成功 result payload 字段（`importedCount`/`skippedCount`/`revision`）保持不变。
+- **验证**：`tests/skill-import.test.ts` 增补 git 拉取失败编码与临时目录清理、截断保标签用例，新增 `tests/skill-import-rpc.test.ts` 验证失败 intent/result 审计配对与 `localizeServerError` 翻译；门禁与测试数见 `docs/research/p0-log.md` 对应条目。

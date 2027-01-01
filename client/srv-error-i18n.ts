@@ -33,6 +33,27 @@ function templateFor(code: string): string | null {
     case "E_NIGHTMARE_NO_MODEL": return t("srvErr.E_NIGHTMARE_NO_MODEL");
     case "E_F26_OFF": return t("srvErr.E_F26_OFF");
     case "E_F08_OFF": return t("srvErr.E_F08_OFF");
+    case "E_SKILL_SRC_URL": return t("srvErr.E_SKILL_SRC_URL");
+    case "E_SKILL_SRC_WHITELIST": return t("srvErr.E_SKILL_SRC_WHITELIST");
+    case "E_SKILL_SRC_HOST": return t("srvErr.E_SKILL_SRC_HOST");
+    case "E_SKILL_SRC_PATH": return t("srvErr.E_SKILL_SRC_PATH");
+    case "E_SKILL_FRONTMATTER": return t("srvErr.E_SKILL_FRONTMATTER");
+    case "E_SKILL_NAME_INVALID": return t("srvErr.E_SKILL_NAME_INVALID");
+    case "E_SKILL_BODY_EMPTY": return t("srvErr.E_SKILL_BODY_EMPTY");
+    case "E_SKILL_BATCH_LIMIT": return t("srvErr.E_SKILL_BATCH_LIMIT");
+    case "E_SKILL_RES_COUNT": return t("srvErr.E_SKILL_RES_COUNT");
+    case "E_SKILL_RES_TOTAL_SIZE": return t("srvErr.E_SKILL_RES_TOTAL_SIZE");
+    case "E_SKILL_SRC_MISSING_PATH": return t("srvErr.E_SKILL_SRC_MISSING_PATH");
+    case "E_SKILL_SRC_OUTSIDE": return t("srvErr.E_SKILL_SRC_OUTSIDE");
+    case "E_SKILL_NOT_IN_REPO": return t("srvErr.E_SKILL_NOT_IN_REPO");
+    case "E_SKILL_IMPORT_FETCH": return t("srvErr.E_SKILL_IMPORT_FETCH");
+    case "E_SKILL_SKIP_OUTSIDE": return t("srvErr.E_SKILL_SKIP_OUTSIDE");
+    case "E_SKILL_SKIP_DUPLICATE": return t("srvErr.E_SKILL_SKIP_DUPLICATE");
+    case "E_SKILL_SKIP_RESOURCE": return t("srvErr.E_SKILL_SKIP_RESOURCE");
+    case "E_SKILL_SKIP_READ": return t("srvErr.E_SKILL_SKIP_READ");
+    case "E_SKILL_SKIP_EXISTS": return t("srvErr.E_SKILL_SKIP_EXISTS");
+    case "E_SKILL_SKIP_ITEM_FAILED": return t("srvErr.E_SKILL_SKIP_ITEM_FAILED");
+    case "E_SKILL_SKIP_NOT_FOUND": return t("srvErr.E_SKILL_SKIP_NOT_FOUND");
     default: return null;
   }
 }

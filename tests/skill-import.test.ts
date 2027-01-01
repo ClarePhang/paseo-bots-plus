@@ -6,6 +6,7 @@ import test from "node:test";
 import { discoverSkillDirs, fetchSkillSource, parseSkillMarkdown, parseSkillSource } from "../server/skill-import.ts";
 import { addSkill, enableSkill, materializeSkills, reviewSkill } from "../server/library.ts";
 import { librarySkillsImportRpc } from "../shared/contracts.ts";
+import { clipBizMessage, parseBizErrorTag } from "../shared/biz-error.ts";
 
 test("parseSkillSource：白名单内 github/skills.sh 链接正确解析", () => {
   assert.deepEqual(parseSkillSource("https://github.com/acme/skills"), { repo: "https://github.com/acme/skills.git" });
@@ -124,4 +125,63 @@ test("契约：library.skills.import input strict 与 selected 可选上限", ()
   const ok = librarySkillsImportRpc.input.parse({ source: "https://github.com/a/b" });
   assert.deepEqual(ok, { source: "https://github.com/a/b" });
   assert.throws(() => librarySkillsImportRpc.input.parse({ source: "", extra: 1 }));
+});
+
+test("技能导入错误编码：git 拉取失败包装 E_SKILL_IMPORT_FETCH（剥离临时路径）且清理临时目录", async () => {
+  const tmpParent = await fs.mkdtemp(path.join(os.tmpdir(), "bp-c2-fetch-fail-"));
+  const exec = async (_cmd: string, args: string[], options?: { cwd?: string }) => {
+    if (args.includes("fetch")) throw new Error(`fatal: unable to access repository in ${options?.cwd}/subdir`);
+    if (args.includes("rev-parse")) return { stdout: "abc\n", stderr: "" };
+    return { stdout: "", stderr: "" };
+  };
+  try {
+    await assert.rejects(fetchSkillSource("https://github.com/acme/skills", { exec, tmpParent }), (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /技能仓库拉取失败/);
+      assert.match(err.message, /\[BPE:E_SKILL_IMPORT_FETCH:/);
+      assert.ok(!err.message.includes(tmpParent), `报错不应泄露临时目录：${err.message}`);
+      assert.ok(err.message.includes("<tmp>"));
+      return true;
+    });
+    assert.deepEqual(await fs.readdir(tmpParent), []);
+  } finally {
+    await fs.rm(tmpParent, { recursive: true, force: true });
+  }
+});
+
+test("clipBizMessage：160 字截断保留尾部 BPE 标签且参数可完整解析", () => {
+  const shortName = "skill-with-long-name";
+  const raw = `技能 ${shortName} 附属文件超过 24 个上限 [BPE:E_SKILL_RES_COUNT:${encodeURIComponent(JSON.stringify({ name: shortName, max: "24" }))}]`;
+  const clipped = clipBizMessage(raw, 160);
+  assert.ok(clipped.length <= 160, `截断后长度 ${clipped.length} 应 <=160`);
+  assert.match(clipped, /\[BPE:E_SKILL_RES_COUNT:%7B/);
+  const plain = clipBizMessage("x".repeat(200), 160);
+  assert.equal(plain.length, 160);
+});
+
+test("fetchSkillSource：来源内同名技能跳过原因带 BPE 标签，指定技能未找到抛 E_SKILL_NOT_IN_REPO", async () => {
+  const tmpParent = await fs.mkdtemp(path.join(os.tmpdir(), "bp-c2-skip-tag-"));
+  const exec = async (_cmd: string, args: string[]) => {
+    if (args.includes("init")) {
+      const checkout = args[args.length - 1]!;
+      for (const dir of ["a", "b"]) {
+        await fs.mkdir(path.join(checkout, dir), { recursive: true });
+        await fs.writeFile(path.join(checkout, dir, "SKILL.md"), "---\nname: dup-skill\n---\nbody");
+      }
+    }
+    return { stdout: "abc1234\n", stderr: "" };
+  };
+  try {
+    const all = await fetchSkillSource("https://github.com/acme/skills", { exec, tmpParent });
+    assert.equal(all.candidates.length, 1);
+    assert.equal(all.skipped.length, 1);
+    assert.equal(parseBizErrorTag(all.skipped[0]!.reason)?.code, "E_SKILL_SKIP_DUPLICATE");
+
+    await assert.rejects(fetchSkillSource("https://skills.sh/acme/skills/missing-one", { exec, tmpParent }), (err: unknown) => {
+      assert.ok(err instanceof Error);
+      return parseBizErrorTag(err.message)?.code === "E_SKILL_NOT_IN_REPO";
+    });
+  } finally {
+    await fs.rm(tmpParent, { recursive: true, force: true });
+  }
 });

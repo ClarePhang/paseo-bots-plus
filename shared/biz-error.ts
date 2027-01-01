@@ -34,3 +34,12 @@ export function parseBizErrorTag(text: string): { code: string; params: Record<s
   }
   return { code, params: decoded, zh: text.slice(0, m.index).trimEnd() };
 }
+
+/** 截断长消息但保留尾部 BPE 标签（用于 skipped reason 160 字上限，避免把标签切掉后客户端无法翻译）。 */
+export function clipBizMessage(text: string, max = 160): string {
+  const m = /\s*(\[BPE:[A-Z0-9_]+(?::[^\]]*)?\])$/.exec(text);
+  if (!m) return text.slice(0, max);
+  const budget = max - m[1]!.length - 1;
+  if (budget < 1) return text;
+  return `${text.slice(0, budget).trimEnd()} ${m[1]}`;
+}

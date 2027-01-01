@@ -19,12 +19,13 @@ import {
   librarySkillsListRpc,
   librarySkillsReviewRpc,
 } from "../shared/contracts.ts";
-import { t } from "../shared/locales.ts";
+import { getActiveLocale, t } from "../shared/locales.ts";
 import { Button, FormTextArea, InputField, SheetActions } from "./controls/index.ts";
 import { errorText } from "./controls/native.ts";
 import { fmt } from "./editors/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
+import { localizeServerError } from "./srv-error-i18n.ts";
 
 type SkillRow = RpcOutput<typeof librarySkillsListRpc>["skills"][number];
 type McpRow = RpcOutput<typeof libraryMcpListRpc>["servers"][number];
@@ -237,7 +238,7 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
       const r = await client.rpc(librarySkillsImportRpc, { source });
       const parts = [fmt(t("library.import.done"), { count: r.imported.length })];
       if (r.skipped.length > 0) {
-        parts.push(fmt(t("library.import.skipped"), { count: r.skipped.length, detail: r.skipped.slice(0, 4).map((s) => `${s.id}: ${s.reason}`).join("；") }));
+        parts.push(fmt(t("library.import.skipped"), { count: r.skipped.length, detail: r.skipped.slice(0, 4).map((s) => `${s.id}: ${localizeServerError(s.reason)}`).join(getActiveLocale() === "zh-CN" ? "；" : "; ") }));
       }
       setImportSummary(parts.join("\n"));
       toast.show(t("library.toast.imported"), { variant: "success" });
