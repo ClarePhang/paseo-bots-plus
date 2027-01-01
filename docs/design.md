@@ -673,7 +673,7 @@ $BOTS_PLUS_DIR/
 ### 3.24 商店宣传图与文档归档（2026-12-30，开源化第二批）
 
 - **商店卡片宣传图**：新增 `assets/promo/` 5 张 1600×900（16:9）英文宣传图与 `assets/promo/zh-CN/` 5 张中文对应图（主题依次为双栏工作台、定时例行可见可控、审批真执行不丢单、自动体检与哈希链审计、上游兼容迁移）。视觉为深墨绿网格渐变 + 左侧大标题与青绿高亮副标 + 右侧 macOS 窗口框，内容混用无路径泄露的真实界面截图与严格按真实组件字段/按钮文案绘制的界面卡（不虚构未实现动作）。全部文案与已实现能力一致（不沿用上游“改配置必批”等夸大话术）。
-- **manifest 接入**：`paseo-plugin.json` 的 `media` 填入 5 张英文图，`translations["zh-CN"].media` 填入 5 张中文图（`release-guard.test.ts` 校验全部路径存在）。`README.md` 与 `README.zh-CN.md` 首屏主视觉改用对应语言的英雄宣传图。
+- **manifest 接入**：`paseo-plugin.json` 默认 `media` 为纯英文界面图——首位为英文实拍工作台 `assets/workspace-en.png`（Language=English、隔离示例数据），后接内嵌英文界面的 `assets/promo/02-routines.png` 与 `03-approvals.png`（01/04/05 内嵌中文界面，不进默认英文 `media`）；`translations["zh-CN"].media` 为 5 张中文宣传图（`release-guard.test.ts` 校验全部路径存在）。`README.md` 与 `README.zh-CN.md` 首屏主视觉仍用对应语言的英雄宣传图。
 - **文档分层与仓库元数据**：新建 `docs/README.md` 明确区分「用户与发布契约文档」和「历史研发档案」，并在 `docs/research/README.md` 顶部补档案说明；无代码/测试引用的 `docs/execution.md` 用 `git mv` 移至 `docs/history/execution.md`，同步更新 README 引用。新增 `.gitattributes`：标记 `third_party/**` 为 `linguist-vendored` 且 `export-ignore`（不计入 GitHub 语言占比、不进源码归档），`docs/research/**` 标记为 `linguist-documentation`。
 
 ### 3.25 界面语言：跟随宿主与手动覆盖（2026-12-30）

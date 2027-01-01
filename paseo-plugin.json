@@ -7,11 +7,9 @@
   },
   "icon": "assets/icon.png",
   "media": [
-    "assets/promo/01-workspace.png",
+    "assets/workspace-en.png",
     "assets/promo/02-routines.png",
-    "assets/promo/03-approvals.png",
-    "assets/promo/04-doctor.png",
-    "assets/promo/05-migrate.png"
+    "assets/promo/03-approvals.png"
   ],
   "translations": {
     "zh-CN": {

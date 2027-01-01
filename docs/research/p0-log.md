@@ -1507,3 +1507,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：`E_SKILL_*` 21 个错误码（词典 843→864 键）；`clipBizMessage` 截断保尾部 BPE 标签（tag 本身超预算时不硬切、保完整标签）；`library.skills.fetch` 失败补 `phase:result, ok:false` 审计配对；UI 导入汇总 `skipped.reason` 走 `localizeServerError` 并按 locale 选分隔符。纠偏 `roadmap.md` 剩余事项分类、`OVERVIEW*` 附属资源导入披露、`design.md` 重复 §3.36 与 `build`/34 行注释、`skill-import.ts` 头注。
 - 踩坑：①`edit` 跨文件批次是原子的——其中一个文件锚点未命中会让同批 `en.json/zh-CN.json` 静默整批回滚，而 `t()` 缺键时返回键名本身（不报错），测试才暴露；跨文件编辑后应核对返回里每个目标文件都出现。②测试里闭包内赋值的 `let handler: T | null = null` 会被 TS 控制流收窄为 `null`，`assert.ok` 后变 `never` 不可调用；改用数组收集再取首元素。③URL 编码后的 tag 含 `%` 转义，测试断言路径不泄露要在中文前缀段查（mock 错误路径需用真实 `options.cwd` 才会被 `.split(root)` 替换）。
 - 验证：改前 594 tests 绿；改后 599 tests（+5）、双 tsc 0、i18n 864 键、LD-1..5 PASS（48 RPC 不变）、脱敏 0。无契约变更，未跑 paseo-im 门禁。
+
+## 官方 Registry 上架准备：英文真实首图与 Git 源 pin（2027-01-01）
+- 首图：新增 `assets/workspace-en.png`（1600×900 真实英文工作台 Overview 实拍）置于默认 `media` 首位，原 5 张英文宣传图顺延，`zh-CN.media` 不变。
+- 截图环境：独立临时 `PASEO_HOME` + 随机回环端口 + 目录源安装（running）。两个新踩坑：①临时 home 的 Web UI 默认 404，需 `config.features.webUi.enabled=true`（内置 bundle 自动解析，无需外部 dist）；②全新 Web UI 无密码本地直连即可用，宿主语言持久化在 `localStorage["@paseo:app-settings"].language = "en"`（合法枚举含 `system/en/zh-CN` 等）。
+- 示例数据纪律：不碰生产 daemon 数据；`bots.create` 的 `model` 需后续 `bots.update` 补非空模型名才能 provision；`bots.update` 入参先经 `.partial()` schema 解析，省略带默认值的数组字段（如 `routines`）会被默认值 `[]` 覆盖，必须传完整 bot 对象；日常 cron/daily 设在未来时刻避免调度器补跑产生 failed run；收尾 `paseo daemon stop --home` 干净停止 supervisor 后删临时 home。

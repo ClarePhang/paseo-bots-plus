@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.1.0-rc.5] - 2027-01-01
+
+> 预发布版本（pre-release）：面向早期试用与反馈，API 与配置格式在 0.1.0 正式版前仍可能调整。
+
+### Added
+
+- **官方上架英文默认截图**：新增 `assets/workspace-en.png`（1600×900、Paseo Language=English、隔离 daemon 纯示例数据实拍工作台）置于默认 `media` 首位；默认 `media` 收敛为纯英文界面图（实拍 + 内嵌英文界面的 02/03 宣传卡），内嵌中文界面的 01/04/05 宣传卡不再混入英文默认列表，`zh-CN.media` 保持 5 张中文宣传图。
+
 ### Fixed
 
 - **技能 URL 导入体验与审计闭环**：技能导入的 URL 白名单、frontmatter、资源超限、路径与 git 拉取报错在英文界面显示为英文；导入结果中的跳过原因（重名、重复来源项、超限、未找到等）同样随界面语言翻译；导入拉取失败时补齐 `library.skills.fetch` 失败 result 审计行（不再只留无下文的 intent）。

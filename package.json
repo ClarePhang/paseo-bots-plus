@@ -1,6 +1,6 @@
 {
   "name": "paseo-bots-plus",
-  "version": "0.1.0-rc.4",
+  "version": "0.1.0-rc.5",
   "type": "module",
   "description": "Safe autonomous bots for Paseo: scheduled routines with circuit breakers, human approvals, tamper-evident audit, and review-gated skills & MCP.",
   "scripts": {

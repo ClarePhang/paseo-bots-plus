@@ -26,11 +26,8 @@
 
 ### ① 发布与上架收口（0.1.0 主线剩余项）
 
-- **M1 官方 Registry 上架（尚未提交）**：`getpaseo/plugins` 的 `plugins/clarephang/` 目前仅有 `im.json`，Bots+ 尚未提交上架申请（GitHub 仓库 description/topics/homepage 与 Release `v0.1.0-rc.4` 已就绪）。分发二选一（也可先 Git 后切 npm）：
-  - **Git 源上架**：以公开仓库 URL + 固定 tag/commit 提交 `https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml`，零 npm 账号要求；后续版本需在 registry 手动提更新。
-  - **npm 源上架**：registry 可对 npm 新版本自动开更新 PR；需 `npm login`（用户交互，agent 不代持凭据）、scoped `name`、`files` 白名单与 `repository` 字段，发布后在隔离 daemon 验证再提交。
-- **商店首图合规增强（上架前建议）**：当前 `paseo-plugin.json` 默认 `media` 首图 `assets/promo/01-workspace.png` 是内嵌中文界面的合成宣传卡，而官方 publishing 指南要求默认 `media` 截图在 **Settings → Language → English** 下截取当前真实界面、使用示例数据。建议补一张英文界面真实工作台截图放首位，宣传卡顺延（`translations["zh-CN"].media` 同步补中文真实截图或保留现有中文卡）。`OVERVIEW*` 合规与安装 `build` 摩擦此前已收口。
-- **`0.1.0` 正式版转正**：待 M1 评审反馈与 rc 期缺陷收敛后，bump 正式版本并跑隔离安装演练（流程同 rc.4）。
+- **M1 官方 Registry 上架（Git 源，准备提交）**：已拍板走 Git 源上架（公开仓库 URL + 固定 tag `v0.1.0-rc.5`，零 npm 账号要求；后续版本需在 registry 手动提更新）。GitHub 仓库 description/topics/homepage、Release 与英文默认 `media` 已就绪；官方 issue 提交后进入 review PR 流程。
+- **`0.1.0` 正式版转正**：待 M1 评审反馈与 rc 期缺陷收敛后，bump 正式版本并跑隔离安装演练（流程同 rc.5）。
 
 ### ② 可选开发候选（均需新立项/拍板）
 
