@@ -8,6 +8,7 @@ import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/index.ts";
 import { Button } from "./controls/index.ts";
 import { errorText, MONO_FONT, MONO_PROPS } from "./controls/native.ts";
+import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 import { FlagOffNote } from "./bots-screen.tsx";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { BRIDGE_OFF_SENTINEL, bridgeStatusKind, circuitTone, flagStatusKind, summarizeDoctor } from "./doctor-model.ts";
@@ -133,6 +134,7 @@ export function DoctorScreen({ theme, layout, client }: PluginScreenProps & { cl
     );
   };
 
+  if (isOwnerGateError(error)) return <OwnerGate colors={theme.colors} error={error} />;
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 10 }}>
       {!f16On ? <FlagOffNote theme={theme} flagId="F16" /> : null}

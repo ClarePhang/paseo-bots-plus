@@ -71,6 +71,7 @@ import { TeamsSection } from "./teams-editor.tsx";
 import { Alert, Button, FormTextArea, InputField, KebabButton, RowText, SearchField, SheetActions, SheetFooter, StatusBadge, useMenu } from "./controls/index.ts";
 import { confirmDialog, errorText, MONO_FONT, MONO_PROPS, nativeTokens, useHover } from "./controls/native.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
+import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 import { usePresetsSettings, type PresetsSettingsState } from "./presets-settings.tsx";
 
 const pollMs = 5_000;
@@ -580,6 +581,9 @@ export function BotsScreen({ theme, host, layout, params, navigation, client }: 
 
   const tokens = nativeTokens(theme.colors);
   const railBots = sortBotsForList(list.filter((b) => !b.archived), pinnedBots);
+
+  // Q60：非 Owner 协作者打开时全部 RPC 被宿主拒绝——友好权限空态替代满屏红字（fail-open：其余错误原样呈现）。
+  if (isOwnerGateError(bots.error)) return <OwnerGate colors={theme.colors} error={bots.error} />;
 
   return (
     <View
@@ -1932,6 +1936,7 @@ export function BotDetailScreen({ theme, layout, params, navigation, client, emb
 
   // MenuProvider 由 index.client.tsx 在 screen 外层挂载（本组件体与子行共用同一 context）。
   // 独立页为分组行卡片列表；工作台嵌入态默认直达 basic 分区，目录在宽右栏双列展示。
+  if (isOwnerGateError(detail.error)) return <OwnerGate colors={theme.colors} error={detail.error} />;
   return (
     <ScrollView
         style={{ flex: 1, backgroundColor: theme.colors.surface0 }}

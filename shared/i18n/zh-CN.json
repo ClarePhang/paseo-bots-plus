@@ -800,5 +800,8 @@
   "routine.notifyOnSuccess": "成功时发送 Paseo 通知",
   "routine.notifyOnSuccess.hint": "默认关闭。开启后，本例行成功完成时发送一条 Paseo 通知，正文使用脱敏后的最后回复摘要。",
   "routine.delivery.fresh": "每次运行使用独立会话",
-  "routine.delivery.hint": "默认关闭：复用例行聊天。开启后每次运行创建新的例行聊天并在运行结束后归档，避免长期运行上下文累积与 token 膨胀。"
+  "routine.delivery.hint": "默认关闭：复用例行聊天。开启后每次运行创建新的例行聊天并在运行结束后归档，避免长期运行上下文累积与 token 膨胀。",
+  "owner.gate.title": "需要 Owner 权限",
+  "owner.gate.body": "Bots+ 的全部能力（bot、团队、例行、审批、记忆与诊断）都通过 daemon 管理 RPC 提供，宿主默认仅 Owner 角色可调用；当前账号是协作者，无法使用本插件。",
+  "owner.gate.hint": "请联系 Owner 调整权限，或改用 Owner 账号打开 Bots+。"
 }

@@ -23,6 +23,7 @@ import { Button, FormTextArea, InputField, SheetActions } from "./controls/index
 import { errorText } from "./controls/native.ts";
 import { fmt } from "./editors/index.ts";
 import { useRpcPoll } from "./use-rpc-poll.ts";
+import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 
 type SkillRow = RpcOutput<typeof librarySkillsListRpc>["skills"][number];
 type McpRow = RpcOutput<typeof libraryMcpListRpc>["servers"][number];
@@ -284,7 +285,7 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
           </View>
           <SettingsCard>
             {skills.loading ? <Loading /> : null}
-            {skills.error ? <Text style={err}>{skills.error}</Text> : null}
+            {isOwnerGateError(skills.error) ? <OwnerGate colors={theme.colors} error={skills.error} /> : skills.error ? <Text style={err}>{skills.error}</Text> : null}
             {!skills.loading && (skills.data?.skills ?? []).length === 0 ? <View style={{ padding: 16 }}><Text style={small}>{t("library.skills.empty")}</Text></View> : null}
             {(skills.data?.skills ?? []).map((row: SkillRow) => {
               const open = expanded[`skill:${row.id}`] === true;
@@ -401,7 +402,7 @@ export function LibrarySettingsScreen({ theme, client }: PluginSurfaceProps & { 
           </View>
           <SettingsCard>
             {mcp.loading ? <Loading /> : null}
-            {mcp.error ? <Text style={err}>{mcp.error}</Text> : null}
+            {isOwnerGateError(mcp.error) ? <OwnerGate colors={theme.colors} error={mcp.error} /> : mcp.error ? <Text style={err}>{mcp.error}</Text> : null}
             {!mcp.loading && (mcp.data?.servers ?? []).length === 0 ? <View style={{ padding: 16 }}><Text style={small}>{t("library.mcp.empty")}</Text></View> : null}
             {(mcp.data?.servers ?? []).map((row: McpRow) => {
               const missing = missingSecretKeys(row);

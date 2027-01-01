@@ -800,5 +800,8 @@
   "routine.notifyOnSuccess": "Notify me on success",
   "routine.notifyOnSuccess.hint": "Off by default. When enabled, sends one Paseo notification after this routine completes successfully, using the redacted last-reply summary as the body.",
   "routine.delivery.fresh": "Use a fresh chat for each run",
-  "routine.delivery.hint": "Off by default: reuse the routine chat. When enabled, each run opens a fresh routine chat and archives it after the run ends, preventing long-running context growth and token bloat."
+  "routine.delivery.hint": "Off by default: reuse the routine chat. When enabled, each run opens a fresh routine chat and archives it after the run ends, preventing long-running context growth and token bloat.",
+  "owner.gate.title": "Owner permission required",
+  "owner.gate.body": "All Bots+ capabilities (bots, teams, routines, approvals, memory and diagnostics) go through daemon-management RPCs, which the host restricts to the Owner role by default. This account is a collaborator, so the plugin cannot be used here.",
+  "owner.gate.hint": "Ask the Owner to adjust permissions, or open Bots+ with an Owner account."
 }

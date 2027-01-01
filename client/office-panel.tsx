@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { botsListRpc, flagsListRpc, routinesRetryRpc, routinesStatusRpc, runsTailRpc, teamsListRpc } from "../shared/contracts.ts";
 import { Button, SearchField, SheetActions } from "./controls/index.ts";
 import { t } from "../shared/locales.ts";
+import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 import { fmt } from "./editors/form-logic.ts";
 import { errorText, withAlpha } from "./controls/native.ts";
@@ -453,7 +454,7 @@ export function OfficePanel({ theme, host, layout, navigation, client }: OfficeP
       {crew.dirError ? <Text style={{ color: colors.statusDanger, fontSize: 11 }}>{crew.dirError}</Text> : null}
       {crew.feedError ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.feedError"), { message: crew.feedError })}</Text> : null}
       {feedStale ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{feed.error ?? t("office.feedStale")}</Text> : null}
-      {bots.error ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.botsError"), { message: bots.error })}</Text> : null}
+      {isOwnerGateError(bots.error) ? <OwnerGate colors={colors} error={bots.error} /> : bots.error ? <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.botsError"), { message: bots.error })}</Text> : null}
       {routineStatus.error ? (
         <Text style={{ color: colors.statusWarning, fontSize: 11 }}>{fmt(t("office.board.error"), { message: routineStatus.error })}</Text>
       ) : null}

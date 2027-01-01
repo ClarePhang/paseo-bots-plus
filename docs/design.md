@@ -720,3 +720,10 @@ $BOTS_PLUS_DIR/
 ### 3.31 验证记录（D1-A）
 
 全量 **571 tests**、双 tsconfig 0 错、i18n **802 键**、LD-1 **28 flags** / LD-2 matrix==code / LD-3 28 edges / LD-4 46 RPC / LD-5 PASS、脱敏 0；生产 `paseo plugin reload bots-plus` running。无头只读实机（见下批记录）确认 Flags 页无「路线图预览」卡、访问控制无死字段卡。
+
+### 3.32 协作者友好权限空态（2027-01-01）
+
+- **背景**：宿主对插件 RPC 默认要求 `daemon.manage`（Owner 专属），协作者账号打开 Bots+ 时 46 个 RPC 全部以 `PluginAccessDeniedError`（message=`Session is not authorized for plugin RPC <pluginId>.<method>`，code=access_denied）拒绝，各 surface 原先把该字符串当普通错误渲染，满屏红字。
+- **实现**：新增 `client/owner-gate-model.ts`（纯匹配器 `isOwnerGateError` 类型守卫，大小写不敏感识别宿主拒绝消息、容忍 `errorText` 前后传输包装残片；未命中 fail-open 走既有错误呈现）与 `client/owner-gate.tsx`（`OwnerGate` 居中说明卡：标题/正文/指引双语 + `AlertTriangle` 图标 + 等宽诊断行保留原始错误）。接线 8 处：Bots 工作台（`bots.error`）、Bot 详情（`detail.error`，嵌入与独立页同源）、审批页（`pending.error`）、Doctor（doctor.run 错误态）、办公室面板（`bots.error`）、设置四 Tab 的列表错误位（Flags / 库 skills+mcp / 兼容导入导出）。匹配器组件分离是为了 Node 单测只能载入 `.ts`（`.tsx` 含 JSX 不可 strip-types 载入）。
+- **门禁**：新增 `tests/owner-gate.test.ts` 4 例（宿主原始/剥壳/带 code 变体命中、普通错误与空值不误判、双语键齐备且 en 无中文、8 文件接线锚点）→ 全量 **575 tests**、双 tsconfig 0 错、i18n **805 键**、LD-1..5 PASS（46 RPC）、脱敏 0。
+- **边界**：真实协作者会话下的门卡 E2E 未跑（需要真实 daemon 的协作者账号与配对流程，避免改动真实访问控制配置）；匹配正确性由宿主 runtime.js 源码的拒绝消息原文与单测变体覆盖。Owner 路径回归通过（无头只读冒烟：工作台/审批正常渲染、无误判门卡、pageerror 0）。

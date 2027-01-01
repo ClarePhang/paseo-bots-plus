@@ -7,6 +7,7 @@ import { approvalsDecideRpc, approvalsPendingRpc, botsListRpc, dreamApplyRpc, fl
 import { t } from "../shared/locales.ts";
 import { fmt } from "./editors/index.ts";
 import { Button, errorText } from "./controls/index.ts";
+import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 import { FlagOffNote } from "./bots-screen.tsx";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
@@ -85,6 +86,7 @@ export function ApprovalsScreen({ theme, layout, client }: PluginScreenProps & {
   };
   const isWrite = (kind: string) => kind === "memory-write";
 
+  if (isOwnerGateError(pending.error)) return <OwnerGate colors={theme.colors} error={pending.error} />;
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 20, gap: 12 }}>
       {!f08On ? <FlagOffNote theme={theme} flagId="F08" /> : null}

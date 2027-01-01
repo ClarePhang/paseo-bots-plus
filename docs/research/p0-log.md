@@ -1457,3 +1457,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 方法：`$HOME/paseo-r1-drill` 独立 daemon home + `config.json` 仅投影 `$schema`/`version`/`daemon`（listen 改 `127.0.0.1:6799` 与真实 0.0.0.0:6767 隔离）→ `paseo daemon run --home` 前台起 daemon → `paseo plugin add git:ClarePhang/paseo-bots-plus --ref main`（真实 GitHub 安装路径）→ `paseo plugin ls` 验证。
 - 结果：安装 pin 在当次 `origin/main` HEAD、无 build 准备步骤；`pluginsEnabled: true` 缺省时插件全局禁用（STATUS=disabled、reload 报 "Plugins are globally disabled"）——补该键并 `daemon restart` 后 bots-plus **running**；演练后 `daemon stop` + 删除 drill home，真实 `~/.paseo/config.json` sha256 前后一致。
 - 踩坑：全新 home 的 `git` 源安装落盘形态是 `plugins[source]=directory`（checkout 目录），需要 `daemon restart`（非 reload）才能让新插件被 worker 加载；`pgrep -f` 会匹配自身 shell 命令行，判残留进程用 `ps + grep -v grep`。
+
+## 协作者友好权限空态（2027-01-01，Q60 A）
+- 实现：宿主对插件 RPC 默认 `daemon.manage`（Owner 专属），协作者打开插件时满屏拒绝红字。新增 `owner-gate-model.ts` 纯匹配器（`/not authorized for plugin rpc/i`，容忍 Request failed/requestType/code 包装）+ `owner-gate.tsx` 说明卡；8 处接线（工作台/详情/审批/Doctor/办公室 + Flags/库/兼容三设置 Tab 错误位）。匹配器拆 `.ts` 的原因：Node strip-types 载不进 `.tsx`（已有约定：纯逻辑进 `.ts`、组件进 `.tsx`）。
+- 踩坑：client 互导 `.tsx` 模块必须写显式 `.tsx` 扩展——写 `.ts` 时 `tsc` 能解析（模块解析映射到 .tsx）但 daemon esbuild `Could not resolve`（production reload 失败一次即发现）；与既有 `common.tsx` 导入约定一致。
+- 验证：575 tests（+4）、双 tsconfig 0、i18n 805 键、LD-1..5 PASS、脱敏 0；reload running；无头只读冒烟 Owner 路径正常（无误判门卡、pageerror 0，截图 `plugin-data/bots-plus/ui-review-owner-gate/`）。真实协作者会话 E2E 未跑（避免改动真实访问控制配置），由宿主拒绝消息原文+单测变体覆盖。

@@ -4,6 +4,7 @@ import { Loading, Modal, SettingsSection, SettingsSelect, SettingsSwitch, useToa
 import { Text, View } from "react-native";
 import { botsListRpc, flagsListRpc, flagsSetRpc } from "../shared/contracts.ts";
 import { FLAG_BY_ID, FLAGS, cascadeIfTurnedOff } from "../shared/flags.ts";
+import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 import type { FlagDef } from "../shared/flags.ts";
 import { t } from "../shared/locales.ts";
 import { Button, SearchField } from "./controls/index.ts";
@@ -177,7 +178,7 @@ export function FlagsSettingsScreen({ theme, client }: PluginSurfaceProps & { cl
         ) : null}
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 4 }}>{t("flags.scope.hintShort")}</Text>
       </SettingsSection>
-      {flags.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{flags.error}</Text> : null}
+      {isOwnerGateError(flags.error) ? <OwnerGate colors={theme.colors} error={flags.error} /> : flags.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{flags.error}</Text> : null}
       {flags.loading ? <Loading /> : null}
       {searchEmpty ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{t("flags.search.empty")}</Text> : null}
       {rings.map((ring) => {

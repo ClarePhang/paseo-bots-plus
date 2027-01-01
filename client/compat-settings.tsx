@@ -8,6 +8,7 @@ import { t } from "../shared/locales.ts";
 import { Button, FormTextArea, SheetActions } from "./controls/index.ts";
 import { fmt } from "./editors/index.ts";
 import { errorText } from "./controls/native.ts";
+import { OwnerGate, isOwnerGateError } from "./owner-gate.tsx";
 import { useRpcPoll } from "./use-rpc-poll.ts";
 
 /** L2 UX 对齐（上游 BotsSettings TeamSection 形态）：compat.import-upstream/export-upstream 的设置面闭环。
@@ -62,7 +63,7 @@ export function CompatSettingsScreen({ theme, client }: PluginSurfaceProps & { c
       <SettingsSection title={t("compat.export.section")} info={t("compat.export.info")}>
         <SettingsCard>
           {bots.loading ? <Loading /> : null}
-          {bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
+          {isOwnerGateError(bots.error) ? <OwnerGate colors={theme.colors} error={bots.error} /> : bots.error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{bots.error}</Text> : null}
           <SettingsSelect
             label={t("compat.export.label")}
             value={exportId}
