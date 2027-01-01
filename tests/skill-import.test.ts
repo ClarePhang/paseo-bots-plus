@@ -40,7 +40,7 @@ test("parseSkillSource：拒绝 http、凭据、端口、非白名单域名、�
     "https://skills.sh/acme/skills/Bad_Name",
     "not a url",
   ];
-  for (const u of bad) assert.throws(() => parseSkillSource(u), undefined, u);
+  for (const u of bad) assert.throws(() => parseSkillSource(u), (err: unknown) => err instanceof Error && err.message.length > 0, u);
 });
 
 test("parseSkillMarkdown：frontmatter 单行/引号/块标量解析与校验", () => {
