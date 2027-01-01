@@ -26,7 +26,7 @@
 
 ### ① 发布与上架收口（0.1.0 主线剩余项）
 
-- **M1 官方 Registry 上架（Git 源，准备提交）**：已拍板走 Git 源上架（公开仓库 URL + 固定 tag `v0.1.0-rc.5`，零 npm 账号要求；后续版本需在 registry 手动提更新）。GitHub 仓库 description/topics/homepage、Release 与英文默认 `media` 已就绪；官方 issue 提交后进入 review PR 流程。
+- **M1 官方 Registry 上架（Git 源，已提交待评审）**：已按 Git 源提交申请 issue [`getpaseo/plugins#8517`](https://github.com/getpaseo/plugins/issues/8517)（pin tag `v0.1.0-rc.5`、categories `orchestration`/`sidebar`），intake 已自动开出 review PR [`getpaseo/plugins#8518`](https://github.com/getpaseo/plugins/pull/8518)（`submissions/8517.json` 记录 `ref: v0.1.0-rc.5`）。后续版本需在 registry 手动提更新。
 - **`0.1.0` 正式版转正**：待 M1 评审反馈与 rc 期缺陷收敛后，bump 正式版本并跑隔离安装演练（流程同 rc.5）。
 
 ### ② 可选开发候选（均需新立项/拍板）

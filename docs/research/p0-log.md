@@ -1512,3 +1512,9 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 首图：新增 `assets/workspace-en.png`（1600×900 真实英文工作台 Overview 实拍）置于默认 `media` 首位，原 5 张英文宣传图顺延，`zh-CN.media` 不变。
 - 截图环境：独立临时 `PASEO_HOME` + 随机回环端口 + 目录源安装（running）。两个新踩坑：①临时 home 的 Web UI 默认 404，需 `config.features.webUi.enabled=true`（内置 bundle 自动解析，无需外部 dist）；②全新 Web UI 无密码本地直连即可用，宿主语言持久化在 `localStorage["@paseo:app-settings"].language = "en"`（合法枚举含 `system/en/zh-CN` 等）。
 - 示例数据纪律：不碰生产 daemon 数据；`bots.create` 的 `model` 需后续 `bots.update` 补非空模型名才能 provision；`bots.update` 入参先经 `.partial()` schema 解析，省略带默认值的数组字段（如 `routines`）会被默认值 `[]` 覆盖，必须传完整 bot 对象；日常 cron/daily 设在未来时刻避免调度器补跑产生 failed run；收尾 `paseo daemon stop --home` 干净停止 supervisor 后删临时 home。
+
+## v0.1.0-rc.5 发版与官方 Registry Git 源提交（2027-01-01）
+- 英文默认 media 纠偏：复核 5 张宣传卡内嵌界面语言，仅 `02-routines`/`03-approvals` 内嵌英文，01/04/05 内嵌中文。默认 `media` 定为 `assets/workspace-en.png`（实拍英文工作台）+ 02 + 03 共 3 张纯英文界面图；`zh-CN.media` 保持 5 张中文卡不变。本节取代上节「原 5 张英文宣传图顺延」的临时写法。
+- 发版：`v0.1.0-rc.5` 发版提交 `a8800d0`（含先前未推的 `f605c7d` 技能导入 i18n/审计修复）。门禁：双 tsc 0、599 tests、i18n 864 键、LD-1..5 PASS、脱敏 0；main CI run `53149962854` success；GitHub Pre-release 已建。
+- 隔离安装演练：独立临时 `PASEO_HOME`（`127.0.0.1:6797`）`paseo plugin add git:ClarePhang/paseo-bots-plus --ref v0.1.0-rc.5` 安装即 running，checkout HEAD = `a8800d0a3617a27c774645dd1e08a50e67fcbd5d`、版本 `0.1.0-rc.5`、默认 media/icon/OVERVIEW 双语文件齐全；演练后临时 home 已删、真实 `~/.paseo/config.json` sha256 未变。
+- 上架提交：`gh issue create` 按表单三段标题（`### Source` / `### Categories`）创建 [getpaseo/plugins#8517](https://github.com/getpaseo/plugins/issues/8517)，Source 用 `https://github.com/ClarePhang/paseo-bots-plus#v0.1.0-rc.5`（`#ref` 由 intake `submission-source.ts` 直接解析）。Intake 20 秒内自动开 review PR [#8518](https://github.com/getpaseo/plugins/pull/8518)，`submissions/8517.json` 核验 `ref: "v0.1.0-rc.5"`、`categories: ["orchestration","sidebar"]` 无误。
