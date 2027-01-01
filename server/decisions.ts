@@ -62,8 +62,17 @@ export async function loadNotified(state: DecisionsState, dataRoot: string): Pro
   try {
     const raw = JSON.parse(await fs.readFile(notifiedFile(dataRoot), "utf8")) as Record<string, string>;
     for (const [ref, expires] of Object.entries(raw)) state.notifiedRefs.set(ref, expires);
-  } catch {
-    // 缺文件/坏 JSON → 空集（fail-closed 同现状）
+  } catch (err) {
+    // 仅新文件不存在（ENOENT）时回退读取 rc.5 及更早遗留的 ../bots-contract/decisions-notified.json 并迁移到 dataRoot；
+    // 新文件存在但损坏则保持 fail-closed 空集，不复活陈旧遗留项。
+    if (!err || typeof err !== "object" || !("code" in err) || err.code !== "ENOENT") return;
+    try {
+      const legacy = JSON.parse(await fs.readFile(path.join(dataRoot, "..", "bots-contract", "decisions-notified.json"), "utf8")) as Record<string, string>;
+      for (const [ref, expires] of Object.entries(legacy)) state.notifiedRefs.set(ref, expires);
+      if (state.notifiedRefs.size > 0) await persistNotified(state, dataRoot);
+    } catch {
+      // 无遗留文件或坏 JSON → 空集（fail-closed 同现状）
+    }
   }
 }
 

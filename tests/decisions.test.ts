@@ -239,3 +239,25 @@ test("H2/D5：decisionsFile 在 contractDir；decisions-notified.json 私有文�
   await loadNotified(restored, root);
   assert.equal(restored.notifiedRefs.get("card-notified-persist"), "2027-01-03T00:00:00.000Z");
 });
+
+test("升级兼容：dataRoot 无 decisions-notified.json 时回退读取旧 contractDir 位置并迁移，坏新文件不复活旧项", async () => {
+  const base = fsSync.mkdtempSync(path.join(os.tmpdir(), "bp-notified-migrate-"));
+  try {
+    const root = path.join(base, "plugin-data", "bots-plus");
+    const legacyDir = path.join(base, "plugin-data", "bots-contract");
+    fsSync.mkdirSync(legacyDir, { recursive: true });
+    fsSync.writeFileSync(path.join(legacyDir, "decisions-notified.json"), JSON.stringify({ "card-legacy-1": "2027-01-05T00:00:00.000Z" }), { mode: 0o600 });
+    const s1 = newDecisionsState();
+    await loadNotified(s1, root);
+    assert.equal(s1.notifiedRefs.get("card-legacy-1"), "2027-01-05T00:00:00.000Z");
+    assert.ok(fsSync.existsSync(path.join(root, "decisions-notified.json")), "迁移后写入新 dataRoot 位置");
+    assert.equal(fsSync.statSync(path.join(root, "decisions-notified.json")).mode & 0o777, 0o600);
+
+    fsSync.writeFileSync(path.join(root, "decisions-notified.json"), "{broken json");
+    const s2 = newDecisionsState();
+    await loadNotified(s2, root);
+    assert.equal(s2.notifiedRefs.size, 0, "新文件损坏时 fail-closed，不回退旧文件");
+  } finally {
+    fsSync.rmSync(base, { recursive: true, force: true });
+  }
+});
