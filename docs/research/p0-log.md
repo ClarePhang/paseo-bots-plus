@@ -1497,3 +1497,8 @@ typecheck 0 / **412/412** / design-check LD-1~5（34 rpc）/ redaction 通过；
 - 落地：`Scheduler.triggerManual` 复用 runCycle 闭环（新增 `findRoutine` 支持 rt.enabled=false 试跑），**slotKey 保留 lastSlotKey** 防覆盖后 tick 重开槽位；新 RPC `routines.trigger`（48 法，LD-4 行/README/OVERVIEW/paseo-im 双侧同步）；UI 例行行 kebab 菜单首项 + 运行历史头部按钮双入口；reason 码映射本地化 toast。
 - 踩坑：①手动 run 完成后立刻调 `tick()` 时若 turn 未结束 state 仍 `running`，tick 按单飞设计跳过（triggered=0、skipped>=1）——测试需先分清「未结束不并发」与「完成后槽位未被吞」两个阶段断言；②例行行菜单项未写 icon（宿主图标表无 Play 映射时不写 icon 字段即可）。
 - 验证：594 tests（+5）、双 tsc 0、paseo-im 双 tsc 0、i18n 843 键、LD-4 48 RPC、脱敏 0；reload running；实机临时例行只展开菜单未触发（零模型调用），已恢复 `routines=[]`。
+
+## v0.1.0-rc.4 发版前隔离安装演练（2027-01-01）
+- 方法：独立临时 home（config 仅投影 `$schema`/`version`/`daemon` 并剔除 auth/password、listen 改 `127.0.0.1:6798`、`pluginsEnabled: true`）起前台 `paseo daemon run --home` → `paseo plugin add git:ClarePhang/paseo-bots-plus --ref v0.1.0-rc.4 --home <drill>`。
+- 结果：安装即 **running**（本次宿主版本 `plugin add` 后无需手动 restart 已加载，与 rc.3 演练时行为不同），revision pin 在发版提交 `87dd171`；checkout 内 `package.json` version=`0.1.0-rc.4`、manifest 无 `build`。
+- 收尾：`paseo daemon stop --home <drill> --force` 后删除临时 home；真实 `~/.paseo/config.json` sha256 前后一致（`469b10c6…`），生产插件未受影响。
